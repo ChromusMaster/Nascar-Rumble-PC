@@ -24,6 +24,8 @@ nr_mods *nr_mods_open(const char *language, const char *extra, nr_disc *disc);
 /* after the executable is loaded: texts */
 void nr_mods_attach(nr_mods *m, psx *p);
 void nr_mods_frame(nr_mods *m, psx *p);
+/* after a snapshot was loaded into p */
+void nr_mods_state_loaded(nr_mods *m, psx *p);
 void nr_mods_close(nr_mods *m);
 
 /* Template of the game's texts read from the user's disc (nrtool). */

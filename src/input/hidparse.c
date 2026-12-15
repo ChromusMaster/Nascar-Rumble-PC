@@ -117,6 +117,9 @@ bool nr_hid_parse(const u8 *d, size_t len, nr_hid_layout *out)
                 u32 k;
                 u16 *off = &bit_off[g.rid];
                 bool inside = app_depth >= 0;
+                /* a report is at most 8 KB: larger sizes/counts are invalid and
+                 * would make the loop below run for billions of iterations */
+                if (g.rsize > 0xFFFF || g.rcount > 0xFFFF || (u32)*off + (u64)g.rsize * g.rcount > 0xFFFFu) return false;
                 if (!(flags & 1) && inside && (flags & 2)) {   /* data, variable */
                     for (k = 0; k < g.rcount; k++) {
                         u32 u;
@@ -168,10 +171,15 @@ static u32 get_bits(const u8 *p, size_t len, u32 off, u32 n)
 
 static s32 field_value(const nr_hid_field *f, const u8 *p, size_t len)
 {
-    u32 v = get_bits(p, len, f->bit_offset, f->bit_size);
+    u32 v;
+    if (!f->bit_size) return 0;   /* a zero-size field carries no data */
+    v = get_bits(p, len, f->bit_offset, f->bit_size);
     if (f->logical_min < 0 && f->bit_size < 32 && (v & (1u << (f->bit_size - 1)))) v |= ~0u << f->bit_size;
     return (s32)v;
 }
+
+/* logical_max - logical_min without signed overflow */
+static s64 range_of(const nr_hid_field *f) { return (s64)f->logical_max - (s64)f->logical_min; }
 
 void nr_hid_decode(const nr_hid_layout *l, const u8 *report, size_t len, nr_hid_state *s)
 {
@@ -198,8 +206,11 @@ void nr_hid_decode(const nr_hid_layout *l, const u8 *report, size_t len, nr_hid_
         const nr_hid_field *f = &l->hat[i];
         s32 v;
         if (f->report_id != id) continue;
-        v = field_value(f, report, len) - f->logical_min;
-        if (f->logical_max - f->logical_min == 3) s->hat[i] = (s8)((v >= 0 && v <= 3) ? v * 2 : -1);   /* 4-way hats */
-        else s->hat[i] = (s8)((v >= 0 && v <= 7 && f->logical_max - f->logical_min >= 7) ? v : -1);
+        {
+            s64 d = (s64)field_value(f, report, len) - (s64)f->logical_min;
+            v = d >= 0 && d <= 7 ? (s32)d : -1;
+        }
+        if (range_of(f) == 3) s->hat[i] = (s8)((v >= 0 && v <= 3) ? v * 2 : -1);   /* 4-way hats */
+        else s->hat[i] = (s8)((v >= 0 && v <= 7 && range_of(f) >= 7) ? v : -1);
     }
 }

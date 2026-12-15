@@ -37,7 +37,7 @@ rule:
 | `0583` (Padix / Rockfire) | SNES-style USB pads (`0583:2060`) | D-pad reported as two axes |
 | `12bd`, `2563` (ShanWan), `11c0`/`11c1` (Betop), `1a34` | unbranded pads, PS3-style clones | |
 | `046d` (Logitech) | Dual Action (`c216`), RumblePad 2 (`c218`), F310/F510/F710 in DirectInput mode (`c219`) | well supported through the system driver |
-| `054c` (Sony), `057e` (Nintendo), `2dc8` (8BitDo), `0f0d` (HORI), `0738` (Mad Catz), `044f` (Thrustmaster), `06a3` (Saitek), `0e6f` (PDP), `20d6` (PowerA), `2e24` (Hyperkin) | branded pads | normally best through the system driver |
+| `054c` (Sony), `057e` (Nintendo), `2dc8` (8BitDo), `0f0d` (HORI), `0738` (Mad Catz), `044f` (Thrustmaster), `06a3` (Saitek), `0e6f` (PDP), `20d6` (PowerA), `2e24` (Hyperkin) | branded pads | normally best through the system driver. The udev rule matches Sony and Nintendo by controller product ID only and does not match 8BitDo, Mad Catz or Saitek (they also make keyboards/mice; see section 4) |
 
 Default layout used for unmapped and direct-USB generic pads (the numbering of
 the classic "PC Twin Shock" boards; button numbers start at 0):
@@ -80,8 +80,11 @@ controllers.
 `/dev/hidrawN` nodes belong to root by default. The `.deb` package installs
 `/usr/lib/udev/rules.d/70-nrengine-gamepads.rules`, which gives the user
 logged in at the computer (systemd-logind `uaccess`) read access to hidraw
-nodes **only** of the game-controller vendors listed above. Without the
-package:
+nodes **only** of game controllers: whole vendors that make nothing else, and
+known controller product IDs for Sony and Nintendo. Vendors that also make
+keyboards or mice (for example 8BitDo, Mad Catz, Saitek) are not matched as a
+whole, because read access to a keyboard's hidraw node would let any program
+of the user read what is typed. Without the package:
 
 ```sh
 sudo cp packaging/linux/70-nrengine-gamepads.rules /etc/udev/rules.d/
@@ -90,11 +93,16 @@ sudo udevadm trigger --subsystem-match=hidraw
 ```
 
 Then unplug and plug the controller again. To allow another controller, add a
-line with its vendor ID (shown in the launcher and by `lsusb`):
+line with its vendor **and product** ID (shown in the launcher and by `lsusb`
+as `vendor:product`) to a local file such as
+`/etc/udev/rules.d/71-my-gamepad.rules`:
 
 ```
-KERNEL=="hidraw*", ATTRS{idVendor}=="1234", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", TAG+="uaccess"
 ```
+
+Match the product ID, not only the vendor, unless you are sure the vendor
+makes no keyboards.
 
 The system-driver path needs no rule: SDL2 reads `/dev/input/event*`, which
 desktop distributions already open to the logged-in user.

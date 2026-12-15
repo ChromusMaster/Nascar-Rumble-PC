@@ -160,8 +160,9 @@ Controllers: [docs/CONTROLLERS.md](docs/CONTROLLERS.md).
 
 ## Build
 
-Warnings are treated as errors on every compiler; a build that produces a
-warning fails.
+The CI and `scripts\build_windows.bat` treat warnings as errors
+(`-DNR_WERROR=ON`); a plain `cmake` build does not, so a newer compiler with
+new warnings does not stop a user's build.
 
 ### Windows (MinGW-w64 + SDL3)
 

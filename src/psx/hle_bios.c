@@ -237,6 +237,22 @@ void hle_call_capture(psx *p, u32 func, psx_cpu *after)
 
 void hle_state_blob(psx *p, void **ptr, size_t *size) { *ptr = p->hle; *size = sizeof(psx_hle); }
 
+bool hle_state_blob_valid(const void *blob)
+{
+    psx_hle *h = (psx_hle *)malloc(sizeof(psx_hle));
+    bool ok;
+    int i;
+    if (!h) return false;
+    memcpy(h, blob, sizeof(*h));   /* the snapshot bytes may be unaligned */
+    ok = h->call_depth >= 0 && h->call_depth < 16 && h->card_qn >= 0 && h->card_qn <= 8 &&
+         h->tty_len >= 0 && h->tty_len < (int)sizeof(h->tty);
+    for (i = 0; ok && i < h->card_qn; i++)
+        ok = h->card_q[i].port >= 0 && h->card_q[i].port <= 1 && h->card_q[i].kind >= 0 && h->card_q[i].kind <= 4 &&
+             h->card_q[i].step >= 0 && h->card_q[i].step <= 15;
+    free(h);
+    return ok;
+}
+
 /* after a snapshot load: memory-card buffers/paths belong to the running instance */
 void hle_restore_host_fields(psx *p, const void *old_blob)
 {
@@ -399,29 +415,64 @@ static void card_format(u8 *m)
     memcpy(m + 63 * 128, m, 128);
 }
 
+/* Moves an unusable card file out of the way (<path>.bak, .bak2, ...) so
+ * that it is never overwritten. */
+static bool card_backup(const char *path, char *bak, size_t n)
+{
+    int i;
+    for (i = 1; i <= 99; i++) {
+        if (i == 1) snprintf(bak, n, "%s.bak", path);
+        else snprintf(bak, n, "%s.bak%d", path, i);
+        if (nr_file_exists(bak) || nr_is_dir(bak)) continue;
+        return nr_rename_noreplace(path, bak);
+    }
+    return false;
+}
+
+#define CARD_SIZE (128 * 1024)
+
 void hle_set_memcard(psx *p, int slot, const char *path)
 {
     psx_hle *h = p->hle;
-    u8 *buf;
-    long n;
+    u8 *buf = NULL;
+    long long size;
     if (slot < 0 || slot > 1) return;
     free(h->memcard[slot]);
     h->memcard[slot] = NULL;
+    h->memcard_dirty[slot] = false;
     h->memcard_path[slot][0] = 0;
     if (!path || !*path) return;
-    nr_strlcpy(h->memcard_path[slot], path, sizeof(h->memcard_path[slot]));
-    h->memcard[slot] = (u8 *)malloc(128 * 1024);
-    n = nr_read_file(path, &buf);
-    if (n == 128 * 1024) {
-        memcpy(h->memcard[slot], buf, 128 * 1024);
-        free(buf);
+    /* Never write over a file that was not read successfully: an unreadable
+     * card leaves the slot empty, a card of another size is kept as .bak. */
+    if (nr_is_dir(path)) { NR_ERR("card", "slot %d: %s is a folder; no memory card in this slot", slot + 1, path); return; }
+    size = nr_file_exists(path) ? nr_file_size(path) : -2;
+    if (size == -1) { NR_ERR("card", "slot %d: cannot read %s; no memory card in this slot (file left untouched)", slot + 1, path); return; }
+    if (size == CARD_SIZE) {
+        long n = nr_read_file_limited(path, &buf, CARD_SIZE);
+        if (n != CARD_SIZE) {
+            free(buf);
+            NR_ERR("card", "slot %d: cannot read %s; no memory card in this slot (file left untouched)", slot + 1, path);
+            return;
+        }
+        h->memcard[slot] = buf;
         NR_INFO("card", "slot %d: memory card loaded from %s", slot + 1, path);
     } else {
-        if (n >= 0) { free(buf); NR_WARN("card", "%s has an invalid size (%ld); a new formatted card will be used", path, n); }
-        else NR_INFO("card", "slot %d: %s does not exist; creating a formatted card", slot + 1, path);
+        if (size >= 0) {
+            char bak[1100];
+            if (!card_backup(path, bak, sizeof(bak))) {
+                NR_ERR("card", "slot %d: %s has an invalid size (%lld bytes) and could not be moved aside; no memory card in this slot", slot + 1, path, size);
+                return;
+            }
+            NR_WARN("card", "slot %d: %s has an invalid size (%lld bytes); it was kept as %s and a new formatted card is used", slot + 1, path, size, bak);
+        } else {
+            NR_INFO("card", "slot %d: %s does not exist; creating a formatted card", slot + 1, path);
+        }
+        h->memcard[slot] = (u8 *)malloc(CARD_SIZE);
+        if (!h->memcard[slot]) { NR_ERR("card", "slot %d: out of memory; no memory card in this slot", slot + 1); return; }
         card_format(h->memcard[slot]);
         h->memcard_dirty[slot] = true;
     }
+    nr_strlcpy(h->memcard_path[slot], path, sizeof(h->memcard_path[slot]));
     h->card_new[slot] = true;
     h->card_status[slot] = 0x01;
 }
@@ -538,6 +589,11 @@ static void card_process(psx *p)
                     memmove(&h->card_q[1], &h->card_q[0], sizeof(card_op) * (size_t)h->card_qn);
                     h->card_q[0] = cur;
                     h->card_qn++;
+                } else {
+                    /* cannot happen with one operation per port; never silent */
+                    NR_ERR("card", "operation queue full: _card_load of port %d aborted", o->port);
+                    card_finish(p, o, true, 0x8000);
+                    break;
                 }
                 h->card_status[o->port] = 0;
                 deliver_event(p, 0xF0000011u, 0x0004);

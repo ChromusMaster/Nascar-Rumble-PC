@@ -46,8 +46,22 @@ void nr_session_token(char out[33])
     }
 #endif
     if (!ok) {
-        u32 s = (u32)time(NULL) ^ (u32)(size_t)&r;
-        for (i = 0; i < 16; i++) { s = s * 1664525u + 1013904223u; r[i] = (u8)(s >> 24); }
+        /* no system RNG: mix every cheap source through splitmix64 (the token
+         * is a usage convention, not a secret; see proc.h) */
+        u64 s = (u64)time(NULL) ^ ((u64)clock() << 20) ^ (u64)(size_t)&r ^ ((u64)(size_t)out << 32);
+#ifdef _WIN32
+        s ^= ((u64)GetCurrentProcessId() << 40) ^ (u64)GetTickCount();
+#else
+        s ^= (u64)getpid() << 40;
+#endif
+        for (i = 0; i < 16; i++) {
+            u64 z;
+            s += 0x9E3779B97F4A7C15ull;
+            z = s;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            r[i] = (u8)((z ^ (z >> 31)) >> 24);
+        }
     }
     for (i = 0; i < 16; i++) snprintf(out + i * 2, 3, "%02x", r[i]);
 }
@@ -67,52 +81,107 @@ bool nr_session_valid(const char *arg)
 #ifdef _WIN32
 struct nr_proc { HANDLE h; };
 
-static void append_arg(wchar_t *cmd, size_t cap, const char *a)
+/* CreateProcess accepts at most 32767 characters of command line */
+#define CMD_MAX 32767
+
+static wchar_t *utf8_to_wide(const char *s)
 {
-    wchar_t w[2048];
-    size_t l = wcslen(cmd), i;
-    int bs = 0;
-    if (!MultiByteToWideChar(CP_UTF8, 0, a, -1, w, 2048)) w[0] = 0;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
+    wchar_t *w;
+    if (n <= 0) return NULL;
+    w = (wchar_t *)malloc(sizeof(wchar_t) * (size_t)n);
+    if (w && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n)) { free(w); w = NULL; }
+    return w;
+}
+
+/* appends one argument quoted for CommandLineToArgvW; false if it does not fit */
+static bool append_arg(wchar_t *cmd, size_t cap, const char *a)
+{
+    wchar_t *w = utf8_to_wide(a);
+    size_t l = wcslen(cmd), i, bs = 0;
+    if (!w) return false;
     if (l && l + 1 < cap) cmd[l++] = L' ';
-    if (l + 1 < cap) cmd[l++] = L'"';
-    for (i = 0; w[i] && l + 4 < cap; i++) {
-        if (w[i] == L'\\') { bs++; cmd[l++] = w[i]; continue; }
-        if (w[i] == L'"') { while (bs-- > 0 && l + 4 < cap) cmd[l++] = L'\\'; cmd[l++] = L'\\'; }
+    if (l + 1 >= cap) { free(w); return false; }
+    cmd[l++] = L'"';
+    for (i = 0; w[i]; i++) {
+        if (w[i] == L'\\') { bs++; if (l + 1 >= cap) break; cmd[l++] = w[i]; continue; }
+        if (w[i] == L'"') {
+            /* double the pending backslashes, then escape the quote */
+            if (l + bs + 2 >= cap) break;
+            while (bs-- > 0) cmd[l++] = L'\\';
+            cmd[l++] = L'\\';
+        }
         bs = 0;
+        if (l + 1 >= cap) break;
         cmd[l++] = w[i];
     }
-    while (bs-- > 0 && l + 3 < cap) cmd[l++] = L'\\';
-    if (l + 2 < cap) cmd[l++] = L'"';
+    if (w[i] || l + bs + 2 >= cap) { free(w); cmd[0] = 0; return false; }
+    free(w);
+    while (bs-- > 0) cmd[l++] = L'\\';   /* backslashes before the closing quote */
+    cmd[l++] = L'"';
     cmd[l] = 0;
+    return true;
+}
+
+/* copy of this process' environment without 'name', plus name=value; the
+ * parent's own environment is never modified */
+static wchar_t *child_env(const char *name, const char *value)
+{
+    wchar_t *base = GetEnvironmentStringsW(), *wn = utf8_to_wide(name), *wv = utf8_to_wide(value ? value : "");
+    wchar_t *out = NULL, *e;
+    size_t total = 0, nl, vl, o = 0;
+    if (!base || !wn || !wv) goto done;
+    nl = wcslen(wn); vl = wcslen(wv);
+    for (e = base; *e; e += wcslen(e) + 1) total += wcslen(e) + 1;
+    out = (wchar_t *)malloc(sizeof(wchar_t) * (total + nl + vl + 3));
+    if (!out) goto done;
+    for (e = base; *e; e += wcslen(e) + 1) {
+        size_t l = wcslen(e);
+        /* entries such as "=C:=C:\\" start with '=': compare after it */
+        if (l > nl && e[nl] == L'=' && _wcsnicmp(e, wn, nl) == 0) continue;
+        memcpy(out + o, e, sizeof(wchar_t) * (l + 1));
+        o += l + 1;
+    }
+    memcpy(out + o, wn, sizeof(wchar_t) * nl); o += nl;
+    out[o++] = L'=';
+    memcpy(out + o, wv, sizeof(wchar_t) * vl); o += vl;
+    out[o++] = 0;
+    out[o] = 0;
+done:
+    if (base) FreeEnvironmentStringsW(base);
+    free(wn); free(wv);
+    return out;
 }
 
 nr_proc *nr_proc_spawn(const char *const *argv, const char *env_name, const char *env_value, char *err, size_t n)
 {
-    static wchar_t cmd[16384];
-    wchar_t exe[1024], wn[64], wv[256];
+    wchar_t *cmd, *exe, *env = NULL;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     nr_proc *p;
     int i;
+    BOOL ok;
+    cmd = (wchar_t *)malloc(sizeof(wchar_t) * (CMD_MAX + 1));
+    if (!cmd) { snprintf(err, n, "out of memory"); return NULL; }
     cmd[0] = 0;
-    for (i = 0; argv[i]; i++) append_arg(cmd, 16384, argv[i]);
-    if (!MultiByteToWideChar(CP_UTF8, 0, argv[0], -1, exe, 1024)) { snprintf(err, n, "invalid path"); return NULL; }
+    for (i = 0; argv[i]; i++) {
+        if (!append_arg(cmd, CMD_MAX + 1, argv[i])) { free(cmd); snprintf(err, n, "command line too long or not valid UTF-8"); return NULL; }
+    }
+    exe = utf8_to_wide(argv[0]);
+    if (!exe) { free(cmd); snprintf(err, n, "invalid path"); return NULL; }
     if (env_name) {
-        MultiByteToWideChar(CP_UTF8, 0, env_name, -1, wn, 64);
-        MultiByteToWideChar(CP_UTF8, 0, env_value ? env_value : "", -1, wv, 256);
-        SetEnvironmentVariableW(wn, wv);          /* inherited by the child */
+        env = child_env(env_name, env_value);
+        if (!env) { free(cmd); free(exe); snprintf(err, n, "cannot build the environment"); return NULL; }
     }
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        snprintf(err, n, "cannot start %s (error %lu)", argv[0], (unsigned long)GetLastError());
-        if (env_name) SetEnvironmentVariableW(wn, NULL);
-        return NULL;
-    }
-    if (env_name) SetEnvironmentVariableW(wn, NULL);
+    ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, env ? CREATE_UNICODE_ENVIRONMENT : 0, env, NULL, &si, &pi);
+    if (!ok) snprintf(err, n, "cannot start %s (error %lu)", argv[0], (unsigned long)GetLastError());
+    free(cmd); free(exe); free(env);
+    if (!ok) return NULL;
     CloseHandle(pi.hThread);
     p = (nr_proc *)calloc(1, sizeof(*p));
-    if (!p) { CloseHandle(pi.hProcess); return NULL; }
+    if (!p) { CloseHandle(pi.hProcess); snprintf(err, n, "out of memory"); return NULL; }
     p->h = pi.hProcess;
     return p;
 }
@@ -135,17 +204,52 @@ void nr_proc_free(nr_proc *p)
 #else
 struct nr_proc { pid_t pid; bool done; int code; };
 
+/* children freed while still running: reaped later so they do not stay zombies */
+static pid_t g_orphans[64];
+static int g_norphans;
+
+static void reap_orphans(void)
+{
+    int i = 0;
+    while (i < g_norphans) {
+        pid_t r = waitpid(g_orphans[i], NULL, WNOHANG);
+        if (r == 0) { i++; continue; }
+        g_orphans[i] = g_orphans[--g_norphans];   /* ended (or not our child any more) */
+    }
+}
+
 nr_proc *nr_proc_spawn(const char *const *argv, const char *env_name, const char *env_value, char *err, size_t n)
 {
     pid_t pid;
     int rc;
     nr_proc *p;
-    if (env_name) setenv(env_name, env_value ? env_value : "", 1);
-    rc = posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ);
-    if (env_name) unsetenv(env_name);
+    char **env = environ, **copy = NULL, *entry = NULL;
+    reap_orphans();
+    if (env_name) {
+        /* private copy of the environment: the parent's is never modified */
+        size_t cnt = 0, nl = strlen(env_name), i, o = 0, el;
+        while (environ[cnt]) cnt++;
+        copy = (char **)calloc(cnt + 2, sizeof(char *));
+        el = nl + 1 + strlen(env_value ? env_value : "") + 1;
+        entry = (char *)malloc(el);
+        if (!copy || !entry) { free(copy); free(entry); snprintf(err, n, "out of memory"); return NULL; }
+        snprintf(entry, el, "%s=%s", env_name, env_value ? env_value : "");
+        for (i = 0; i < cnt; i++)
+            if (!(strncmp(environ[i], env_name, nl) == 0 && environ[i][nl] == '=')) copy[o++] = environ[i];
+        copy[o++] = entry;
+        copy[o] = NULL;
+        env = copy;
+    }
+    rc = posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, env);
+    free(copy);
+    free(entry);
     if (rc != 0) { snprintf(err, n, "cannot start %s: %s", argv[0], strerror(rc)); return NULL; }
     p = (nr_proc *)calloc(1, sizeof(*p));
-    if (!p) return NULL;
+    if (!p) {
+        if (g_norphans < (int)NR_ARRAY_COUNT(g_orphans)) g_orphans[g_norphans++] = pid;
+        snprintf(err, n, "out of memory");
+        return NULL;
+    }
     p->pid = pid;
     return p;
 }
@@ -163,5 +267,13 @@ bool nr_proc_done(nr_proc *p, int *code)
     return true;
 }
 
-void nr_proc_free(nr_proc *p) { free(p); }
+void nr_proc_free(nr_proc *p)
+{
+    if (!p) return;
+    if (!nr_proc_done(p, NULL)) {
+        if (g_norphans < (int)NR_ARRAY_COUNT(g_orphans)) g_orphans[g_norphans++] = p->pid;
+    }
+    free(p);
+    reap_orphans();
+}
 #endif

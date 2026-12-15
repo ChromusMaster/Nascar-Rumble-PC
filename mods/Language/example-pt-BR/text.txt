@@ -35,4 +35,5 @@ accents = ascii
 # [exe]
 # Messages built into the executable, in the format:
 #   "original text exactly as it appears in the template" = "translation"
-# The translation must fit the space of the original (the excess is cut).
+# The translation must fit the space of the original; a longer one is not used
+# (the original message stays and a warning is logged).

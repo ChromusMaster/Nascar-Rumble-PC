@@ -9,7 +9,7 @@ confirmed on every file of the disc; **[H]** hypothesis not yet confirmed.
 ## Disc
 
 A single MODE2/2352 data track (111 075 sectors), every file in Form 1. There
-are no CD-DA audio tracks and no XA-ADPCM sectors **[E]**.
+are no CD-DA audio tracks and no XA-ADPCM sectors **[E]** (re-checked on a dump: 111075 sectors, all Mode 2, 154 Form 2, none with the XA audio flag). The engine still supports both for other discs.
 
 | Type | Count | Contents |
 |---|---|---|

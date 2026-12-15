@@ -1,13 +1,18 @@
 /* CD-ROM controller (HC05 command interface + CXD1199 host interface),
- * backed by the user's disc image. Reference: psx-spx "CDROM Drive".
+ * backed by the user's disc image. Reference: psx-spx "CDROM Drive",
+ * "CDROM XA Audio ADPCM Compression".
  *
  * Implemented: command/parameter/response FIFOs, INT1..INT5 queueing,
  * Setloc/SeekL/SeekP/ReadN/ReadS/Pause/Stop/Init/Setmode/Setfilter/Getparam/
  * GetlocL/GetlocP/GetTN/GetTD/GetID/Test(20h)/Mute/Demute/ReadTOC/Reset, data
- * FIFO (2048/2340 byte modes) with DMA3, single/double speed sector timing.
- * Not implemented (reported at runtime): CD-DA Play/Forward/Backward and
- * XA-ADPCM streaming (this game's disc contains neither audio tracks nor XA
- * audio sectors; verified on the reference dump). Seek times are an estimate. */
+ * FIFO (2048/2340 byte modes) with DMA3, single/double speed sector timing,
+ * CD-DA Play/Forward/Backward with autopause and report mode, multi-track
+ * table of contents, XA-ADPCM sectors (4/8-bit, mono/stereo, 37800/18900 Hz,
+ * file/channel filter) mixed into the SPU through the CD volume matrix.
+ * NASCAR Rumble itself uses none of the audio paths (its disc has one data
+ * track and no XA audio sector); they serve other discs and the tests.
+ * Approximations: seek times; XA resampled linearly to 44100 Hz (the drive
+ * uses a 6x interpolation filter). */
 #include "psx.h"
 
 #include <stdio.h>
@@ -80,12 +85,106 @@ static u64 seek_time(psx *p, u32 from, u32 to)
     return t;
 }
 
+/* ---------------------------------------------------------------- audio */
+
+static void audio_push(psx_cdrom *c, s16 l, s16 r)
+{
+    u32 next = (c->audio_w + 1) % CD_AUDIO_FIFO;
+    if (next == c->audio_r) return;              /* full: the newest frame is dropped */
+    c->audio[c->audio_w][0] = l;
+    c->audio[c->audio_w][1] = r;
+    c->audio_w = next;
+}
+
+static inline s16 clamp16(s32 v) { return (s16)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+
+void cdrom_audio_pop(psx *p, s16 *l, s16 *r)
+{
+    psx_cdrom *c = &p->cd;
+    s32 a, b;
+    *l = *r = 0;
+    if (c->audio_r == c->audio_w) return;
+    a = c->audio[c->audio_r][0];
+    b = c->audio[c->audio_r][1];
+    c->audio_r = (c->audio_r + 1) % CD_AUDIO_FIFO;
+    if (c->muted) return;
+    /* volume matrix: 0x80 = 100 % (L->L, R->L, R->R, L->R) */
+    *l = clamp16((a * c->vol_ll + b * c->vol_rl) >> 7);
+    *r = clamp16((b * c->vol_rr + a * c->vol_lr) >> 7);
+}
+
+static const s32 k_xa_pos[4] = { 0, 60, 115, 98 };
+static const s32 k_xa_neg[4] = { 0, 0, -52, -55 };
+
+int cdrom_xa_decode(const u8 *raw, s32 old[2], s32 older[2], s16 *out, bool *stereo, u32 *rate)
+{
+    const u8 coding = raw[19];
+    const bool st = (coding & 3) == 1, eight = ((coding >> 4) & 3) == 1;
+    const int blocks = eight ? 4 : 8;
+    int g, blk, i, n = 0;
+    *stereo = st;
+    *rate = ((coding >> 2) & 3) == 1 ? 18900 : 37800;
+    for (g = 0; g < 18; g++) {
+        const u8 *grp = raw + 24 + g * 128;
+        for (blk = 0; blk < blocks; blk++) {
+            const u8 hdr = grp[4 + blk];
+            int shift = hdr & 0x0F, filt = (hdr >> 4) & 3;
+            int ch = st ? (blk & 1) : 0;
+            /* stereo: even blocks left, odd blocks right; the 28 samples of
+             * a pair are interleaved L/R in the output */
+            int base = st ? (g * blocks / 2 + blk / 2) * 28 * 2 + ch : (g * blocks + blk) * 28;
+            if (shift > 12) shift = 9;
+            for (i = 0; i < 28; i++) {
+                s32 t, s;
+                if (eight) t = (s32)(s8)grp[16 + blk + i * 4] << 8;
+                else {
+                    u8 b = grp[16 + blk / 2 + i * 4];
+                    t = (s32)(s16)((u16)((blk & 1) ? (b >> 4) : (b & 0x0F)) << 12);
+                }
+                s = (t >> shift) + ((old[ch] * k_xa_pos[filt] + older[ch] * k_xa_neg[filt] + 32) >> 6);
+                s = clamp16(s);
+                older[ch] = old[ch];
+                old[ch] = s;
+                out[base + (st ? i * 2 : i)] = (s16)s;
+            }
+        }
+        n += st ? blocks / 2 * 28 : blocks * 28;
+    }
+    return n;   /* samples per channel */
+}
+
+/* decodes one XA audio sector into the FIFO, resampled to 44100 Hz */
+static void xa_sector(psx *p, const u8 *raw)
+{
+    psx_cdrom *c = &p->cd;
+    s16 pcm[18 * 8 * 28];
+    bool stereo;
+    u32 rate, step, i;
+    int n = cdrom_xa_decode(raw, c->xa_old, c->xa_older, pcm, &stereo, &rate);
+    step = (u32)(((u64)rate << 16) / 44100u);
+    for (i = 0; i < (u32)n; i++) {
+        s16 l = stereo ? pcm[i * 2] : pcm[i], r = stereo ? pcm[i * 2 + 1] : pcm[i];
+        if (c->adpcm_muted) l = r = 0;
+        /* output frames between the previous input frame and this one */
+        while (c->xa_phase < 0x10000u) {
+            s32 f = (s32)c->xa_phase;
+            audio_push(c, (s16)(c->xa_prev[0] + (((s32)l - c->xa_prev[0]) * f >> 16)),
+                          (s16)(c->xa_prev[1] + (((s32)r - c->xa_prev[1]) * f >> 16)));
+            c->xa_phase += step;
+        }
+        c->xa_phase -= 0x10000u;
+        c->xa_prev[0] = l;
+        c->xa_prev[1] = r;
+    }
+}
+
 static void stop_reading(psx *p)
 {
     psx_cdrom *c = &p->cd;
     c->reading = false;
     c->seeking = false;
     c->playing = false;
+    c->scan = 0;
     c->stat &= (u8)~(ST_READ | ST_SEEK | ST_PLAY);
     psx_unschedule(p, EV_CDROM_READ);
 }
@@ -231,6 +330,28 @@ static void start_read(psx *p)
     psx_schedule(p, EV_CDROM_READ, t + c->read_period);
 }
 
+static void start_play(psx *p)
+{
+    psx_cdrom *c = &p->cd;
+    u64 t;
+    c->read_period = (c->mode & 0x80) ? CD_DOUBLE_SPEED : CD_SINGLE_SPEED;
+    if (c->setloc_pending) {
+        t = seek_time(p, c->cur_lba, c->setloc_lba);
+        c->cur_lba = c->setloc_lba;
+        c->setloc_pending = false;
+    } else {
+        t = c->read_period;
+    }
+    c->reading = false;
+    c->seeking = false;
+    c->playing = true;
+    c->scan = 0;
+    c->play_track = (u8)nr_disc_track_at(p->disc, c->cur_lba);
+    c->motor_on = true;
+    c->stat = (u8)((c->stat & ~(ST_READ | ST_SEEK)) | ST_PLAY | ST_MOTOR);
+    psx_schedule(p, EV_CDROM_READ, t + c->read_period);
+}
+
 static void exec_command(psx *p)
 {
     psx_cdrom *c = &p->cd;
@@ -261,8 +382,17 @@ static void exec_command(psx *p)
         c->setloc_pending = true;
         set_response(p, 3, r, 1);
         break;
-    case 0x03: case 0x04: case 0x05:
-        nr_unimplemented("cdrom", "CD-DA Play/Forward/Backward (no audio tracks on this disc)");
+    case 0x03: { /* Play [track] */
+        u8 tr = np ? nr_unbcd(c->param[0]) : 0;
+        u32 lba;
+        set_response(p, 3, r, 1);
+        if (tr && nr_disc_track_info(p->disc, tr, &lba, NULL)) { c->setloc_lba = lba; c->setloc_pending = true; }
+        start_play(p);
+        break;
+    }
+    case 0x04: case 0x05: /* Forward / Backward (while playing) */
+        if (!c->playing) { error_resp(p, 0x80); break; }
+        c->scan = c->cmd == 0x04 ? 1 : -1;
         set_response(p, 3, r, 1);
         break;
     case 0x06: case 0x1B: /* ReadN / ReadS */
@@ -315,7 +445,6 @@ static void exec_command(psx *p)
     case 0x0E: /* Setmode */
         if (np != 1) { error_resp(p, 0x20); break; }
         c->mode = c->param[0];
-        if (c->mode & 0x40) nr_unimplemented("cdrom", "XA-ADPCM playback mode");
         set_response(p, 3, r, 1);
         break;
     case 0x0F: /* Getparam */
@@ -329,26 +458,27 @@ static void exec_command(psx *p)
         set_response(p, 3, r, 8);
         break;
     case 0x11: { /* GetlocP */
-        u32 a = c->cur_lba + 150;
-        u32 rel = c->cur_lba; /* single data track starting at LBA 0 */
-        r[0] = 0x01; r[1] = 0x01;
+        u32 a = c->cur_lba + 150, start = 0, rel;
+        int tr = nr_disc_track_at(p->disc, c->cur_lba);
+        nr_disc_track_info(p->disc, tr, &start, NULL);
+        rel = c->cur_lba >= start ? c->cur_lba - start : start - c->cur_lba;   /* before INDEX 01: counts down */
+        r[0] = nr_bcd((u8)tr); r[1] = c->cur_lba >= start ? 0x01 : 0x00;
         r[2] = nr_bcd((u8)(rel / 4500)); r[3] = nr_bcd((u8)((rel / 75) % 60)); r[4] = nr_bcd((u8)(rel % 75));
         r[5] = nr_bcd((u8)(a / 4500)); r[6] = nr_bcd((u8)((a / 75) % 60)); r[7] = nr_bcd((u8)(a % 75));
         set_response(p, 3, r, 8);
         break;
     }
     case 0x13: /* GetTN */
-        r[1] = 0x01; r[2] = 0x01;
+        r[1] = 0x01; r[2] = nr_bcd((u8)nr_disc_track_count(p->disc));
         set_response(p, 3, r, 3);
         break;
-    case 0x14: { /* GetTD */
-        u8 t = np ? c->param[0] : 0;
-        if (t == 0) {
-            u32 a = nr_disc_sector_count(p->disc) + 150;
-            r[1] = nr_bcd((u8)(a / 4500)); r[2] = nr_bcd((u8)((a / 75) % 60));
-        } else if (t == 1) {
-            r[1] = 0x00; r[2] = 0x02;
-        } else { error_resp(p, 0x10); break; }
+    case 0x14: { /* GetTD: start of a track (or end of the disc for 0), as mm:ss */
+        u8 t = np ? nr_unbcd(c->param[0]) : 0;
+        u32 a;
+        if (t == 0) a = nr_disc_sector_count(p->disc) + 150;
+        else if (nr_disc_track_info(p->disc, t, &a, NULL)) a += 150;
+        else { error_resp(p, 0x10); break; }
+        r[1] = nr_bcd((u8)(a / 4500)); r[2] = nr_bcd((u8)((a / 75) % 60));
         set_response(p, 3, r, 3);
         break;
     }
@@ -436,11 +566,59 @@ static void deliver_pending_sector(psx *p)
     set_response(p, 1, r, 1);
 }
 
+/* one sector of CD-DA playback */
+static void play_event(psx *p)
+{
+    psx_cdrom *c = &p->cd;
+    u8 raw[2352], r[8];
+    int tr, i;
+    if (c->cur_lba >= nr_disc_sector_count(p->disc)) {
+        /* end of the disc: DataEnd */
+        stop_reading(p);
+        r[0] = c->stat;
+        set_response(p, 4, r, 1);
+        return;
+    }
+    tr = nr_disc_track_at(p->disc, c->cur_lba);
+    if ((c->mode & 0x02) && tr != c->play_track) {
+        /* autopause at the end of the track */
+        stop_reading(p);
+        r[0] = c->stat;
+        set_response(p, 4, r, 1);
+        return;
+    }
+    c->play_track = (u8)tr;
+    if (nr_disc_lba_is_audio(p->disc, c->cur_lba) && nr_disc_read_raw(p->disc, c->cur_lba, raw)) {
+        for (i = 0; i < 588; i++) audio_push(c, (s16)nr_rd16(raw + i * 4), (s16)nr_rd16(raw + i * 4 + 2));
+    } else {
+        for (i = 0; i < 588; i++) audio_push(c, 0, 0);   /* data track: the drive outputs nothing audible */
+    }
+    /* report mode: position every 10 sectors, absolute and relative alternately */
+    if ((c->mode & 0x04) && !(c->irq_flags & 7)) {
+        u32 a = c->cur_lba + 150, ff = a % 75;
+        if (ff % 10 == 0) {
+            u32 start = 0, rel;
+            nr_disc_track_info(p->disc, tr, &start, NULL);
+            rel = c->cur_lba >= start ? c->cur_lba - start : 0;
+            r[0] = c->stat; r[1] = nr_bcd((u8)tr); r[2] = 0x01;
+            if ((ff / 10) & 1) { r[3] = nr_bcd((u8)(rel / 4500)); r[4] = (u8)(nr_bcd((u8)((rel / 75) % 60)) | 0x80); r[5] = nr_bcd((u8)(rel % 75)); }
+            else { r[3] = nr_bcd((u8)(a / 4500)); r[4] = nr_bcd((u8)((a / 75) % 60)); r[5] = nr_bcd((u8)ff); }
+            r[6] = r[7] = 0;   /* peak level: not measured */
+            set_response(p, 1, r, 8);
+        }
+    }
+    if (c->scan > 0) c->cur_lba += 8;                       /* fast forward */
+    else if (c->scan < 0) c->cur_lba = c->cur_lba > 10 ? c->cur_lba - 10 : 0;   /* rewind */
+    else c->cur_lba++;
+    psx_schedule_periodic(p, EV_CDROM_READ, c->read_period);
+}
+
 void cdrom_read_event(psx *p)
 {
     psx_cdrom *c = &p->cd;
     u8 raw[2352];
     u8 r[1];
+    if (c->playing) { play_event(p); return; }
     if (!c->reading) return;
     if (c->seeking) {
         c->seeking = false;
@@ -457,9 +635,11 @@ void cdrom_read_event(psx *p)
     memcpy(c->last_subheader, raw + 16, 4);
     c->cur_lba++;
     c->sectors_read++;
-    /* XA real-time audio sectors would go to the ADPCM decoder here. */
-    if ((c->mode & 0x40) && raw[15] == 2 && (raw[18] & 0x44) == 0x44) {
-        nr_unimplemented("cdrom", "XA-ADPCM sector playback");
+    /* XA-ADPCM enabled: audio sectors (Form 2, real-time audio) go to the
+     * decoder instead of the CPU; with the filter on, only the selected
+     * file/channel is played and other audio sectors are skipped */
+    if ((c->mode & 0x40) && raw[15] == 2 && (raw[18] & 0x24) == 0x24) {
+        if (!(c->mode & 0x08) || (raw[16] == c->filter_file && raw[17] == c->filter_chan)) xa_sector(p, raw);
     } else if (c->irq_flags & 7) {
         /* Host has not acknowledged the previous INT yet: buffer (overrun drops older). */
         memcpy(c->pending_sector, raw, sizeof(raw));

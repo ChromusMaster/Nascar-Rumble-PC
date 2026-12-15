@@ -106,6 +106,8 @@ static void settings_load(settings *s)
 static const char *const k_scal[] = { "integer", "nearest", "bilinear", "sharp" };
 static const char *const k_ar[] = { "4:3", "stretch", "16:9" };
 
+static bool g_put_ok;   /* false once one setting could not be written */
+
 static void put(const settings *s, const char *key, const char *fmt, ...)
 {
     char b[1100];
@@ -113,13 +115,14 @@ static void put(const settings *s, const char *key, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(b, sizeof(b), fmt, ap);
     va_end(ap);
-    nr_config_update_file(s->ini, key, b);
+    if (!nr_config_update_file(s->ini, key, b)) g_put_ok = false;
 }
 
-static void settings_save(const settings *s)
+static bool settings_save(const settings *s)
 {
     const nr_options *o = &s->o;
     const nr_gfx_settings *g = &o->gfx;
+    g_put_ok = true;
     put(s, "game.disc", "%s", o->cfg_disc);
     put(s, "game.disc_image", "%s", o->cfg_disc_image);
     put(s, "game.language", "%s", o->language);
@@ -158,6 +161,7 @@ static void settings_save(const settings *s)
     put(s, "engine.threads", "%d", o->threads);
     put(s, "debug.log_level", "%d", o->log_level);
     put(s, "launcher.language", "%s", l10n_get(l10n_current())->code);
+    return g_put_ok;
 }
 
 /* ------------------------------------------------------------ helpers */
@@ -939,23 +943,29 @@ static void frame(launcher *L)
     /* footer */
     lui_help(u, T(S_H_SAVE));
     if (lui_button(u, lui_r(u, 566, 590, 120, 38), T(S_BTN_SAVE), false)) {
-        settings_save(&L->st);
-        set_status(L, LUI_GREEN, "%s", T(S_STATUS_SAVED));
+        if (settings_save(&L->st)) set_status(L, LUI_GREEN, "%s", T(S_STATUS_SAVED));
+        else set_status(L, LUI_RED, "%s", T(S_STATUS_SAVE_FAILED));
     }
     lui_help(u, T(S_H_PLAY));
     if (lui_button(u, lui_r(u, 696, 590, 140, 38), T(S_BTN_PLAY), true) || L->autoplay == 1) {
         L->autoplay = 2;
         char exe[1100], err[256], token[33], logf[1100];
         const char *argv[8];
-        settings_save(&L->st);
         nr_sibling_exe(exe, sizeof(exe), "nrengine");
-        if (!nr_file_exists(exe)) set_status(L, LUI_RED, "%s", T(S_STATUS_ENGINE_MISSING));
+        /* the engine reads its settings from the file: do not start it with old ones */
+        if (!settings_save(&L->st)) set_status(L, LUI_RED, "%s", T(S_STATUS_SAVE_FAILED));
+        else if (!nr_file_exists(exe)) set_status(L, LUI_RED, "%s", T(S_STATUS_ENGINE_MISSING));
         else {
             nr_session_token(token);
             nr_path_join(logf, sizeof(logf), nr_user_dir(), "nrengine.log");
             argv[0] = exe; argv[1] = "--config"; argv[2] = L->st.ini; argv[3] = "--launcher-session"; argv[4] = token;
             argv[5] = "--log-file"; argv[6] = logf; argv[7] = NULL;
-            remove(logf);
+            {
+                /* keep the previous session's log as nrengine.log.1 */
+                char prev[1110];
+                snprintf(prev, sizeof(prev), "%s.1", logf);
+                if (nr_file_exists(logf)) { nr_remove(prev); nr_rename_noreplace(logf, prev); }
+            }
             L->engine = nr_proc_spawn(argv, NR_SESSION_ENV, token, err, sizeof(err));
             if (!L->engine) set_status(L, LUI_RED, "%s", err);
             else {
@@ -1191,6 +1201,8 @@ int main(int argc, char **argv)
             L->u.my = wh > 0 ? my * L->th / wh : my;
         }
         L->u.mdown = (mstate & SDL_BUTTON_LMASK) != 0;
+#ifdef NR_TEST_HOOKS
+        /* test hooks (builds with -DNR_TEST_HOOKS=ON only) */
         if (!L->autoplay && getenv("NRLAUNCHER_AUTOPLAY") && nr_sdl_ticks() > 1500) L->autoplay = 1;
         {   /* test hook: NRLAUNCHER_TEST_CLICKS="x,y;x,y;..." clicks at window pixel
              * positions, one every 8 frames (used to reproduce UI problems) */
@@ -1208,12 +1220,15 @@ int main(int argc, char **argv)
             }
             tframe++;
         }
+#endif
         frame(L);
+#ifdef NR_TEST_HOOKS
         {
             static int nframes;
             const char *shot = getenv("NRLAUNCHER_SCREENSHOT"), *sf = getenv("NRLAUNCHER_SCREENSHOT_FRAME");
             if (shot && ++nframes == (sf ? atoi(sf) : 10)) { nr_write_png(shot, L->u.s.px, L->u.s.w, L->u.s.h); quit = true; }
         }
+#endif
         SDL_UpdateTexture(L->tex, NULL, L->u.s.px, L->tw * 4);
         SDL_RenderClear(L->ren);
         nr_sdl_render_texture(L->ren, L->tex, NULL, NULL);

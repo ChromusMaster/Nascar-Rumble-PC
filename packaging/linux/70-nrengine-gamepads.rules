@@ -3,9 +3,13 @@
 # The engine reads controllers through SDL2 (operating-system driver) and,
 # optionally, directly through the Linux hidraw interface. Reading hidraw
 # needs read permission on /dev/hidrawN. These rules grant it to the user
-# logged in at the local seat (systemd-logind "uaccess" tag), only for
-# devices from vendors that make game controllers or USB pad adapters.
-# Keyboards, mice and security keys are NOT matched.
+# logged in at the local seat (systemd-logind "uaccess" tag). A vendor is
+# matched as a whole only when it makes nothing but game controllers or pad
+# adapters; vendors that also make keyboards, mice or other input devices are
+# matched by product ID (game controllers only), because hidraw access to a
+# keyboard would let any program of the user read what is typed.
+# Controllers that are not listed still work through SDL; to give the engine
+# hidraw access to one, see docs/CONTROLLERS.md.
 #
 # Installed by the .deb package as /usr/lib/udev/rules.d/70-nrengine-gamepads.rules
 # Manual install: sudo cp 70-nrengine-gamepads.rules /etc/udev/rules.d/ &&
@@ -23,19 +27,30 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="0583", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c216", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c218", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c219", TAG+="uaccess"
-# Generic "USB Gamepad" chips (12bd, 2563/ShanWan, 2dc8/8BitDo, 20d6/PowerA)
+# Generic "USB Gamepad" chips (12bd, 2563/ShanWan, 20d6/PowerA)
 KERNEL=="hidraw*", ATTRS{idVendor}=="12bd", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="2563", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="2dc8", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="20d6", TAG+="uaccess"
-# Sony (DualShock 3/4, DualSense) and Nintendo (Switch Pro, SNES/N64 online pads)
-KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="057e", TAG+="uaccess"
-# HORI, Mad Catz, Thrustmaster, Saitek, PDP, Hyperkin pads
+# Sony: DualShock 3, DualShock 4 (two revisions), DualShock 4 USB adapter,
+# DualSense, DualSense Edge
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0268", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="05c4", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="09cc", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0ba0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0ce6", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0df2", TAG+="uaccess"
+# Nintendo: Joy-Con (L), Joy-Con (R), Switch Pro Controller, SNES and N64
+# controllers for Nintendo Switch Online
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2006", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2007", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2009", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2017", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2019", TAG+="uaccess"
+# HORI, Thrustmaster, PDP, Hyperkin pads
+# (8BitDo 2dc8, Mad Catz 0738 and Saitek 06a3 also make keyboards/mice and are
+# not matched: their pads work through SDL, or add their product ID locally)
 KERNEL=="hidraw*", ATTRS{idVendor}=="0f0d", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0738", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="044f", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="06a3", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="0e6f", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="2e24", TAG+="uaccess"
 # Betop / generic Chinese pads

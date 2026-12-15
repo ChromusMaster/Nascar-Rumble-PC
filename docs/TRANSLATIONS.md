@@ -11,7 +11,7 @@ The first matching location wins:
 3. `mods/` beside the executables.
 4. `mods/` under `nr_share_dir()`.
 
-On Windows, a writable executable folder is portable storage. Otherwise data goes to `%APPDATA%/NREngine`. On Linux, a writable executable folder outside `/usr/` and `/opt/` is portable storage. Installed Linux data goes to `$XDG_DATA_HOME/nrengine`, or `$HOME/.local/share/nrengine` when that variable is unset. Settings use `$XDG_CONFIG_HOME/nrengine` or `$HOME/.config/nrengine`; these are not necessarily the data directory. Shared installations use `/usr/share/nrengine`, `/usr/local/share/nrengine`, or the prefix-derived shared folder documented by `src/common/paths.c`.
+On Windows, a writable executable folder is portable storage, except under `Program Files`, which is always treated as an installation. Otherwise data goes to `%APPDATA%/NREngine`. On Linux, a writable executable folder outside `/usr/` and `/opt/` is portable storage. Installed Linux data goes to `$XDG_DATA_HOME/nrengine`, or `$HOME/.local/share/nrengine` when that variable is unset. Settings use `$XDG_CONFIG_HOME/nrengine` or `$HOME/.config/nrengine`; these are not necessarily the data directory. Shared installations use `/usr/share/nrengine`, `/usr/local/share/nrengine`, or the prefix-derived shared folder documented by `src/common/paths.c`.
 
 ## Launcher catalog
 

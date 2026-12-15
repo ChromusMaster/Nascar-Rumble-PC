@@ -155,16 +155,17 @@ static UINT64 ring_alloc(d12 *d, UINT64 size, UINT64 align)
 {
     UINT64 at = (d->ring_pos + align - 1) & ~(align - 1);
     if (at + size > RING_SIZE) {
-        /* re-establish the recording state after the flush */
-        D3D12_CPU_DESCRIPTOR_HANDLE rt;
+        /* flush and continue recording; draw() binds its render target again
+         * for every call because the flush loses that binding */
         bool had = d->recording;
-        submit(d);
-        if (had) {
-            begin(d);
-            (void)rt;
+        if (size > RING_SIZE) {
+            static bool warned;
+            if (!warned) { warned = true; NR_WARN("d3d12", "upload of %llu bytes larger than the %u MB ring; skipped", (unsigned long long)size, RING_SIZE >> 20); }
+            return (UINT64)-1;
         }
+        submit(d);
+        if (had) begin(d);
         at = 0;
-        if (size > RING_SIZE) return (UINT64)-1;
     }
     d->ring_pos = at + size;
     return at;
@@ -558,7 +559,7 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
             }
             IDXGIFactory4_Release(f2);
         }
-        snprintf(b->description, sizeof(b->description), "Direct3D 12 (feature level 11_0), %s", name);
+        snprintf(b->description, sizeof(b->description), "Direct3D 12 (feature level 11_0), %.100s", name);
     }
     if (!d12_configure(b, nr_gfx_fit(s, b->max_vram_scale, &fit))) { snprintf(err, n, "initial configuration not supported"); return false; }
     return true;
@@ -717,7 +718,10 @@ static void d12_present(nr_vbackend *b, const nr_vpresent *p)
             ID3D12Resource_Unmap(d->readback, 0, &r);
         }
     }
-    IDXGISwapChain3_Present(d->sc, d->s.vsync ? 1 : 0, 0);
+    {
+        HRESULT hr = IDXGISwapChain3_Present(d->sc, d->s.vsync ? 1 : 0, 0);
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) b->device_lost = true;
+    }
 }
 
 static void d12_shutdown(nr_vbackend *b)

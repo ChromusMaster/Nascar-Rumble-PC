@@ -195,10 +195,16 @@ void timers_hblank(psx *p)
     }
 }
 
+/* Call BEFORE gpu.in_vblank changes: timer 1 counts up to this point with
+ * the gate state that was in effect (pause modes depend on in_vblank). */
+void timers_vblank_sync(psx *p) { sync(p, 1); }
+
+/* Call AFTER gpu.in_vblank changed: applies the reset/unpause of the sync
+ * mode and schedules timer 1 with the new gate state. */
 void timers_vblank(psx *p, bool start)
 {
     psx_timer *t1 = &p->timers[1];
-    sync(p, 1);
+    sync(p, 1);   /* no time passed since timers_vblank_sync: only keeps last_update exact */
     if ((t1->mode & 1) && start) {
         u32 sm = (t1->mode >> 1) & 3;
         if (sm == 1 || sm == 2) t1->counter = 0;

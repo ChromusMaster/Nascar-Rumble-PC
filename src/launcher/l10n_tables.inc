@@ -24,6 +24,7 @@ static const char *const k_pt_BR[S_COUNT] = {
     [S_STATUS_NODISC] = "Nenhuma imagem encontrada. Coloque a sua cópia do NASCAR Rumble (EUA) na pasta gamedata ou use Procurar.",
     [S_STATUS_BAD] = "Esta imagem não pode ser usada: %s",
     [S_STATUS_SAVED] = "Configurações salvas.",
+    [S_STATUS_SAVE_FAILED] = "Não foi possível salvar as configurações (veja o log). O jogo não foi iniciado.",
     [S_STATUS_RUNNING] = "O jogo está em execução...",
     [S_STATUS_ENGINE_ERR] = "A engine parou com um erro (código %d). Detalhes: %s",
     [S_STATUS_ENGINE_MISSING] = "A engine (nrengine) não foi encontrada ao lado do inicializador.",

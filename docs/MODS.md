@@ -68,7 +68,8 @@ accents = ascii        ; default: "ção" becomes "cao" (the game font is ASCII 
   texts), but very long texts may not fit the menu box.
 - **`[exe]`** — messages stored in the executable itself (pause, warnings).
   The executable's copy **in memory** is changed in place; the translation must
-  fit the space of the original (the excess is cut and logged).
+  fit the space of the original. A longer translation is not used (the
+  original message stays) and a warning is logged.
 - Codes such as `[+11]`, `[-02]` and `\x13` control position/colour: keep them.
   Accepted escapes: `\xNN`, `\n`, `\\`.
 

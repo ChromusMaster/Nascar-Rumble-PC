@@ -17,7 +17,6 @@
 
 /* Clocks. CPU 33.8688 MHz; NTSC consoles use a 53.693175 MHz video clock
  * (psx-spx "GPU Timings"). Video cycles -> CPU cycles = v * NUM / DEN. */
-#define PSX_CPU_HZ 33868800u
 #define PSX_VCLK_TO_CPU_NUM 33868800ull
 #define PSX_VCLK_TO_CPU_DEN 53693175ull
 
@@ -144,6 +143,7 @@ typedef struct {
 } psx_gpu;
 
 /* --------------------------------------------------------------- CDROM --- */
+#define CD_AUDIO_FIFO 8192         /* stereo frames at 44100 Hz (~186 ms) */
 typedef struct {
     u8 index;
     u8 param[16]; int nparam;
@@ -178,6 +178,15 @@ typedef struct {
     bool muted, adpcm_muted;
     u64 read_period;               /* cycles per sector */
     u32 sectors_read;
+    /* CD audio (CD-DA tracks and XA-ADPCM sectors), resampled to 44100 Hz
+     * and taken by the SPU one frame per sample */
+    s16 audio[CD_AUDIO_FIFO][2];
+    u32 audio_r, audio_w;          /* ring indices (< CD_AUDIO_FIFO) */
+    s32 xa_old[2], xa_older[2];    /* ADPCM history per channel */
+    s16 xa_prev[2];                /* last decoded frame (resampler) */
+    u32 xa_phase;                  /* resampler position, 16.16 */
+    s8 scan;                       /* +1 Forward, -1 Backward, 0 normal play */
+    u8 play_track;                 /* track being played (autopause/report) */
 } psx_cdrom;
 
 /* ----------------------------------------------------------------- SPU --- */
@@ -348,6 +357,9 @@ bool psx_state_load(psx *p, const u8 *in, size_t len);
 void spu_state_ext(psx *p, void **ptr, size_t *size);
 void hle_state_blob(psx *p, void **ptr, size_t *size);
 void hle_restore_host_fields(psx *p, const void *old_blob);
+/* snapshot checks: every index/count in the blob is within its array */
+bool spu_state_ext_valid(const void *blob);
+bool hle_state_blob_valid(const void *blob);
 void psx_destroy(psx *p);
 void psx_reset(psx *p);
 void psx_attach_disc(psx *p, nr_disc *d);
@@ -414,6 +426,7 @@ u32 timers_read(psx *p, u32 addr);
 void timers_write(psx *p, u32 addr, u32 v);
 void timers_event(psx *p, int t);
 void timers_hblank(psx *p);
+void timers_vblank_sync(psx *p);
 void timers_vblank(psx *p, bool start);
 
 /* gpu.c */
@@ -439,6 +452,12 @@ void cdrom_write(psx *p, u32 reg, u8 v);
 void cdrom_event(psx *p);
 void cdrom_read_event(psx *p);
 u32 cdrom_dma_read(psx *p);
+/* next CD audio frame for the SPU (after the CD volume matrix); 0 if none */
+void cdrom_audio_pop(psx *p, s16 *l, s16 *r);
+/* XA-ADPCM: decodes the 18 sound groups of one sector (data at raw+24) into
+ * interleaved samples; returns the number of samples per channel written.
+ * Exposed for tests. */
+int cdrom_xa_decode(const u8 *raw, s32 old[2], s32 older[2], s16 *out, bool *stereo, u32 *rate);
 
 /* spu.c */
 void spu_init(psx *p);

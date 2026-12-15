@@ -16,7 +16,21 @@ set(NR_SDL_VERSION "AUTO" CACHE STRING "SDL major version: AUTO, 2 or 3")
 set_property(CACHE NR_SDL_VERSION PROPERTY STRINGS AUTO 2 3)
 option(NR_BUILD_TESTS "Build unit tests" ON)
 
-option(NR_WERROR "Treat compiler warnings as errors" ON)
+# OFF by default so that a newer compiler with new warnings does not break the
+# build for users and distributions; CI and development builds turn it on.
+option(NR_WERROR "Treat compiler warnings as errors" OFF)
+# Environment-variable test hooks of nrengine/nrlauncher (scripted clicks,
+# screenshots, Esc at a frame). Never enabled in release builds.
+option(NR_TEST_HOOKS "Build the test hooks driven by environment variables" OFF)
+if(NR_TEST_HOOKS)
+  add_compile_definitions(NR_TEST_HOOKS=1)
+endif()
+# AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)
+option(NR_SANITIZE "Build with -fsanitize=address,undefined" OFF)
+if(NR_SANITIZE AND NOT MSVC)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=address,undefined)
+endif()
 if(MSVC)
   add_compile_options(/W3 /D_CRT_SECURE_NO_WARNINGS)
   if(NR_WERROR)
@@ -173,6 +187,9 @@ if(NR_BUILD_TESTS)
   add_executable(nr_render_security tests/test_render_security.c)
   target_link_libraries(nr_render_security nrcore)
   add_test(NAME render_security COMMAND nr_render_security)
+  add_executable(nr_regressions tests/test_regressions.c)
+  target_link_libraries(nr_regressions nrcore)
+  add_test(NAME regressions COMMAND nr_regressions)
   add_executable(nr_config_security tests/test_config_security.c)
   target_link_libraries(nr_config_security nrcore)
   add_test(NAME config_security COMMAND nr_config_security)
@@ -226,7 +243,14 @@ if(UNIX AND NOT APPLE)
   set(CPACK_PACKAGE_VERSION "${NR_VERSION_FULL}")
   set(CPACK_DEBIAN_PACKAGE_VERSION "${PROJECT_VERSION}~${NR_VERSION_PRERELEASE}")
   set(CPACK_DEBIAN_PACKAGE_EPOCH 1)
-  set(CPACK_PACKAGE_CONTACT "NR Engine maintainers <nrengine@localhost>")
+  # Debian requires "Name <e-mail>" with a real address: pass
+  # -DNR_DEB_MAINTAINER="Your Name <you@example.org>" when building a package
+  # that is distributed.
+  set(NR_DEB_MAINTAINER "NR Engine maintainers <nrengine@localhost>" CACHE STRING "Maintainer field of the .deb package")
+  if(NR_DEB_MAINTAINER MATCHES "@localhost>")
+    message(STATUS "NR_DEB_MAINTAINER is a placeholder (${NR_DEB_MAINTAINER}); set it before distributing a .deb")
+  endif()
+  set(CPACK_PACKAGE_CONTACT "${NR_DEB_MAINTAINER}")
   set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Reimplementation engine for NASCAR Rumble (requires your own disc)")
   set(CPACK_PACKAGE_DESCRIPTION "NR Engine runs the PlayStation game NASCAR Rumble from the user's own disc
 image, with enhanced rendering (OpenGL or software), a launcher and generic USB

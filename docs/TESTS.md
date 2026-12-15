@@ -87,5 +87,5 @@ done locally.
 | Validate a native routine | `--verify-natives` (report on exit) |
 | Isolate the GPU model / natives | `--gpu-instant`, `--no-native` |
 | Compare physics settings | `--save-state-at N:FILE` once, then several `--load-state FILE` runs with different `--overclock` / `--physics-step` and `--screenshot-at` (snapshots hold game memory: keep them local) |
-| Reproduce a launcher UI problem | `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_TAB`, `NRLAUNCHER_LANG`; build with `-DCMAKE_C_FLAGS=-fsanitize=address` to catch memory errors |
+| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB` and `NRLAUNCHER_LANG` work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
 | Engine log of a launcher session | `nrengine.log` in the settings folder |

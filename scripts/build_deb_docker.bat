@@ -14,7 +14,7 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist "%NR_ROOT%\dist" mkdir "%NR_ROOT%\dist"
-docker run --rm -v "%NR_ROOT%:/src:ro" -v "%NR_ROOT%\dist:/dist" %NR_IMAGE% sh -c "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends build-essential cmake libsdl3-dev dpkg-dev file ca-certificates >/dev/null; cp -r /src /tmp/nrengine; rm -rf /tmp/nrengine/build-* /tmp/nrengine/dist; find /tmp/nrengine/scripts /tmp/nrengine/packaging -type f \( -name '*.sh' -o -name postinst -o -name '*.rules' -o -name '*.desktop' \) -exec sed -i 's/\r$//' {} +; BUILD_DIR=/tmp/build-deb DIST_DIR=/dist sh /tmp/nrengine/scripts/build_deb.sh"
+docker run --rm -v "%NR_ROOT%:/src:ro" -v "%NR_ROOT%\dist:/dist" %NR_IMAGE% sh -c "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends build-essential cmake libsdl3-dev dpkg-dev file ca-certificates >/dev/null; mkdir -p /tmp/nrengine; tar -C /src --exclude=./gamedata --exclude='./build*' --exclude=./dist --exclude=./.git --exclude='*.bin' --exclude='*.cue' --exclude='*.iso' --exclude='*.img' --exclude='*.mcd' --exclude='*.mcr' --exclude='*.nrs' -cf - . | tar -C /tmp/nrengine -xf -; find /tmp/nrengine/scripts /tmp/nrengine/packaging -type f \( -name '*.sh' -o -name postinst -o -name '*.rules' -o -name '*.desktop' \) -exec sed -i 's/\r$//' {} +; BUILD_DIR=/tmp/build-deb DIST_DIR=/dist sh /tmp/nrengine/scripts/build_deb.sh"
 if errorlevel 1 exit /b 1
 echo The package is in "%NR_ROOT%\dist".
 exit /b 0

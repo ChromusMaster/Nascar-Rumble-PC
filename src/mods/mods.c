@@ -10,7 +10,7 @@
  *    BIOS and is never used by the game.
  *  - messages inside the executable (pause menu, warnings...): replaced in
  *    the RAM copy of the executable when the new text fits in the space the
- *    original string occupies (longer texts are cut and reported).
+ *    original string occupies (longer texts are not used and are reported).
  * Accented letters are converted to plain ASCII unless the mod asks to keep
  * them, because the game's fonts only contain ASCII glyphs.
  *
@@ -126,14 +126,37 @@ static char *unquote(char *s)
 
 static int cmp_fe(const void *a, const void *b) { int x = ((const fe_entry *)a)->id, y = ((const fe_entry *)b)->id; return (x > y) - (x < y); }
 
-static void load_text(nr_mods *m, const char *path)
+/* path is base/rel, used in messages; the file is read through
+ * nr_read_file_under (no link can be swapped in after the path check) */
+static void load_text(nr_mods *m, const char *base, const char *rel, const char *path)
 {
     u8 *txt;
-    long n = nr_read_file_limited(path, &txt, 1024u * 1024u);
+    long n = nr_read_file_under(base, rel, &txt, 1024u * 1024u);
     char *line, *next, section[16] = "";
     int lineno = 0;
     if (n < 0) return;
     if (memchr(txt, 0, (size_t)n)) { NR_WARN("mods", "catalog contains NUL; rejected"); free(txt); return; }
+    /* [options] apply to this file only, wherever the section is: read them
+     * first (texts are encoded while they are read) */
+    m->keep_accents = false;
+    {
+        char *copy = (char *)malloc((size_t)n + 1), *l, *nx;
+        bool in_opt = false;
+        if (!copy) { free(txt); return; }
+        memcpy(copy, txt, (size_t)n + 1);
+        for (l = copy; l && *l; l = nx) {
+            char *t, *eq;
+            nx = strchr(l, '\n');
+            if (nx) *nx++ = 0;
+            t = trim(l);
+            if (l == copy && strlen(t) >= 3 && memcmp(t, "\xEF\xBB\xBF", 3) == 0) t += 3;
+            if (*t == '[') { in_opt = strncmp(t, "[options]", 9) == 0; continue; }
+            if (!in_opt || *t == '#' || *t == ';' || !(eq = strchr(t, '='))) continue;
+            *eq = 0;
+            if (strcmp(trim(t), "accents") == 0) m->keep_accents = strcmp(trim(eq + 1), "keep") == 0;
+        }
+        free(copy);
+    }
     for (line = (char *)txt; line && *line; line = next) {
         char *t, *eq;
         next = strchr(line, '\n');
@@ -147,14 +170,7 @@ static void load_text(nr_mods *m, const char *path)
             if (e) { *e = 0; nr_strlcpy(section, t + 1, sizeof(section)); }
             continue;
         }
-        if (strcmp(section, "options") == 0) {
-            eq = strchr(t, '=');
-            if (eq) {
-                *eq = 0;
-                if (strcmp(trim(t), "accents") == 0) m->keep_accents = strcmp(trim(eq + 1), "keep") == 0;
-            }
-            continue;
-        }
+        if (strcmp(section, "options") == 0) continue;   /* already read above */
         if (strcmp(section, "fe") == 0) {
             /* 100 = texto */
             int id;
@@ -244,7 +260,7 @@ static void file_cb(void *user, const char *name, bool is_dir)
             NR_WARN("mods", "%s ignored: the executable and SYSTEM.CNF cannot be replaced", rel);
             return;
         }
-        n = nr_read_file_limited(full, &data, 64u * 1024u * 1024u);
+        n = nr_read_file_under(dc->w->base, rel, &data, 64u * 1024u * 1024u);
         if (n < 0) { NR_WARN("mods", "could not read %s", full); return; }
         if (nr_disc_overlay_file(dc->w->disc, rel, data, (u32)n, err, sizeof(err))) {
             dc->w->m->files++;
@@ -296,7 +312,7 @@ static void load_mod(nr_mods *m, const char *rel, nr_disc *disc)
     if (m->names[0]) strncat(m->names, ", ", sizeof(m->names) - strlen(m->names) - 1);
     strncat(m->names, rel, sizeof(m->names) - strlen(m->names) - 1);
     nr_path_join(p, sizeof(p), dir, "text.txt");
-    if (nr_safe_relative_path(dir, "text.txt")) load_text(m, p);
+    if (nr_file_exists(p)) load_text(m, dir, "text.txt", p);
     nr_path_join(w.base, sizeof(w.base), dir, "files");
     w.m = m;
     w.disc = disc;
@@ -351,7 +367,7 @@ static bool nat_gettext(psx *p, u64 *cycles)
     return false;  /* not translated: the original routine runs */
 }
 
-static void patch_exe_strings(nr_mods *m, psx *p)
+static void patch_exe_strings(nr_mods *m, psx *p, bool quiet)
 {
     u8 *ram = psx_ram_ptr(p, 0x80010000u);
     u32 len = 0xA0000, i, k;
@@ -375,9 +391,9 @@ static void patch_exe_strings(nr_mods *m, psx *p)
             done++;
             k += cap;
         }
-        if (!found) NR_WARN("mods", "original message not found in the executable: \"%s\"", o);
+        if (!found && !quiet) NR_WARN("mods", "original message not found in the executable: \"%s\"", o);
     }
-    if (m->nex) NR_INFO("mods", "%d executable messages translated", done);
+    if (m->nex && !quiet) NR_INFO("mods", "%d executable messages translated", done);
 }
 
 void nr_mods_attach(nr_mods *m, psx *p)
@@ -389,14 +405,17 @@ void nr_mods_attach(nr_mods *m, psx *p)
     if (!m) return;
     m->p = p;
     g_mods = m;
-    patch_exe_strings(m, p);
+    patch_exe_strings(m, p, false);
     if (!m->nfe) return;
     for (k = 0; k < 4; k++) if (psx_ram_r32(p, GETTEXT_ADDR + (u32)k * 4) != sig[k]) ok = false;
     if (!ok) { NR_WARN("mods", "the game text routine does not match; menu texts not translated"); return; }
     for (i = 0; i < m->nfe; i++) {
         size_t l = strlen(m->fe[i].text) + 1;
+        u8 *dst;
         if (at + l > K_MODSTR_END) { NR_WARN("mods", "menu texts exceed 24 KB; the rest stay in the original language"); break; }
-        memcpy(psx_ram_ptr(p, 0x80000000u + at), m->fe[i].text, l);
+        dst = psx_ram_ptr(p, 0x80000000u + at);
+        if (!dst) break;
+        memcpy(dst, m->fe[i].text, l);
         m->fe[i].addr = 0x80000000u + at;
         at += (u32)l;
     }
@@ -405,6 +424,23 @@ void nr_mods_attach(nr_mods *m, psx *p)
 }
 
 void nr_mods_frame(nr_mods *m, psx *p) { (void)m; (void)p; }
+
+/* A snapshot replaces the whole RAM: it may have been taken without this mod
+ * (or with another one), so the translated texts are written again at the
+ * addresses the native GetText returns, and the executable messages are
+ * translated again (those already translated are simply not found). */
+void nr_mods_state_loaded(nr_mods *m, psx *p)
+{
+    int i;
+    if (!m || m->p != p) return;
+    patch_exe_strings(m, p, true);
+    for (i = 0; i < m->nfe; i++) {
+        u8 *dst;
+        if (!m->fe[i].addr) continue;
+        dst = psx_ram_ptr(p, m->fe[i].addr);
+        if (dst) memcpy(dst, m->fe[i].text, strlen(m->fe[i].text) + 1);
+    }
+}
 
 void nr_mods_close(nr_mods *m)
 {
@@ -448,7 +484,7 @@ bool nr_mods_export_text(nr_disc *d, const char *out_path, char *err, size_t err
                "#\n"
                "# [fe]  menu texts: number = text (delete the lines you do not translate)\n"
                "# [exe] executable messages: \"original\" = \"translation\" (the translation cannot\n"
-               "#       be longer than the space of the original; the excess is cut)\n"
+               "#       be longer than the space of the original; a longer one is not used)\n"
                "# Codes such as [+11] and \\x13 control formatting/colours: keep them.\n\n"
                "[options]\n# accents = ascii   (default: accented letters become ASCII; the game font has no accents)\n# accents = keep\n\n[fe]\n");
     for (i = 0; i < tab_sz;) {

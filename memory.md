@@ -121,9 +121,16 @@ seems to need one, stop and ask the user.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
   state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, …) and `CHANGELOG.md`.
 - **Known limits:** see `docs/STATUS.md` ("Known differences").
+- **Prepared, not active features:** DLSS, FSR 1/2/3/4, MSAA, anisotropic
+  filtering and CAS have settings, GPU detection (`src/render/gpucaps.c`) and
+  launcher rows, but no renderer runs them; their SDKs stay outside the
+  repository (`NR_DLSS`, `NR_FFX`, `NR_FSR`, `NR_CAS`). The temporal upscalers
+  still need depth and motion vectors, a decision that is the user's (see
+  `docs/GRAPHICS.md`).
 
 ## Update log
 
 Add one line per change to this file: date (YYYY-MM-DD), who, what.
 
 - 2026-12-15 — Claude (branch `claude-fixes`) — created with the user's seven rules.
+- 2026-12-15 — Claude (branch `claude-fixes`) — added the prepared graphics features and the SDK rule.

@@ -107,7 +107,7 @@ and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 |---|---|
 | Windows 10 (x86-64) | built with MinGW-w64 GCC and SDL3; boot to race verified; every renderer starts |
 | Windows 7 SP1 / 8.x / 11 | supported by the code (Windows 7 API level); not tested on real hardware |
-| Linux (x86-64) | GCC and Clang, SDL3 or SDL2; unit tests and sanitizers run in CI (not yet run since the latest changes); boot to race verified with OpenGL (Mesa) in earlier builds |
+| Linux (x86-64) | GCC and Clang, SDL3 or SDL2; unit tests and sanitizers pass in CI (2026-12-15); boot to race verified with OpenGL (Mesa) in earlier builds |
 | Debian 13 / Ubuntu 26.04 | `.deb` built for both; not yet installed on a clean system |
 | macOS | not supported |
 

@@ -46,7 +46,9 @@ features, but they were not walked through systematically.
 | Headless run | 1 200 frames from boot: intro video plays, no error, no halt |
 | CD-DA / XA-ADPCM / multi-track CUE | synthetic tests in `tests/test_regressions.c` (the game uses none of them) |
 | Crash report | a forced access violation produced the report with version, commit, module offset, log tail and the issue address |
-| Not run yet | the CI workflow (new `windows-gui` job, sanitizers with the fontconfig fix), Linux, a crash on Linux, Direct3D device loss on real hardware |
+| CI | every job passes on the branch (unit Linux/Windows, `windows-gui` with SDL3 and Direct3D, sanitizers with the fontconfig fix, CodeQL) |
+| Prepared features | DLSS, FSR 1/2/3/4, MSAA, anisotropic filtering, CAS: settings, GPU detection and launcher rows checked by tests and screenshots on an RTX 3060; no renderer runs them yet |
+| Not run yet | the game on Linux, a crash on Linux, Direct3D device loss on real hardware |
 
 ### Validated in the development version (after 0.3.2)
 

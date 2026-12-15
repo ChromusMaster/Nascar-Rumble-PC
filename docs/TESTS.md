@@ -14,7 +14,7 @@ Development builds use `-DNR_WERROR=ON`; a warning is a failure.
 | Test program (CTest name) | What it covers |
 |---|---|
 | `nrtests` (`unit`) | the groups below; the game group with `NR_DISC` |
-| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents |
+| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, FSR 1.0, CAS, MSAA, anisotropic filtering) |
 | `nr_config_security` | configuration fault injection and atomic replacement |
 | `nr_font_security` | font bitmap sizes and allocation failures |
 | `nr_mod_security` | translation catalog parsing and unsafe paths |

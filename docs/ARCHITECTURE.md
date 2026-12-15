@@ -62,7 +62,8 @@ replaced without touching the core.
 | `src/app` | integration: options, identification, loading, captures, WAV audio, audio rate control |
 | `src/mods/mods.c` | `mods/Language` and other mods: texts (native GetText, EXE messages in RAM) and replacement files |
 | `src/render/rlist.c` | drawing command list recorded by the emulated GPU (side channel; does not affect emulation) |
-| `src/render/swr.c`, `postfx.c`, `gfx.c`, `pgxp.h` | software enhanced renderer (multithreaded), post-processing, adjustments, vertex precision cache |
+| `src/render/swr.c`, `postfx.c`, `gfx.c`, `pgxp.h` | software enhanced renderer (multithreaded), post-processing, adjustments (plus the MSAA and anisotropic-filtering rules), vertex precision cache |
+| `src/render/gpucaps.c`, `upscale.c`, `fsr1.c`, `cas.c` | prepared, not active yet: GPU identification (NVIDIA RTX series, AMD RDNA 4), rules of the temporal upscalers (DLSS, FSR 2/3/4) and frame generation, AMD FSR 1.0 window scaling and AMD CAS; see [GRAPHICS.md](GRAPHICS.md) |
 | `src/render/gpu_replay.c` | command-list replay shared by the OpenGL and Direct3D renderers |
 | `src/platform/video.h`, `sdl2/vb_software.c`, `sdl2/vb_opengl.c`, `gl_shaders.h`, `win32/vb_d3d9/10/11/12.c`, `win32/d3d_common.c`, `win32/d3d_shaders.h` | presentation renderers |
 | `src/input` | controllers: SDL game controller/joystick, direct HID (`hidraw.c`: Windows SetupAPI + `hid.dll`, Linux hidraw with our own descriptor parser `hidparse.c`), bindings and port configuration |

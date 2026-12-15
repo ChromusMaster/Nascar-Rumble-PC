@@ -202,6 +202,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--language NAME`, `--mod LIST` | language and other mods ([MODS.md](MODS.md)) |
 | `--renderer R` | renderer name (headless always draws with the software renderer) |
 | `--internal-res N`, `--aa N`, `--true-color`, `--no-dither`, `--filter N`, `--scaling M`, `--postfx M`, `--tonemap M`, `--pgxp`, `--widescreen` | picture enhancements |
+| `--msaa N`, `--anisotropy N`, `--cas S`, `--fsr-sharpness S`, `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
 | `--overclock N`, `--physics-step S`, `--threads N` | emulated CPU, physics step, renderer threads |
 | `--verify`, `--allow-modified` | disc checks |

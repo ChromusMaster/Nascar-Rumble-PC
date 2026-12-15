@@ -123,7 +123,7 @@ logs why.
 | API | Platforms | Features used | Notes |
 |---|---|---|---|
 | **OpenGL 3.3 core** | Windows, Linux, BSD | GLSL 3.30 with integer textures (exact palette and 15-bit decoding), framebuffer objects up to `GL_MAX_TEXTURE_SIZE`, blend equations with reverse subtract; functions loaded with `SDL_GL_GetProcAddress` (no GLEW/GLAD needed) | default on Linux; validated with Mesa (llvmpipe) |
-| **Direct3D 12** | Windows 10+ | pre-built PSOs for every blend combination, root constants, 64 MB upload ring, explicit barriers, flip-discard swap chain | **never executed**, see validation |
+| **Direct3D 12** | Windows 10+ | pre-built PSOs for every blend combination, root constants, 64 MB upload ring (a larger upload is skipped with one warning), explicit barriers, flip-discard swap chain | see validation |
 | **Direct3D 11** | Windows 7+ | Shader Model 4/5 with integers, 16384² render targets, staging copies | default on Windows |
 | **Direct3D 10/10.1** | Windows Vista+ | same SM4 shaders as D3D11 | 8192² limit |
 | **Direct3D 9 (Ex)** | Windows Vista+ | Shader Model 3 (equivalent floating-point arithmetic), dynamic BGRA textures, `StretchRect` for VRAM reads | for old cards |
@@ -156,8 +156,12 @@ unit tests.
 
 ## Validation status
 
-Development happens on Linux; the Windows binaries are cross-compiled
-(llvm-mingw). Validation done for version 0.3.0:
+Current branch (2026-12-15): every renderer builds on Windows with GCC 16.2,
+SDL3 and warnings as errors; the CI builds them too (`windows-gui` job).
+Direct3D 9/10/11/12 now detect a lost or removed device when presenting and
+the frontend starts the renderer again (or the next one that works); this
+recovery has not been exercised on real hardware. The table below is the
+validation of version 0.3.0 (Linux and Wine):
 
 | Renderer | How it was tested | Result |
 |---|---|---|

@@ -7,6 +7,7 @@
 #include "../src/psx/psx.h"
 #include "../src/app/audio_sync.h"
 #include "../src/disc/disc.h"
+#include "../src/common/crash.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -258,6 +259,19 @@ static void test_xa(void)
 int main(void)
 {
     nr_log_set_level(NR_LOG_ERROR);
+    {
+        /* crash report: header, cause, log tail and where to report */
+        u8 *t;
+        long n;
+        nr_crash_init("nrtest", ".");
+        NR_ERR("test", "line kept for the report");
+        CHECK(nr_crash_write_report("rt-crash.txt", "test cause"));
+        n = nr_read_file("rt-crash.txt", &t);
+        CHECK(n > 0 && strstr((char *)t, "test cause") && strstr((char *)t, "line kept for the report") &&
+              strstr((char *)t, nr_issues_url()) && strstr((char *)t, NR_VERSION_STRING));
+        free(t);
+        nr_remove("rt-crash.txt");
+    }
     test_multitrack();
     test_xa();
     test_ctrl();

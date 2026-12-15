@@ -10,6 +10,7 @@
 #include "../app/app.h"
 #include "../common/paths.h"
 #include "../common/proc.h"
+#include "../common/crash.h"
 #include "../disc/discsel.h"
 #include "../input/input.h"
 #include "../render/postfx.h"
@@ -1064,6 +1065,7 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
     nr_utf8_args(&argc, &argv);
     nr_paths_init();
+    nr_crash_init("nrlauncher", nr_user_dir());
     nr_log_set_level(NR_LOG_WARN);
     if (!nr_sdl_init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());

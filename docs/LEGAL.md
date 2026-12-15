@@ -18,7 +18,9 @@ contain no game content; captures of the running game are never committed.
 - files from the disc (`.TRK`, `.LSC`, `.WVE`, `.AV`, `GLBLDATA.PSX`…) or data
   extracted from them (textures, models, sounds, videos, screenshots, texts);
 - a PlayStation BIOS (the engine needs none: the kernel is reimplemented at
-  high level from public documentation);
+  high level from public documentation). No BIOS is downloaded, requested or
+  loaded by any program or script, and `check_package.py` refuses `SCPH*`
+  files;
 - saves / memory cards, machine snapshots.
 
 This applies to the source archive, the Windows zip and the Debian package
@@ -63,8 +65,20 @@ files or captures. The project's own images listed above are accepted only
 when their SHA-256 matches the value recorded in the script, so any change to
 them has to be reviewed. It is run on every source archive before delivery. The
 binary packages are checked by listing their contents (only the engine's own
-programs, `SDL2.dll` on Windows, documentation and the example language pack
+programs, the SDL DLL on Windows, documentation and the example language pack
 with translations written for the project).
+
+## Problem reports
+
+Crash reports and `nrengine.log` contain the program version, the commit,
+the operating system and log lines (file names, settings, engine messages).
+They contain no game data. Users are told to attach them to issues and never
+to attach game files, images, memory cards, save states or a BIOS.
+
+## Rules for contributors and LLM assistants
+
+[`memory.md`](../memory.md) records these rules for everyone who changes the
+repository, including LLM assistants.
 
 ## Trademarks
 

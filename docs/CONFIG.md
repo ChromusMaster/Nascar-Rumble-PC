@@ -25,7 +25,7 @@ instead. While the game runs there are no settings menus; the only keys are:
 |---|---|
 | **Esc** | pauses the game and shows *"Do you want to close the Engine?"*. **Yes** (selected by default, marked with an arrow) closes the engine; **No** resumes. Arrow keys / D-pad choose, Enter / ✕ confirm, Esc again = No |
 | **F11** | toggle full screen |
-| **F12** | PNG screenshot (in `screenshots/` in the data folder) |
+| **F12** | PNG screenshot (in `screenshots/` in the data folder, `screenshot_NNN.png`; an existing file is never replaced) |
 
 The launcher language (English US by default; English UK/Canada, Portuguese
 Brazil/Portugal, Spanish Spain/Mexico/Latin America/Argentina/US, Chinese
@@ -42,7 +42,7 @@ directly. Accepted formats:
 
 | Format | Notes |
 |---|---|
-| `.cue` + `.bin` (MODE2/2352) | recommended (1:1 copy of the disc) |
+| `.cue` + `.bin` (MODE2/2352) | recommended (1:1 copy of the disc). One or several `FILE` entries, `AUDIO` tracks, `INDEX 00/01` and `PREGAP` are understood; track 1 must be the data track. Relative `FILE` names are next to the CUE, absolute ones are used as they are |
 | `.bin` alone (2352 bytes/sector) | detected by size/sync pattern |
 | `.iso` (2048 bytes/sector) | accepted; sector headers are synthesised |
 
@@ -178,8 +178,11 @@ read leaves the slot empty and is not touched.
 ## 7. Command line (diagnostics)
 
 The window engine takes no user options (the launcher writes everything to
-`nrengine.ini`). `nrengine_headless` runs the same engine without a window and
-accepts the settings as options, for tests and bug reports:
+`nrengine.ini`). Started without the launcher it logs that its command line is
+ignored and opens the launcher; an invalid command line shows a message box.
+`nrengine_headless` runs the same engine without a window and accepts the
+settings as options, for tests and bug reports (numbers are kept in range:
+log level 0–4, scale 1–8, threads 0–64, overclock 0–8):
 
 ```
 nrengine_headless [options] [disc image .cue/.bin/.iso]
@@ -213,10 +216,24 @@ Text, one line per change: `frame buttons`, where buttons is `none` or a
 comma-separated list of
 `select,start,up,right,down,left,l2,r2,l1,r1,triangle,circle,cross,square`.
 For port 2 add `| buttons` (e.g. `100 cross | start`). The state holds until
-the next line. Example (skips screens and accelerates):
+the next line. Lines out of frame order are sorted (with a warning), keeping
+the file order of lines on the same frame. Example (skips screens and
+accelerates):
 
 ```
 3610 cross
 3618 none
 4700 cross
 ```
+
+## 8. Logs and problem reports
+
+| File (settings folder) | Contents |
+|---|---|
+| `nrengine.log` | log of the last game session; when errors were logged it ends with where to report them |
+| `nrengine.log.1` | log of the session before (the launcher keeps one) |
+| `<program>-crash-<date>.txt` | written when a program crashes: version, commit, system, cause, last log lines, and the issues page to report to |
+
+The issues page is the one of the repository the program was built from (a
+fork reports to itself). Attach the report and the log; never attach game
+files, disc images, memory cards, save states or a BIOS.

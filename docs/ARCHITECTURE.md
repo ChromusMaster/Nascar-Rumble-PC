@@ -41,21 +41,21 @@ replaced without touching the core.
 
 | Folder / file | Role |
 |---|---|
-| `src/common` | types, log, "not implemented" registry, CRC32, SHA-1, PNG, INI (with comment-preserving update), UTF-8 files, portable/XDG/AppData paths (`paths.c`), process start and launcher session token (`proc.c`) |
-| `src/disc/disc.c` | CUE/BIN (2352) and ISO (2048) images, sector reads, ISO9660; virtual CD layer for mods |
+| `src/common` | types, log, "not implemented" registry, CRC32, SHA-1, PNG, INI (with comment-preserving update), UTF-8 files, portable/XDG/AppData paths (`paths.c`), process start with a private child environment and launcher session token (`proc.c`), race-free reads under a base folder (`nr_read_file_under`), crash reports and error summary with the issue address of the build (`crash.c`) |
+| `src/disc/disc.c` | CUE sheets with one or several files and data/audio tracks (`INDEX 00/01`, `PREGAP`), raw BIN (2352) and ISO (2048) images, table of contents, sector reads, ISO9660 (bounded records, loop detection); virtual CD layer for mods |
 | `src/disc/gameid.c`, `manifest_slus01068.c` | identification: EXE SHA-1, name+size+CRC32 of the 108 files (metadata/hashes only) |
 | `src/disc/discsel.c` | Silent Hill-style disc selection (`gamedata/`, `disc_image`, detection by content) |
 | `src/psx/cpu.c` | R3000A interpreter: load and branch delay slots, exceptions, COP0, COP2 transfers; memory-access costs and instruction-cache model; interruptible native time (`stall`) |
 | `src/psx/bus.c` | memory map (2 MB RAM mirrored, scratchpad, I/O), memory/cache control registers |
 | `src/psx/gte.c` | complete GTE: all commands, 44-bit MAC, saturation, FLAG, UNR division |
 | `src/psx/gpu.c` | GP0/GP1, rasteriser (triangles, rectangles, lines; Gouraud, 4/8/15 bpp textures, CLUT, texture window, semi-transparency, dithering, mask), VRAM transfers, NTSC video timing and **drawing-time model** |
-| `src/psx/spu.c` | 24 ADPCM voices, Gaussian interpolation, ADSR, volume sweeps, pitch modulation, noise, IRQ, capture, reverb |
+| `src/psx/spu.c` | 24 ADPCM voices, Gaussian interpolation, ADSR, volume sweeps, pitch modulation, noise, IRQ, capture, reverb, CD audio input |
 | `src/psx/mdec.c` | MDEC: quantisation/scale tables, RLE, IDCT, 4/8/15/24 bpp output |
-| `src/psx/cdrom.c` | CD controller (commands, INT1..5, data FIFO, 1x/2x sector timing) |
+| `src/psx/cdrom.c` | CD controller (commands, INT1..5, data FIFO, 1x/2x sector timing), CD-DA playback (Play/Forward/Backward, autopause, report), XA-ADPCM decoding, CD volume matrix |
 | `src/psx/dma.c`, `timers.c`, `sio.c` | DMA (block, request, linked list, OTC), root counters, controller port |
 | `src/psx/hle_bios.c` | HLE kernel: A/B/C tables, exception chains with 4 priorities, events, minimal threads, HookEntryInt/ReturnFromException, pads (InitPAD/StartPAD), file-level memory cards, TTY |
 | `src/psx/overrides.c` | native replacement mechanism, observers and verification mode |
-| `src/psx/psx.c` | event scheduler, interrupt controller, frame loop, machine snapshots |
+| `src/psx/psx.c` | event scheduler, interrupt controller, frame loop, machine snapshots (every index validated on load) |
 | `src/native/native.c` | registry of SLUS-01068 native routines |
 | `src/native/pace.c` | steady physics step (two observers in the game's frame-timing routine) |
 | `src/formats` | decoders of the game's formats, used by native routines and `nrtool` |
@@ -69,7 +69,7 @@ replaced without touching the core.
 | `src/ui` | in-game overlay: pause/quit dialog, FPS counter, messages (public-domain 8×8 font) |
 | `src/launcher` | launcher: immediate-mode UI (`lui.c`), TrueType text with the embedded NREngine Sans font and system fonts as fallback (`ltext.c`, `lfont.c`, `stb_truetype.h`), translations (`l10n.c`, `l10n_tables.inc`), tabs and engine start (`launcher.c`) |
 | `src/tools/nrtool.c` | disc inspection tool and `export-text` |
-| `tests/test_main.c` | unit and regression tests |
+| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_regressions.c` (fixed defects, CD audio, crash report), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
 | `packaging/` | `.desktop` entry, icon, udev rule, Debian `postinst` |
 
 ## Start-up
@@ -127,6 +127,18 @@ Pace fidelity (the race running at ~40 fps, the countdown at 60) depends on:
   IRQ) is delayed by a time proportional to the amount.
 
 Details and uncertainties in [STATUS.md](STATUS.md).
+
+## Crash and error reports
+
+Every program calls `nr_crash_init` first (`src/common/crash.c`). On a crash
+(Windows: unhandled exception; POSIX: SIGSEGV, SIGBUS, SIGFPE, SIGILL,
+SIGABRT) it writes `<program>-crash-<date>.txt` in the user folder: version,
+commit, system, cause (exception code and module offset, or the signal), the
+last 64 log lines (kept in a ring buffer by `nr_log`) and how to report. When
+errors were logged, `nr_app_shutdown` ends `nrengine.log` with the same
+instructions. The report address and the commit are fixed at configure time
+from `git remote get-url origin` (a fork points to itself) unless
+`-DNR_ISSUES_URL` is given; the CMake output shows the address.
 
 ## Compatibility × enhancements
 

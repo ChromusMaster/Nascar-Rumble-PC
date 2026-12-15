@@ -2,13 +2,14 @@
 
 ## Libraries
 
-### SDL2 (`nrlauncher` and `nrengine` only)
+### SDL3 / SDL2 (`nrlauncher` and `nrengine` only)
 
 Simple DirectMedia Layer — <https://www.libsdl.org/> — used for the window,
-audio and input. It is not included in the source tree; it is obtained when
-building (Linux: the distribution's `libsdl2` package). When `SDL2.dll` (or
-another binary form) is distributed with executables built from this project,
-the zlib licence applies:
+audio and input (SDL3 preferred, SDL2 still supported). It is not included in
+the source tree; it is obtained when building (Linux: the distribution's
+`libsdl3`/`libsdl2` package; Windows: MSYS2 or the SDL SDK). When `SDL3.dll`
+or `SDL2.dll` (or another binary form) is distributed with executables built
+from this project, the zlib licence applies:
 
 ```
 Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>

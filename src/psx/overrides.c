@@ -22,9 +22,13 @@ void psx_override_add(psx *p, u32 addr, psx_native_fn fn, const char *name, bool
     psx_override *o;
     if (phys >= PSX_RAM_SIZE || (addr & 3)) { NR_ERR("ovr", "invalid override address: %08X", addr); return; }
     if (!p->ovr_bitmap) p->ovr_bitmap = (u8 *)calloc(PSX_RAM_SIZE / 32, 1);
+    if (!p->ovr_bitmap) { NR_ERR("ovr", "%s not enabled: out of memory", name); return; }
     if (p->novr == p->ovr_cap) {
-        p->ovr_cap = p->ovr_cap ? p->ovr_cap * 2 : 16;
-        p->ovr = (psx_override *)realloc(p->ovr, sizeof(psx_override) * (size_t)p->ovr_cap);
+        int cap = p->ovr_cap ? p->ovr_cap * 2 : 16;
+        psx_override *n = (psx_override *)realloc(p->ovr, sizeof(psx_override) * (size_t)cap);
+        if (!n) { NR_ERR("ovr", "%s not enabled: out of memory", name); return; }
+        p->ovr = n;
+        p->ovr_cap = cap;
     }
     o = &p->ovr[p->novr++];
     memset(o, 0, sizeof(*o));

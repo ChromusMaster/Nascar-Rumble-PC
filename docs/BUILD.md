@@ -7,21 +7,37 @@ compiler. No game file is needed to build or to run the unit tests.
 
 ## 1. What gets built
 
-| Program | Needs SDL2 | Purpose |
+| Program | Needs SDL3 or SDL2 | Purpose |
 |---|---|---|
 | `nrlauncher` | yes | **the program players start**. Every setting is chosen here; "Play!" starts the engine |
 | `nrengine` | yes | the engine window (video, audio, controllers). It only runs when started by the launcher; if it is opened directly it starts the launcher and exits |
 | `nrengine_headless` | no | the same engine without a window, for tests and diagnostics (PNG captures, WAV output, scripted input) |
 | `nrtool` | no | inspection of your disc image (identification, CRC32, file list, disassembly, translation template) |
-| `nrtests` | no | unit tests, plus regression tests when `NR_DISC` points at your disc image |
+| `nrtests` and `nr_*` | no (`nr_sdl_tests`: yes) | unit and regression tests, plus the game tests when `NR_DISC` points at your disc image |
+
+## Development rules
+
+- **Warnings are errors in development.** Configure development builds with
+  `-DNR_WERROR=ON` (the CI, `scripts/build.sh` and `scripts\build_windows.bat`
+  do). Fix the code; never silence a warning with a pragma or a flag.
+- **User and package builds** keep the default `NR_WERROR=OFF`, so a newer
+  compiler cannot stop them; problems reach the developers through the crash
+  and error reports (see [ARCHITECTURE.md](ARCHITECTURE.md#crash-and-error-reports)).
+- The issue address shown in those reports comes from the `origin` remote of
+  the checkout at configure time (`Problem reports go to: ...` in the CMake
+  output). A fork reports to itself. Override it with
+  `-DNR_ISSUES_URL=https://...` and reconfigure after new commits to refresh
+  the commit id in the reports.
+- Rules for LLM assistants: [`memory.md`](../memory.md).
 
 ## 2. Requirements
 
 | Item | Version | Notes |
 |---|---|---|
-| CMake | 3.13 or newer | validated with 3.28.3 |
-| C compiler | any C99 compiler: GCC, Clang, MinGW-w64, MSVC 2019+ | validated: GCC 13.3 (Linux x86_64), clang 18 / llvm-mingw 20240619 (Windows x86_64 cross build). MSVC was **not** tested |
-| SDL2 | 2.0.18 or newer (validated 2.30.9 on Windows, 2.30.0 on Ubuntu 24.04) | only for `nrlauncher` and `nrengine` |
+| CMake | 3.16 or newer | validated with 4.x (MSYS2) and 3.28 |
+| C compiler | any C99 compiler: GCC, Clang, MinGW-w64, MSVC 2019+ | validated 2026-12-15: GCC 16.2 (MSYS2 UCRT64, Windows x86_64) with `-Werror`; GCC 13.3 (Linux) in earlier releases. MSVC was **not** tested |
+| SDL3 | 3.2 or newer (validated 3.4.22 on Windows) | preferred; only for `nrlauncher` and `nrengine` |
+| SDL2 | 2.0.18 or newer | still supported (`-DNR_SDL_VERSION=2`) |
 | OpenGL headers | none | OpenGL functions are loaded at run time through SDL; no GLEW/GLAD/libGL development package is needed |
 | Direct3D SDK | none | Direct3D 9/10/11/12 headers come with MinGW-w64 and the Windows SDK; the DLLs are loaded at run time |
 | dpkg-dev | any | only to build the `.deb` package |
@@ -59,30 +75,32 @@ they are not part of the source tree.
 ```sh
 # Debian, Ubuntu, Linux Mint, Pop!_OS, elementary, Raspberry Pi OS
 sudo apt update
-sudo apt install build-essential cmake libsdl2-dev
+sudo apt install build-essential cmake libsdl3-dev     # libsdl2-dev on older releases
 
-# Fedora / RHEL / CentOS Stream (EPEL for SDL2 on RHEL)
-sudo dnf install gcc make cmake SDL2-devel
+# Fedora / RHEL / CentOS Stream
+sudo dnf install gcc make cmake SDL3-devel             # or SDL2-devel
 
 # openSUSE
-sudo zypper install gcc make cmake libSDL2-devel
+sudo zypper install gcc make cmake SDL3-devel          # or libSDL2-devel
 
 # Arch Linux / Manjaro
-sudo pacman -S --needed base-devel cmake sdl2
+sudo pacman -S --needed base-devel cmake sdl3
 ```
 
 ### 3.2 Build with the helper script
 
 ```sh
 cd Nascar-Rumble-PC
-scripts/build.sh                 # Release build in ./build
+scripts/build.sh                 # Release build in ./build (warnings are errors)
 scripts/build.sh Debug           # debug build
 BUILD_DIR=out scripts/build.sh   # other build folder
 ```
 
 The script configures with CMake, compiles with one job per CPU core and lists
-the executables. If SDL2 is missing, only `nrengine_headless`, `nrtool` and
-`nrtests` are built and the script says which package to install.
+the executables. It passes `-DNR_WERROR=ON` (development build; add
+`-DNR_WERROR=OFF` after the build type to relax it). If SDL is missing, only
+`nrengine_headless`, `nrtool` and the tests are built and the script says
+which package to install.
 
 ### 3.3 Build by hand (what the script does)
 
@@ -96,11 +114,22 @@ Useful variables:
 | Variable | Example | Effect |
 |---|---|---|
 | `CMAKE_BUILD_TYPE` | `Release`, `Debug`, `RelWithDebInfo` | optimisation level (default `Release`) |
-| `SDL2_DIR` | `/opt/SDL2/lib/cmake/SDL2` | SDL2 installed outside the system paths |
+| `NR_SDL_VERSION` | `AUTO`, `3`, `2` | SDL major version (`AUTO` prefers SDL3) |
+| `NR_REQUIRE_SDL` | `ON` | fail instead of building without the window programs |
+| `SDL3_DIR` / `SDL2_DIR` | `/opt/SDL3/lib/cmake/SDL3` | SDL installed outside the system paths |
 | `CMAKE_C_COMPILER` | `clang` | choose the compiler |
 | `CMAKE_INSTALL_PREFIX` | `/usr/local` | where `cmake --install` puts files |
-| `NR_BUILD_SDL2` | `OFF` | build only the programs without a window |
+| `NR_BUILD_SDL` (`NR_BUILD_SDL2`) | `OFF` | build only the programs without a window |
 | `NR_BUILD_TESTS` | `OFF` | do not build `nrtests` |
+| `NR_WERROR` | `ON` | treat compiler warnings as errors (default `OFF`; CI and `build_windows.bat` use `ON`) |
+| `NR_SANITIZE` | `ON` | AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) |
+| `NR_TEST_HOOKS` | `ON` | compile the environment-variable test hooks of `nrengine`/`nrlauncher` (never in release builds) |
+| `NR_DEB_MAINTAINER` | `"Name <you@example.org>"` | Maintainer field of the `.deb` (the default is a placeholder) |
+| `NR_DLSS` + `NR_DLSS_SDK_DIR` | `ON`, `C:\sdk\DLSS` | check the NVIDIA DLSS SDK kept outside the repository (Windows only); DLSS itself is not integrated yet, see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
+| `NR_CAS` + `NR_CAS_SDK_DIR` | `ON`, `C:\\sdk\\FidelityFX-CAS` | check the AMD CAS reference code kept outside the repository; not integrated yet |
+| `NR_FFX` + `NR_FFX_SDK_DIR` | `ON`, `C:\\sdk\\FidelityFX-SDK` | check the AMD FidelityFX SDK (FSR 2/3/4) kept outside the repository (Windows only); not integrated yet |
+| `NR_FSR` + `NR_FSR_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-FSR` | check the AMD FSR 1.0 reference code kept outside the repository; FSR itself is not integrated yet, see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet) |
+| `NR_ISSUES_URL` | `https://github.com/you/fork/issues/new` | where crash/error reports send users (default: from `git remote origin`) |
 | `NR_UDEV_DIR` | `lib/udev/rules.d` | where the controller udev rule is installed (relative to the prefix) |
 
 ### 3.4 Run from the build folder (portable mode)
@@ -109,8 +138,8 @@ Useful variables:
 ./build/nrlauncher
 ```
 
-When the executables sit in a folder you can write to (and not under `/usr`
-or `/opt`), NR Engine runs in **portable mode**: `nrengine.ini`, memory cards,
+When the executables sit in a folder you can write to (and not under `/usr`,
+`/opt` or, on Windows, Program Files), NR Engine runs in **portable mode**: `nrengine.ini`, memory cards,
 screenshots, `gamedata/` and `mods/` live next to the executables. Put your
 disc image in `build/gamedata/` or choose it with the launcher's "Browse..."
 button.
@@ -119,9 +148,9 @@ button.
 
 ```sh
 cd build
-./nrtests                                     # unit tests, no game data needed
-NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also regression tests with your disc
-ctest --output-on-failure                     # the same through CTest
+ctest --output-on-failure                     # every test program, no game data needed
+./nrtests                                     # the main unit tests alone
+NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also the game tests with your disc (~10 min)
 ```
 
 ### 3.6 Install system-wide without a package
@@ -228,6 +257,7 @@ Package details:
 | Depends | computed by `dpkg-shlibdeps` (libc6, libsdl3-0) |
 | Recommends | `fontconfig`, `fonts-noto-cjk` |
 | Suggests | `libgl1` (OpenGL driver) |
+| Maintainer | `NR_DEB_MAINTAINER` (set a real "Name <e-mail>" before distributing) |
 | Maintainer scripts | `postinst` reloads the udev rules and the icon cache |
 
 The package **contains no game data**. After installing, each user selects
@@ -240,47 +270,52 @@ engine is portable C99 and does not use x86-specific code.
 
 ## 5. Windows
 
-### 5.1 MinGW-w64 / llvm-mingw (recommended)
+### 5.1 MSYS2 UCRT64 (recommended; what the CI uses)
 
-`scripts\build_windows.bat` builds with warnings treated as errors and then
-runs the unit tests (`ctest`). A build that produces any warning fails.
-
-1. Install CMake from <https://cmake.org/download/> (tick "Add CMake to the
-   PATH").
-2. Install a compiler, either
-   - [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases)
-     (`llvm-mingw-<date>-ucrt-x86_64.zip`, extract and add its `bin` folder to
-     PATH), or
-   - [MSYS2](https://www.msys2.org/) and, in the "UCRT64" shell,
-     `pacman -S mingw-w64-ucrt-x86_64-{gcc,cmake,SDL2,make}`.
-3. Download `SDL2-devel-2.30.x-mingw.zip` from
-   <https://github.com/libsdl-org/SDL/releases> and extract it, for example to
-   `C:\libs\SDL2-2.30.9`.
-4. In a Command Prompt in the source folder:
-   ```bat
-   scripts\build_windows.bat C:\libs\SDL2-2.30.9
+1. Install [MSYS2](https://www.msys2.org/) (`winget install MSYS2.MSYS2`).
+2. In the "MSYS2 UCRT64" shell (package names are lower case):
+   ```sh
+   pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-sdl3
    ```
-   `SDL2.dll` is copied next to the executables automatically.
-5. Start `build\nrlauncher.exe`.
+3. In the source folder:
+   ```sh
+   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON
+   cmake --build build
+   ctest --test-dir build --output-on-failure
+   ```
+   From PowerShell, put `C:\msys64\ucrt64\bin` first in `PATH` and run the
+   same commands. An old MinGW.org toolchain (`C:\MinGW`, GCC 6.x, 32-bit)
+   lacks the headers the project needs; do not use it.
+4. Start `build\nrlauncher.exe`. Copy `SDL3.dll` from `C:\msys64\ucrt64\bin`
+   next to the executables before distributing them.
 
-With MSYS2 you can also run `scripts/build.sh` inside the UCRT64 shell (SDL2
-comes from pacman, so no path is needed). Copy `SDL2.dll` from
-`/ucrt64/bin` next to the executables before distributing them.
+### 5.1b MinGW-w64 / llvm-mingw with an SDL SDK
+
+`scripts\build_windows.bat <SDL SDK folder>` finds the SDL3 or SDL2 CMake
+package in an extracted SDK (`SDL3-devel-*-mingw.zip` or `-VC.zip`), builds
+with warnings treated as errors and runs the tests:
+
+```bat
+scripts\build_windows.bat C:\libs\SDL3
+```
+
+The SDL DLL is copied next to the executables. The script reports which C
+runtime the compiler in `PATH` uses (see 5.3).
 
 ### 5.2 Visual Studio 2019/2022
 
 1. Install Visual Studio with the "Desktop development with C++" workload
    (includes CMake and the Windows SDK).
-2. Download `SDL2-devel-2.30.x-VC.zip` and extract it.
+2. Download `SDL3-devel-3.x-VC.zip` and extract it.
 3. In "x64 Native Tools Command Prompt for VS":
    ```bat
-   scripts\build_windows.bat C:\libs\SDL2-2.30.9
+   scripts\build_windows.bat C:\libs\SDL3
    ```
    The executables are in `build\Release\`.
 
    Alternatively open the source folder with "File → Open → Folder" and let
-   Visual Studio configure CMake; set `SDL2_DIR` to `C:\libs\SDL2-2.30.9\cmake`
-   in `CMakeSettings.json`.
+   Visual Studio configure CMake; set `SDL3_DIR` to the folder that holds
+   `SDL3Config.cmake` in `CMakeSettings.json`.
 
 > MSVC builds were **not** tested for this release. The code is plain C99
 > with designated initialisers, which MSVC 2019+ accepts; report any
@@ -318,8 +353,10 @@ the Platform Update (KB2670838); without it the engine uses another renderer.
 - OpenGL comes from the graphics driver (`opengl32.dll`).
 - Direct USB controller reading uses `hid.dll` and `setupapi.dll`, part of
   every Windows version since XP. No driver installation is needed.
-- Files: portable mode when the folder of the executables is writable
-  (settings and saves next to them); otherwise `%APPDATA%\NREngine`.
+- Files: portable mode when the folder of the executables is writable and not
+  under Program Files (settings and saves next to them); otherwise
+  `%APPDATA%\NREngine`.
+- Crash reports (`nrengine-crash-<date>.txt`) go to the same folder.
 
 ## 6. Cross-compiling Linux → Windows
 
@@ -334,24 +371,28 @@ cmake -S . -B build-win \
 cmake --build build-win --parallel "$(nproc)"
 ```
 
-The Windows binaries of this release were produced this way and executed under
-Wine 11 for testing. Distribute `SDL2.dll` (zlib licence, see
-`THIRD_PARTY_NOTICES.md`) together with the `.exe` files.
+This path was used for earlier releases (executed under Wine for testing);
+it was not re-run for the current branch. Distribute the SDL DLL (zlib
+licence, see `THIRD_PARTY_NOTICES.md`) together with the `.exe` files.
 
 ## 7. Troubleshooting
 
 | Message | Cause and fix |
 |---|---|
-| `SDL2 not found: only nrengine_headless, nrtool and nrtests are built` | install `libsdl2-dev` (Linux) or pass the SDL2 package folder (Windows) |
+| `SDL3 development package not found` / only the headless programs are built | install `libsdl3-dev` (Linux) or `mingw-w64-ucrt-x86_64-sdl3` (MSYS2), or pass the SDK folder; `-DNR_SDL_VERSION=2` for SDL2 |
+| `error: ... [-Werror=...]` | a development build found a warning: fix the code (see "Development rules"); a user build can use `-DNR_WERROR=OFF` |
+| `bcrypt.h: No such file or directory`, `REFIID` errors | an obsolete MinGW.org toolchain is first in `PATH`; use MSYS2 UCRT64 |
 | `Could NOT find Threads` | install the compiler's development files (`build-essential`) |
 | launcher shows squares instead of Chinese/Japanese/Korean letters | install `fonts-noto-cjk` (Linux); on Windows the system fonts are used |
 | `OpenGL 3.3 core context: ...` in the log | the driver has no OpenGL 3.3; the engine falls back to the software renderer automatically. Update the driver or choose "Software" |
 | `permission denied for /dev/hidrawN` | install the udev rule (see [CONTROLLERS.md](CONTROLLERS.md)) or use the controller through the system driver |
-| `dpkg-shlibdeps: error: no dependency information found` | build from a clean folder with the distribution's own compiler and SDL2 package |
+| `dpkg-shlibdeps: error: no dependency information found` | build from a clean folder with the distribution's own compiler and SDL package |
 
 ## 8. Reproducibility
 
-- Plain C99, no code generation at build time and no downloads.
+- Plain C99, no code generation at build time and no downloads. The only
+  build-time inputs besides the sources are the git commit id and the
+  `origin` URL, read at configure time for the problem reports.
 - The emulation is deterministic: the same image and the same scripted input
   give the same VRAM, frame by frame. The regression tests compare VRAM CRC32
   values with `tests/golden_slus01068.txt` (see [TESTS.md](TESTS.md)).

@@ -32,6 +32,38 @@ static const char *const k_en_US[S_COUNT] = {
     [S_STATUS_ENGINE_ERR] = "The engine stopped with an error (code %d). Details: %s",
     [S_STATUS_ENGINE_MISSING] = "The engine (nrengine) was not found next to the launcher.",
     [S_STATUS_FONT_MISSING] = "No font for this language was found on this system; the launcher stays in English.",
+    [S_STATUS_SAVE_FAILED] = "The settings could not be saved (see the log). The game was not started.",
+    [S_DLSS_MODEL] = "DLSS model",
+    [S_DLSS_FG] = "Frame Generation",
+    [S_DLSS_QUALITY] = "Quality",
+    [S_DLSS_BALANCED] = "Balanced",
+    [S_DLSS_PERFORMANCE] = "Performance",
+    [S_DLSS_ULTRA] = "Ultra Performance",
+    [S_H_DLSS_MODEL] = "CNN is the DLSS 2/3 model; Transformer is the DLSS 4 model (sharper, slightly slower).",
+    [S_FSR_SHARPNESS] = "FSR sharpening",
+    [S_H_FSR] = "AMD FSR 1.0 enlarges the picture to the window with edge-aware upscaling and sharpening; works on any graphics card (OpenGL or Direct3D 10/11/12).",
+    [S_H_FSR_SHARPNESS] = "Strength of the FSR 1.0 sharpening (RCAS): 0 is the sharpest, 2 the softest.",
+    [S_FSR_SHARPEST] = "sharpest",
+    [S_FSR_DEFAULT] = "default",
+    [S_FSR_SOFTEST] = "softest",
+    [S_FSR_NOT_ACTIVE] = "Not active in this version yet: the setting is saved, but the engine still scales with bilinear filtering.",
+    [S_UPSCALER] = "Upscaler",
+    [S_H_UPSCALER] = "Temporal upscaler: draws fewer pixels and rebuilds the picture over several frames. Only what this GPU supports is listed: DLSS needs an NVIDIA RTX card and Direct3D 11/12; FSR 2 and FSR 3 work on any card with Direct3D 12; FSR 4 needs a Radeon RX 9000 and Direct3D 12.",
+    [S_UPSCALE_MODE] = "Upscaler mode",
+    [S_H_UPSCALE_MODE] = "Native keeps the resolution and only smooths edges (DLAA / Native AA); Quality, Balanced, Performance and Ultra Performance draw at 67, 58-59, 50 and 33 percent per axis.",
+    [S_UPSCALE_NATIVE] = "Native (DLAA / Native AA)",
+    [S_H_FG] = "Generates extra frames between the drawn ones (Direct3D 12): 2x with DLSS on RTX 40 or newer, with FSR 3 or FSR 4; 3x and 4x with DLSS on RTX 50 or newer.",
+    [S_UP_NOT_ACTIVE] = "Not active in this version yet: the setting is saved, but the engine still draws without it.",
+    [S_MSAA] = "Anti-aliasing (MSAA)",
+    [S_H_MSAA] = "Multisampling smooths polygon edges (not textures) and is cheaper than SSAA; both can be used together. GPU renderers only.",
+    [S_MSAA_NEEDS_GPU] = "Needs a GPU renderer (OpenGL or Direct3D).",
+    [S_GPU_DETECTED] = "Detected GPU: %s.",
+    [S_ANISO] = "Anisotropic filtering",
+    [S_H_ANISO] = "Keeps textures sharp on surfaces seen at a steep angle, such as the track far ahead. 3D textures with bilinear filtering only; GPU renderers.",
+    [S_CAS] = "AMD FidelityFX CAS",
+    [S_CAS_STRENGTH] = "CAS strength",
+    [S_H_CAS] = "Contrast Adaptive Sharpening: sharpens the final picture more where it is soft and less on strong edges. GPU renderers.",
+    [S_CAS_FSR] = "Not applied while AMD FSR 1.0 is the scaling filter: its RCAS pass already sharpens.",
     [S_RENDERER] = "Renderer", [S_REN_SOFTWARE] = "Software", [S_VSYNC] = "VSync",
     [S_INTERNAL_RES] = "Internal resolution", [S_RES_NATIVE] = "Native", [S_AA] = "Anti-aliasing (SSAA)",
     [S_COLOR] = "Color depth", [S_COLOR_15] = "15-bit (console)", [S_COLOR_24] = "24-bit", [S_DITHER] = "Dithering",
@@ -193,6 +225,38 @@ static const char *const catalog_keys[S_COUNT] = {
     [S_STATUS_ENGINE_ERR] = "S_STATUS_ENGINE_ERR",
     [S_STATUS_ENGINE_MISSING] = "S_STATUS_ENGINE_MISSING",
     [S_STATUS_FONT_MISSING] = "S_STATUS_FONT_MISSING",
+    [S_STATUS_SAVE_FAILED] = "S_STATUS_SAVE_FAILED",
+    [S_DLSS_MODEL] = "S_DLSS_MODEL",
+    [S_DLSS_FG] = "S_DLSS_FG",
+    [S_DLSS_QUALITY] = "S_DLSS_QUALITY",
+    [S_DLSS_BALANCED] = "S_DLSS_BALANCED",
+    [S_DLSS_PERFORMANCE] = "S_DLSS_PERFORMANCE",
+    [S_DLSS_ULTRA] = "S_DLSS_ULTRA",
+    [S_H_DLSS_MODEL] = "S_H_DLSS_MODEL",
+    [S_FSR_SHARPNESS] = "S_FSR_SHARPNESS",
+    [S_H_FSR] = "S_H_FSR",
+    [S_H_FSR_SHARPNESS] = "S_H_FSR_SHARPNESS",
+    [S_FSR_SHARPEST] = "S_FSR_SHARPEST",
+    [S_FSR_DEFAULT] = "S_FSR_DEFAULT",
+    [S_FSR_SOFTEST] = "S_FSR_SOFTEST",
+    [S_FSR_NOT_ACTIVE] = "S_FSR_NOT_ACTIVE",
+    [S_UPSCALER] = "S_UPSCALER",
+    [S_H_UPSCALER] = "S_H_UPSCALER",
+    [S_UPSCALE_MODE] = "S_UPSCALE_MODE",
+    [S_H_UPSCALE_MODE] = "S_H_UPSCALE_MODE",
+    [S_UPSCALE_NATIVE] = "S_UPSCALE_NATIVE",
+    [S_H_FG] = "S_H_FG",
+    [S_UP_NOT_ACTIVE] = "S_UP_NOT_ACTIVE",
+    [S_MSAA] = "S_MSAA",
+    [S_H_MSAA] = "S_H_MSAA",
+    [S_MSAA_NEEDS_GPU] = "S_MSAA_NEEDS_GPU",
+    [S_GPU_DETECTED] = "S_GPU_DETECTED",
+    [S_ANISO] = "S_ANISO",
+    [S_H_ANISO] = "S_H_ANISO",
+    [S_CAS] = "S_CAS",
+    [S_CAS_STRENGTH] = "S_CAS_STRENGTH",
+    [S_H_CAS] = "S_H_CAS",
+    [S_CAS_FSR] = "S_CAS_FSR",
     [S_RENDERER] = "S_RENDERER",
     [S_REN_SOFTWARE] = "S_REN_SOFTWARE",
     [S_VSYNC] = "S_VSYNC",
@@ -351,15 +415,23 @@ static bool catalog_format(const char *base, const char *value)
     }
 }
 
+static bool parse_catalog(int lang, u8 *data, long size);
+
 bool l10n_load_catalog(int lang, const char *path)
 {
     u8 *data;
     long size;
-    char *line, *next;
-    bool seen[S_COUNT] = {false}, any = false;
     if (lang < 0 || (size_t)lang >= CATALOG_LANGS || catalog_loaded[lang]) return false;
     size = nr_read_file_limited(path, &data, 256u * 1024u);
     if (size < 0) return false;
+    return parse_catalog(lang, data, size);
+}
+
+/* parses (and frees) the bytes of a catalog file */
+static bool parse_catalog(int lang, u8 *data, long size)
+{
+    char *line, *next;
+    bool seen[S_COUNT] = {false}, any = false;
     if (memchr(data, 0, (size_t)size)) { free(data); return false; }
     line = (char *)data;
     if (size >= 3 && memcmp(data, "\xEF\xBB\xBF", 3) == 0) line += 3;
@@ -404,10 +476,15 @@ static void load_catalog_for(int lang)
     bases[0] = "."; bases[1] = nr_data_dir(); bases[2] = nr_exe_folder(); bases[3] = nr_share_dir();
     snprintf(rel, sizeof(rel), "mods/Language/%s/launcher.ini", k_langs[lang].code);
     for (i = 0; i < 4; i++) {
-        if (!nr_safe_relative_path(bases[i], rel)) continue;
+        u8 *data;
+        long size;
         nr_path_join(path, sizeof(path), bases[i], rel);
         if (!nr_file_exists(path)) continue;
-        l10n_load_catalog(lang, path);
+        /* read through nr_read_file_under: the path check and the read cannot
+         * be separated by a link swapped into mods/ */
+        size = nr_read_file_under(bases[i], rel, &data, 256u * 1024u);
+        if (size < 0) continue;   /* refused (unsafe path) or unreadable: next folder */
+        parse_catalog(lang, data, size);
         break;
     }
     catalog_loaded[lang] = true;
@@ -426,6 +503,13 @@ int l10n_find(const char *code)
     return -1;
 }
 
+/* index of a language by code (0 = en-US if the table no longer has it) */
+static int lang_index(const char *code)
+{
+    int i = l10n_find(code);
+    return i < 0 ? 0 : i;
+}
+
 int l10n_match_locale(const char *lang, const char *country)
 {
     char c[3] = { 0, 0, 0 };
@@ -433,24 +517,24 @@ int l10n_match_locale(const char *lang, const char *country)
     if (country) { c[0] = (char)(country[0] & ~0x20); if (country[0]) c[1] = (char)(country[1] & ~0x20); }
 #define IS(x) (nr_strcasecmp(lang, x) == 0)
 #define CC(x) (strcmp(c, x) == 0)
-    if (IS("en")) return CC("GB") || CC("IE") || CC("AU") || CC("NZ") ? 1 : CC("CA") ? 2 : 0;
-    if (IS("pt")) return CC("BR") || !c[0] ? 3 : 4;
+    if (IS("en")) return lang_index(CC("GB") || CC("IE") || CC("AU") || CC("NZ") ? "en-GB" : CC("CA") ? "en-CA" : "en-US");
+    if (IS("pt")) return lang_index(CC("BR") || !c[0] ? "pt-BR" : "pt-PT");
     if (IS("es")) {
-        if (CC("ES") || !c[0]) return 5;
-        if (CC("MX")) return 6;
-        if (CC("AR") || CC("UY") || CC("PY")) return 8;
-        if (CC("US")) return 9;
-        return 7;
+        if (CC("ES") || !c[0]) return lang_index("es-ES");
+        if (CC("MX")) return lang_index("es-MX");
+        if (CC("AR") || CC("UY") || CC("PY")) return lang_index("es-AR");
+        if (CC("US")) return lang_index("es-US");
+        return lang_index("es-419");
     }
     if (IS("zh")) {
-        if (CC("TW")) return 12;
-        if (CC("HK")) return 13;
-        if (CC("MO")) return 14;
-        if (CC("SG")) return 11;
-        return 10;
+        if (CC("TW")) return lang_index("zh-Hant-TW");
+        if (CC("HK")) return lang_index("zh-Hant-HK");
+        if (CC("MO")) return lang_index("zh-Hant-MO");
+        if (CC("SG")) return lang_index("zh-Hans-SG");
+        return lang_index("zh-Hans-CN");
     }
-    if (IS("ja")) return 15;
-    if (IS("ko")) return 16;
+    if (IS("ja")) return lang_index("ja-JP");
+    if (IS("ko")) return lang_index("ko-KR");
 #undef IS
 #undef CC
     return 0;

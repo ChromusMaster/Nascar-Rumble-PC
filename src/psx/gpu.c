@@ -509,6 +509,9 @@ static void cmd_polygon(psx *p)
     charge_prim(p, tex, ps.semi);
 }
 
+/* Lines are dithered whenever the texpage dither bit is set, monochrome ones
+ * too (unlike monochrome polygons and rectangles): psx-spx, "GPU Render Line
+ * Commands". */
 static void draw_line(psx *p, vtx a, vtx b, bool gouraud, bool semi)
 {
     psx_gpu *g = &p->gpu;
@@ -643,9 +646,8 @@ static void cmd_copy(psx *p)
     u32 sx = s & 0x3FF, sy = (s >> 16) & 0x1FF, dx = d & 0x3FF, dy = (d >> 16) & 0x1FF;
     u32 w = ((wh & 0x3FF) - 1) & 0x3FF, h = (((wh >> 16) & 0x1FF) - 1) & 0x1FF;
     u32 x, y;
-    u16 *line;
+    u16 line[1024];   /* w <= 1024 */
     w++; h++;
-    line = (u16 *)malloc(w * sizeof(u16));
     for (y = 0; y < h; y++) {
         for (x = 0; x < w; x++) line[x] = VRAM(g, sx + x, sy + y);
         for (x = 0; x < w; x++) {
@@ -654,7 +656,6 @@ static void cmd_copy(psx *p)
             *dst = line[x] | (g->set_mask ? 0x8000 : 0);
         }
     }
-    free(line);
     if (g->rec) {
         nr_rcmd *r = rec_begin(g, R_COPY, NULL, 0);
         if (r) { r->sx = (u16)sx; r->sy = (u16)sy; r->x = (u16)dx; r->y = (u16)dy; r->w = (u16)w; r->h = (u16)h; }
@@ -936,9 +937,9 @@ void gpu_event(psx *p)
     now = (g->line >= vb_start) || (g->line < vb_end);
     timers_hblank(p);
     if (now != was) {
-        timers_vblank(p, now);
+        timers_vblank_sync(p);      /* count with the old gate state */
         g->in_vblank = now;
-        timers_vblank(p, now);
+        timers_vblank(p, now);      /* then reset/reschedule with the new one */
         if (now) {
             psx_irq(p, IRQ_VBLANK);
             g->frame_count++;

@@ -94,7 +94,15 @@ static bool bin_covered_by_cue(const name_list *l, const char *bin)
     stem[n] = 0;
     for (i = 0; i < l->n; i++) {
         size_t m = strlen(l->names[i]);
-        if (m == n + 4 && has_ext(l->names[i], ".cue") && strncmp(l->names[i], stem, n) == 0) return true;
+        char other[256];
+        if (m != n + 4 || !has_ext(l->names[i], ".cue")) continue;
+        memcpy(other, l->names[i], n);
+        other[n] = 0;
+#ifdef _WIN32
+        if (nr_strcasecmp(other, stem) == 0) return true;   /* file names ignore case on Windows */
+#else
+        if (strcmp(other, stem) == 0) return true;
+#endif
     }
     return false;
 }

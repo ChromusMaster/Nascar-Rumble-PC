@@ -45,12 +45,16 @@ bool psx_ram_strcpy_out(psx *p, u32 addr, char *out, size_t n)
 
 /* ------------------------------------------------------------------------ */
 
+/* The scratchpad is not reachable through KSEG1 (uncached): reads return 0
+ * and writes are ignored, for every access width. */
+#define SCRATCH_KSEG1(addr) (((addr) & 0xE0000000u) == 0xA0000000u)
+
 u32 bus_read32(psx *p, u32 addr)
 {
     u32 ph = phys_of(addr);
     if (NR_LIKELY(ph < 0x00800000u)) return nr_rd32(p->ram + (ph & (PSX_RAM_SIZE - 1)));
     if (ph >= 0x1F800000u && ph < 0x1F800400u) {
-        if ((addr & 0xE0000000u) == 0xA0000000u) return 0; /* scratchpad not reachable via KSEG1 */
+        if (SCRATCH_KSEG1(addr)) return 0; /* scratchpad not reachable via KSEG1 */
         return nr_rd32(p->scratch + (ph & 0x3FF));
     }
     if (ph >= 0x1FC00000u && ph < 0x1FC80000u) return nr_rd32(p->bios + (ph & (PSX_BIOS_SIZE - 1)));
@@ -65,7 +69,7 @@ u16 bus_read16(psx *p, u32 addr)
 {
     u32 ph = phys_of(addr);
     if (NR_LIKELY(ph < 0x00800000u)) return nr_rd16(p->ram + (ph & (PSX_RAM_SIZE - 1)));
-    if (ph >= 0x1F800000u && ph < 0x1F800400u) return nr_rd16(p->scratch + (ph & 0x3FF));
+    if (ph >= 0x1F800000u && ph < 0x1F800400u) return SCRATCH_KSEG1(addr) ? 0 : nr_rd16(p->scratch + (ph & 0x3FF));
     if (ph >= 0x1FC00000u && ph < 0x1FC80000u) return nr_rd16(p->bios + (ph & (PSX_BIOS_SIZE - 1)));
     if (ph >= 0x1F801000u && ph < 0x1F803000u) return (u16)io_read(p, ph, 2);
     if (ph >= 0x1F000000u && ph < 0x1F800000u) return 0xFFFF;
@@ -77,7 +81,7 @@ u8 bus_read8(psx *p, u32 addr)
 {
     u32 ph = phys_of(addr);
     if (NR_LIKELY(ph < 0x00800000u)) return p->ram[ph & (PSX_RAM_SIZE - 1)];
-    if (ph >= 0x1F800000u && ph < 0x1F800400u) return p->scratch[ph & 0x3FF];
+    if (ph >= 0x1F800000u && ph < 0x1F800400u) return SCRATCH_KSEG1(addr) ? 0 : p->scratch[ph & 0x3FF];
     if (ph >= 0x1FC00000u && ph < 0x1FC80000u) return p->bios[ph & (PSX_BIOS_SIZE - 1)];
     if (ph >= 0x1F801000u && ph < 0x1F803000u) return (u8)io_read(p, ph, 1);
     if (ph >= 0x1F000000u && ph < 0x1F800000u) return 0xFF;
@@ -97,7 +101,7 @@ void bus_write32(psx *p, u32 addr, u32 v)
     u32 ph = phys_of(addr);
     CHECK_WATCH(4);
     if (NR_LIKELY(ph < 0x00800000u)) { nr_wr32(p->ram + (ph & (PSX_RAM_SIZE - 1)), v); return; }
-    if (ph >= 0x1F800000u && ph < 0x1F800400u) { nr_wr32(p->scratch + (ph & 0x3FF), v); return; }
+    if (ph >= 0x1F800000u && ph < 0x1F800400u) { if (!SCRATCH_KSEG1(addr)) nr_wr32(p->scratch + (ph & 0x3FF), v); return; }
     if (ph >= 0x1F801000u && ph < 0x1F803000u) { io_write(p, ph, v, 4); return; }
     if (ph == 0xFFFE0130u) { p->cache_ctrl = v; return; }
     if (ph >= 0x1FC00000u && ph < 0x1FC80000u) return; /* ROM */
@@ -109,7 +113,7 @@ void bus_write16(psx *p, u32 addr, u16 v)
     u32 ph = phys_of(addr);
     CHECK_WATCH(2);
     if (NR_LIKELY(ph < 0x00800000u)) { nr_wr16(p->ram + (ph & (PSX_RAM_SIZE - 1)), v); return; }
-    if (ph >= 0x1F800000u && ph < 0x1F800400u) { nr_wr16(p->scratch + (ph & 0x3FF), v); return; }
+    if (ph >= 0x1F800000u && ph < 0x1F800400u) { if (!SCRATCH_KSEG1(addr)) nr_wr16(p->scratch + (ph & 0x3FF), v); return; }
     if (ph >= 0x1F801000u && ph < 0x1F803000u) { io_write(p, ph, v, 2); return; }
     if (ph >= 0x1FC00000u && ph < 0x1FC80000u) return;
     NR_DBG("bus", "write16 %04X to unmapped %08X (pc=%08X)", v, addr, p->cpu.cur_pc);
@@ -120,7 +124,7 @@ void bus_write8(psx *p, u32 addr, u8 v)
     u32 ph = phys_of(addr);
     CHECK_WATCH(1);
     if (NR_LIKELY(ph < 0x00800000u)) { p->ram[ph & (PSX_RAM_SIZE - 1)] = v; return; }
-    if (ph >= 0x1F800000u && ph < 0x1F800400u) { p->scratch[ph & 0x3FF] = v; return; }
+    if (ph >= 0x1F800000u && ph < 0x1F800400u) { if (!SCRATCH_KSEG1(addr)) p->scratch[ph & 0x3FF] = v; return; }
     if (ph >= 0x1F801000u && ph < 0x1F803000u) { io_write(p, ph, v, 1); return; }
     if (ph >= 0x1FC00000u && ph < 0x1FC80000u) return;
     NR_DBG("bus", "write8 %02X to unmapped %08X (pc=%08X)", v, addr, p->cpu.cur_pc);
@@ -164,7 +168,7 @@ static void io_write(psx *p, u32 ph, u32 v, int width)
     if (off >= 0x40 && off < 0x60) { sio_write(p, ph, v, width); return; }
     if (off == 0x60) { p->ram_size = v; return; }
     if (off >= 0x70 && off < 0x74) { p->i_stat &= (v << ((ph & 3) * 8)) | ~(0xFFFFFFFFu >> (32 - width * 8) << ((ph & 3) * 8)); psx_update_irq(p); return; }
-    if (off >= 0x74 && off < 0x78) { NR_DBG("irq", "I_MASK <- %04X (w%d) pc=%08X", v, width, p->cpu.cur_pc); if (width == 4) p->i_mask = v & 0x7FF; else p->i_mask = (p->i_mask & ~(0xFFFFu)) | (v & 0x7FF); psx_update_irq(p); return; }
+    if (off >= 0x74 && off < 0x78) { NR_DBG("irq", "I_MASK <- %04X (w%d) pc=%08X", v, width, p->cpu.cur_pc); { u32 sh = (ph & 3) * 8, m = (width == 4 ? 0xFFFFFFFFu : ((1u << (width * 8)) - 1u)) << sh; p->i_mask = ((p->i_mask & ~m) | ((v << sh) & m)) & 0x7FF; } psx_update_irq(p); return; }
     if (off >= 0x80 && off < 0x100) {
         if (width != 4) {
             u32 cur = dma_read(p, ph & ~3u);

@@ -465,7 +465,10 @@ static void d9_present(nr_vbackend *b, const nr_vpresent *p)
         quad(d, d->ps_overlay, &d->overlay, 5, 0, 0, d->bb_w, d->bb_h, (float)p->overlay->w, (float)p->overlay->h);
     IDirect3DDevice9Ex_EndScene(d->dev);
     if (b->capture_next) { b->capture_next = false; capture(b, d); }
-    IDirect3DDevice9Ex_PresentEx(d->dev, NULL, NULL, NULL, NULL, 0);
+    {
+        HRESULT hr = IDirect3DDevice9Ex_PresentEx(d->dev, NULL, NULL, NULL, NULL, 0);
+        if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICEREMOVED || hr == D3DERR_DEVICEHUNG) b->device_lost = true;
+    }
 }
 
 static void d9_shutdown(nr_vbackend *b)

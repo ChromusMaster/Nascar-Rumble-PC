@@ -33,6 +33,11 @@ executable, another region, a modified version) the routine is **not
 enabled** and the original runs. The disc identification also requires the
 reference SHA-1 of the executable unless the user passes `--allow-modified`.
 
+Native state that lives outside the emulated machine (the captured BS
+table, the steady-step flag) is reset when a save state is loaded, so a
+snapshot from another session falls back to the original code until the game
+sets it up again.
+
 ## Verification (`--verify-natives`)
 
 On every call:

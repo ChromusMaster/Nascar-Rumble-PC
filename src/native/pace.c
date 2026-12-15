@@ -48,6 +48,9 @@ static bool hook_step(psx *p, u64 *cycles)
     return false;
 }
 
+/* After a snapshot: the frame in progress was not measured by this run. */
+void nr_pace_state_loaded(void) { g_normal_path = false; }
+
 void nr_pace_register(psx *p, int step_ticks)
 {
     g_step = 0;

@@ -35,6 +35,21 @@ every track and car, options, help screens and credits, saving/loading a
 championship. These paths use the same core and did not trigger missing
 features, but they were not walked through systematically.
 
+### Validated on the branch `claude-fixes` (2026-12-15)
+
+| Item | How it was validated |
+|---|---|
+| Build | Windows 10, MSYS2 UCRT64, GCC 16.2 + SDL3 3.4.22, `-DNR_WERROR=ON`: every program (launcher, engine, Direct3D 9/10/11/12, OpenGL, headless, tools, tests) builds without a warning |
+| Tests | 7/7 CTest programs; `nrtests` 859 ok without the disc |
+| Game regression | `NR_DISC` with the reference image: golden VRAM `boot400=9B2E1255`, `race5600=50A0F62F` reproduced; 880 checks ok (the one failure was the old "audio track not supported" disc test, rewritten for the new CUE support) |
+| Disc | `nrtool verify`: 108/108 files match; the image was scanned: 111 075 Mode 2 sectors, 154 Form 2, no XA audio sector, one data track |
+| Headless run | 1 200 frames from boot: intro video plays, no error, no halt |
+| CD-DA / XA-ADPCM / multi-track CUE | synthetic tests in `tests/test_regressions.c` (the game uses none of them) |
+| Crash report | a forced access violation produced the report with version, commit, module offset, log tail and the issue address |
+| CI | every job passes on the branch (unit Linux/Windows, `windows-gui` with SDL3 and Direct3D, sanitizers with the fontconfig fix, CodeQL) |
+| Prepared features | DLSS, FSR 1/2/3/4, MSAA, anisotropic filtering, CAS: settings, GPU detection and launcher rows checked by tests and screenshots on an RTX 3060; no renderer runs them yet |
+| Not run yet | the game on Linux, a crash on Linux, Direct3D device loss on real hardware |
+
 ### Validated in the development version (after 0.3.2)
 
 | Item | How it was validated |
@@ -116,9 +131,9 @@ Each item may produce behaviour different from the real hardware.
 | D4 | GPU | 16.16 interpolation by plane equations; edge rules checked, but no bit-exact guarantee on every triangle | 1-pixel/1-level differences possible |
 | D5 | SPU | reverb processed at 22.05 kHz **without** the 39-tap FIR resampling filters | slightly different reverb timbre |
 | D6 | Timers | the 1–2-cycle hold at 0000h after reset/overflow is not modelled; timer 0 HBlank sync approximated per line | deviations of a few cycles |
-| D7 | CD-ROM | estimated seek times; no CD-DA and XA-ADPCM (the disc uses neither; such commands are logged as "not implemented") | approximate loading times |
+| D7 | CD-ROM | estimated seek times; CD-DA and XA-ADPCM are implemented but NASCAR Rumble uses neither (one data track, no XA audio sector), so they are covered only by synthetic tests; XA is resampled linearly to 44100 Hz (the drive uses a 6x interpolation filter) | approximate loading times |
 | D8 | HLE kernel | reimplemented from documentation; the original BIOS `SysDeqIntRP` bug is not reproduced; minimal `DefInt`/threads semantics | only affects software relying on these details (not seen in this game) |
-| D9 | Memory card | served at sector level by the HLE kernel with the retail event sequence, one sector per video field; on the SIO bus the card answers "not connected" | card access is faster than on the console; games accessing the card directly would fail (this one uses the BIOS) |
+| D9 | Memory card | served at sector level by the HLE kernel with the retail event sequence, one sector per video field; on the SIO bus the card answers "not connected". A card file of another size is kept as `<name>.bak` and replaced by a new card; an unreadable file leaves the slot empty (never overwritten) | card access is faster than on the console; games accessing the card directly would fail (this one uses the BIOS) |
 | D10 | Controller | digital pad only; no DualShock analog/vibration; the 2-player path was **not** validated | — |
 | D11 | Natives | native BS decoder time modelled linearly (+0.3 % aggregate; individual calls vary) | slightly different video decoding pace |
 | D12 | MDEC/DMA | data transferred at once; completion delayed by a model | — |
@@ -136,6 +151,13 @@ Each item may produce behaviour different from the real hardware.
   [NATIVE.md](NATIVE.md)).
 
 ### Emulation fixes recorded
+
+- *Audit fixes (branch `claude-fixes`, 2026-12-15)*: 8/16-bit writes to the
+  upper half of I_MASK changed the lower bits; the scratchpad was reachable
+  through KSEG1 for 8/16-bit accesses and writes; LWL/LWR/LWC2/SWC2 ignored
+  cache isolation; timer 1 was reset twice at each vblank edge; DMA block
+  transfers of billions of words hung the emulator (now capped). Golden
+  values unchanged. The full list is in [CHANGELOG.md](../CHANGELOG.md).
 
 - *Tone mapping and colour grading (0.0.4-alpha01, presentation only)*: the tone
   curves were applied per channel to gamma-encoded values (ACES capped white
@@ -200,7 +222,7 @@ exit). None of these was triggered by the game in the tests.
 
 | Component | Feature |
 |---|---|
-| CD-ROM | CD-DA (Play/Forward/Backward), XA-ADPCM, `Test` sub-functions beyond the used ones |
+| CD-ROM | `Test` sub-functions beyond the used ones |
 | DMA | linked lists outside the GPU channel; directions not supported by the hardware |
 | GTE | undefined opcodes |
 | CPU | unused COP0/COP2 variants |
@@ -209,6 +231,16 @@ exit). None of these was triggered by the game in the tests.
 
 ## 5. Pending (next steps)
 
+0. Run a crash on Linux; test Direct3D device loss on real hardware.
+0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
+   rows exist; the renderer integration (SDKs, depth and motion vectors,
+   jitter; multisampled targets) is open, see
+   [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
+0d. Anisotropic filtering and CAS: settings, rules and launcher rows exist;
+   the shader passes are open, see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet).
+0c. FSR 1.0: the setting, renderer rules and launcher rows exist; the EASU
+   and RCAS passes in the present shaders are open, see
+   [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet).
 1. Walk systematically through every game mode (full race, championship,
    2 players, every track) with input scripts and regression references.
 2. Compare with a real console: screenshots, audio and frame timing recorded

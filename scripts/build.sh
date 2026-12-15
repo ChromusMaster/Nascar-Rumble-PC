@@ -23,7 +23,9 @@ fi
 
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 echo "== configuring ($TYPE) in $BUILD"
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE="$TYPE" "$@"
+# development build: warnings are errors (packages and user builds keep the
+# CMake default, NR_WERROR=OFF, and report problems through the crash/error logs)
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE="$TYPE" -DNR_WERROR=ON "$@"
 echo "== compiling with $JOBS parallel jobs"
 cmake --build "$BUILD" --parallel "$JOBS"
 echo

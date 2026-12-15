@@ -1,5 +1,7 @@
 #include "gfx.h"
 
+#include <stdio.h>
+
 #include <math.h>
 
 void nr_gfx_defaults(nr_gfx_settings *s)
@@ -21,6 +23,16 @@ void nr_gfx_defaults(nr_gfx_settings *s)
     s->vsync = true;
     s->pgxp = false;
     s->widescreen = false;
+    s->msaa = 1;
+    s->upscaler = GFX_UPSCALER_OFF;
+    s->upscale_mode = GFX_UPSCALE_QUALITY;
+    s->dlss_model = GFX_DLSS_MODEL_TRANSFORMER;
+    s->frame_gen = GFX_FG_OFF;
+    s->anisotropy = 1;
+    s->cas = false;
+    s->cas_sharpness = 0.5f;
+    s->fsr1 = false;
+    s->fsr1_sharpness = 0.2f;
 }
 
 void nr_gfx_aa_grid(int aa, int *ax, int *ay)
@@ -181,4 +193,55 @@ void nr_gfx_grade_pixel(const nr_gfx_settings *s, float c[3])
     l = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
     for (i = 0; i < 3; i++) c[i] = clamp01(l + (c[i] - l) * s->saturation);
     if (s->gamma != 1.0f) for (i = 0; i < 3; i++) c[i] = powf(c[i], 1.0f / s->gamma);
+}
+
+int nr_gfx_msaa_max(const char *renderer)
+{
+    if (!renderer || nr_strcasecmp(renderer, "software") == 0) return 1;
+    return 8;
+}
+
+bool nr_gfx_msaa_backend_available(void) { return false; }
+
+bool nr_gfx_msaa_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n)
+{
+    int m = s->msaa == 2 || s->msaa == 4 || s->msaa == 8 ? s->msaa : 1, max = nr_gfx_msaa_max(renderer);
+    bool changed = m != s->msaa;
+    if (why && n) why[0] = 0;
+    if (m > max) {
+        if (why && n) snprintf(why, n, "MSAA needs a GPU renderer (OpenGL or Direct3D)");
+        m = max; changed = true;
+    } else if (m > 1 && !nr_gfx_msaa_backend_available()) {
+        if (why && n) snprintf(why, n, "MSAA is prepared but no renderer implements it yet");
+        m = 1; changed = true;
+    }
+    s->msaa = m;
+    return changed;
+}
+
+int nr_gfx_aniso_max(const char *renderer)
+{
+    if (!renderer || nr_strcasecmp(renderer, "software") == 0) return 1;
+    return 16;
+}
+
+bool nr_gfx_aniso_backend_available(void) { return false; }
+
+bool nr_gfx_aniso_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n)
+{
+    int a = s->anisotropy == 2 || s->anisotropy == 4 || s->anisotropy == 8 || s->anisotropy == 16 ? s->anisotropy : 1;
+    bool changed = a != s->anisotropy;
+    if (why && n) why[0] = 0;
+    if (a > 1 && a > nr_gfx_aniso_max(renderer)) {
+        if (why && n) snprintf(why, n, "anisotropic filtering needs a GPU renderer (OpenGL or Direct3D)");
+        a = 1; changed = true;
+    } else if (a > 1 && s->texture_filter < 1) {
+        if (why && n) snprintf(why, n, "anisotropic filtering needs bilinear texture filtering");
+        a = 1; changed = true;
+    } else if (a > 1 && !nr_gfx_aniso_backend_available()) {
+        if (why && n) snprintf(why, n, "anisotropic filtering is prepared but no renderer implements it yet");
+        a = 1; changed = true;
+    }
+    s->anisotropy = a;
+    return changed;
 }

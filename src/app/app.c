@@ -1,8 +1,12 @@
 #include "app.h"
 #include "../common/paths.h"
+#include "../common/crash.h"
 #include "../render/swr.h"
 #include "../render/postfx.h"
 #include "../render/pgxp.h"
+#include "../render/upscale.h"
+#include "../render/fsr1.h"
+#include "../render/cas.h"
 #include "../mods/mods.h"
 
 #include <stdio.h>
@@ -63,11 +67,18 @@ static void usage(void)
         "  --true-color          24-bit colour (no 15-bit quantisation)\n"
         "  --no-dither           turn off the console's dithering\n"
         "  --filter N            texture filtering: 0 none, 1 bilinear 3D, 2 bilinear everything\n"
-        "  --scaling M           integer | nearest | bilinear | sharp\n"
+        "  --scaling M           integer | nearest | bilinear | sharp | fsr1 (FSR 1.0: prepared, falls back to bilinear)\n"
+        "  --fsr-sharpness S     FSR 1.0 sharpening, 0 (sharpest) .. 2\n"
         "  --postfx M            off | crt | scanlines | vignette | colorgrade | grain | sharpen | cinematic\n"
         "  --tonemap M           off | reinhard | aces | filmic\n"
         "  --pgxp                sub-pixel vertices + perspective-correct textures (experimental)\n"
         "  --widescreen          16:9 projection (experimental; changes what the game computes)\n"
+        "  --msaa N              multisampling 1, 2, 4, 8 (prepared: no renderer uses it yet)\n"
+        "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (prepared)\n"
+        "  --cas S               AMD CAS sharpening 0..1 (0 = off; prepared)\n"
+        "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (prepared: no renderer runs them yet)\n"
+        "  --upscale-mode M      native, quality, balanced, performance, ultra_performance\n"
+        "  --dlss-model M        cnn or transformer; --frame-gen N: off, 2x, 3x, 4x\n"
         "  --fps MODE            original (default) | 20 | 30 (limit what is shown) | 60 (unlocked)\n"
         "  --scale N             initial window scale (default 3)\n"
         "  --fullscreen          full screen\n"
@@ -128,7 +139,12 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     else if (strcmp(key, "true_color") == 0) s->true_color = parse_bool(v);
     else if (strcmp(key, "dithering") == 0) s->dithering = parse_bool(v);
     else if (strcmp(key, "texture_filter") == 0) { s->texture_filter = atoi(v); if (s->texture_filter < 0 || s->texture_filter > 2) s->texture_filter = 0; }
-    else if (strcmp(key, "scaling") == 0) s->scaling = (nr_gfx_scaling)lookup(v, scal, 4, GFX_SCALE_BILINEAR);
+    else if (strcmp(key, "scaling") == 0) {
+        /* "fsr1": AMD FSR 1.0, with bilinear as the filter while FSR cannot run */
+        s->fsr1 = nr_strcasecmp(v, "fsr1") == 0;
+        s->scaling = s->fsr1 ? GFX_SCALE_BILINEAR : (nr_gfx_scaling)lookup(v, scal, 4, GFX_SCALE_BILINEAR);
+    }
+    else if (strcmp(key, "fsr1_sharpness") == 0) s->fsr1_sharpness = nr_fsr1_clamp_sharpness((float)atof(v));
     else if (strcmp(key, "aspect") == 0) s->aspect = (nr_gfx_aspect)lookup(v, ar, 3, GFX_AR_4_3);
     else if (strcmp(key, "post_fx") == 0) s->post_fx = (nr_gfx_fx)lookup(v, fx, GFX_FX_COUNT, GFX_FX_OFF);
     else if (strcmp(key, "post_fx_strength") == 0) s->post_fx_strength = (float)atof(v);
@@ -140,6 +156,26 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     else if (strcmp(key, "vsync") == 0) s->vsync = parse_bool(v);
     else if (strcmp(key, "pgxp") == 0) s->pgxp = parse_bool(v);
     else if (strcmp(key, "widescreen") == 0) s->widescreen = parse_bool(v);
+    else if (strcmp(key, "msaa") == 0) { int n = atoi(v); s->msaa = (n == 2 || n == 4 || n == 8) ? n : 1; }
+    else if (strcmp(key, "anisotropy") == 0) { int n = atoi(v); s->anisotropy = (n == 2 || n == 4 || n == 8 || n == 16) ? n : 1; }
+    else if (strcmp(key, "cas") == 0) s->cas = parse_bool(v);
+    else if (strcmp(key, "cas_sharpness") == 0) s->cas_sharpness = nr_cas_clamp_sharpness((float)atof(v));
+    else if (strcmp(key, "upscaler") == 0) {
+        static const char *const up[] = { "off", "dlss", "fsr2", "fsr3", "fsr4" };
+        s->upscaler = (nr_gfx_upscaler)lookup(v, up, GFX_UPSCALER_COUNT, GFX_UPSCALER_OFF);
+    }
+    else if (strcmp(key, "upscale_mode") == 0) {
+        static const char *const um[] = { "native", "quality", "balanced", "performance", "ultra_performance" };
+        s->upscale_mode = (nr_gfx_upscale_mode)lookup(v, um, GFX_UPSCALE_COUNT, GFX_UPSCALE_QUALITY);
+    }
+    else if (strcmp(key, "dlss_model") == 0) {
+        static const char *const mm[] = { "cnn", "transformer" };
+        s->dlss_model = (nr_gfx_dlss_model)lookup(v, mm, GFX_DLSS_MODEL_COUNT, GFX_DLSS_MODEL_TRANSFORMER);
+    }
+    else if (strcmp(key, "frame_gen") == 0) {
+        static const char *const fg[] = { "off", "2x", "3x", "4x" };
+        s->frame_gen = (nr_gfx_frame_gen)lookup(v, fg, GFX_FG_COUNT, GFX_FG_OFF);
+    }
     else return false;
     if (s->post_fx_strength < 0) s->post_fx_strength = 0;
     if (s->post_fx_strength > 1) s->post_fx_strength = 1;
@@ -153,7 +189,8 @@ static void apply_config(nr_options *o, const nr_config *c)
     const char *v;
     static const char *const gfx_keys[] = { "internal_resolution", "antialiasing", "true_color", "dithering", "texture_filter",
                                             "scaling", "aspect", "post_fx", "post_fx_strength", "tonemap", "brightness",
-                                            "contrast", "saturation", "gamma", "vsync", "pgxp", "widescreen" };
+                                            "contrast", "saturation", "gamma", "vsync", "pgxp", "widescreen",
+                                            "msaa", "anisotropy", "cas", "cas_sharpness", "upscaler", "upscale_mode", "dlss_model", "frame_gen", "fsr1_sharpness" };
     size_t k;
     if ((v = nr_config_get(c, "game.disc", NULL))) nr_strlcpy(o->cfg_disc, v, sizeof(o->cfg_disc));
     if ((v = nr_config_get(c, "game.disc_image", NULL))) nr_strlcpy(o->cfg_disc_image, v, sizeof(o->cfg_disc_image));
@@ -261,6 +298,19 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--tonemap") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "tonemap", v); }
         else if (strcmp(s, "--pgxp") == 0) o->gfx.pgxp = true;
         else if (strcmp(s, "--widescreen") == 0) { o->gfx.widescreen = true; o->gfx.aspect = GFX_AR_16_9; }
+        else if (strcmp(s, "--fsr-sharpness") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "fsr1_sharpness", v); }
+        else if (strcmp(s, "--msaa") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "msaa", v); }
+        else if (strcmp(s, "--anisotropy") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "anisotropy", v); }
+        else if (strcmp(s, "--cas") == 0) {
+            char *v = NEXT();
+            if (!v) return false;
+            nr_gfx_parse(&o->gfx, "cas_sharpness", v);
+            o->gfx.cas = o->gfx.cas_sharpness > 0.0f;
+        }
+        else if (strcmp(s, "--upscaler") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "upscaler", v); }
+        else if (strcmp(s, "--upscale-mode") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "upscale_mode", v); }
+        else if (strcmp(s, "--dlss-model") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "dlss_model", v); }
+        else if (strcmp(s, "--frame-gen") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "frame_gen", v); }
         else if (strcmp(s, "--threads") == 0) { char *v = NEXT(); if (!v) return false; o->threads = atoi(v); }
         else if (strcmp(s, "--fps") == 0) { char *v = NEXT(); if (!v) return false; o->fps_mode = nr_strcasecmp(v, "original") == 0 ? 0 : atoi(v); }
         else if (strcmp(s, "--physics-step") == 0) { char *v = NEXT(); if (!v) return false; o->physics_step = nr_physics_step_parse(v); }
@@ -271,14 +321,27 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else nr_strlcpy(o->disc_path, s, sizeof(o->disc_path));
 #undef NEXT
     }
+    /* numbers from the command line and the configuration are kept in range */
+    if (o->log_level < NR_LOG_ERROR) o->log_level = NR_LOG_ERROR;
+    if (o->log_level > NR_LOG_TRACE) o->log_level = NR_LOG_TRACE;
+    if (o->scale < 1) o->scale = 1;
+    if (o->scale > 8) o->scale = 8;
+    if (o->screenshot_every < 0) o->screenshot_every = 0;
+    if (o->frames < 0) o->frames = 0;
+    if (o->threads < 0) o->threads = 0;
+    if (o->threads > 64) o->threads = 64;
+    if (o->cpu_overclock < 0) o->cpu_overclock = 0;
+    if (o->cpu_overclock > 8) o->cpu_overclock = 8;
     return true;
 }
 
 static bool load_script(nr_app *a, const char *path)
 {
     u8 *txt;
-    long n = nr_read_file(path, &txt);
+    long n = nr_read_file_limited(path, &txt, 64u * 1024u * 1024u);
     char *line, *next;
+    int cap = 0, i;
+    bool sorted = true;
     if (n < 0) { NR_ERR("app", "cannot read the input script %s", path); return false; }
     for (line = (char *)txt; line && *line; line = next) {
         int frame;
@@ -301,7 +364,14 @@ static bool load_script(nr_app *a, const char *path)
                 for (k = 0; k < NR_ARRAY_COUNT(map); k++) if (strstr(bar + 1, map[k].n)) b[1] |= map[k].b;
             }
             for (k = 0; k < NR_ARRAY_COUNT(map); k++) if (strstr(btns, map[k].n)) b[0] |= map[k].b;
-            a->script = (nr_input_event *)realloc(a->script, sizeof(nr_input_event) * (size_t)(a->nscript + 1));
+            if (a->nscript == cap) {
+                int nc = cap ? cap * 2 : 256;
+                nr_input_event *ns = nc > 0 && nc < (1 << 24) ? (nr_input_event *)realloc(a->script, sizeof(nr_input_event) * (size_t)nc) : NULL;
+                if (!ns) { NR_ERR("app", "input script %s: too many events or out of memory", path); free(txt); return false; }
+                a->script = ns;
+                cap = nc;
+            }
+            if (a->nscript && frame < a->script[a->nscript - 1].frame) sorted = false;
             a->script[a->nscript].frame = frame;
             a->script[a->nscript].buttons[0] = b[0];
             a->script[a->nscript].buttons[1] = b[1];
@@ -309,6 +379,17 @@ static bool load_script(nr_app *a, const char *path)
         }
     }
     free(txt);
+    if (!sorted) {
+        /* events are consumed in frame order: sort them, keeping the file
+         * order of events on the same frame (stable insertion sort) */
+        NR_WARN("app", "input script %s is not in frame order; sorting it", path);
+        for (i = 1; i < a->nscript; i++) {
+            nr_input_event e = a->script[i];
+            int j = i - 1;
+            while (j >= 0 && a->script[j].frame > e.frame) { a->script[j + 1] = a->script[j]; j--; }
+            a->script[j + 1] = e;
+        }
+    }
     NR_INFO("app", "input script: %d events", a->nscript);
     return true;
 }
@@ -403,6 +484,7 @@ bool nr_app_start(nr_app *a)
     }
     if (a->opt.input_script[0] && !load_script(a, a->opt.input_script)) return false;
     a->fb = (u32 *)calloc(1024 * 512, 4);
+    if (!a->fb) { NR_ERR("app", "out of memory"); return false; }
     a->frame = 0;
     if (a->mods) {
         if (a->opt.verify_natives) NR_WARN("mods", "--verify-natives is on: translated texts are disabled for this run");
@@ -457,7 +539,8 @@ static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
 {
     if (s->pgxp && !a->pgxp) {
         a->pgxp = (struct nr_pgxp_s *)calloc(1, sizeof(nr_pgxp));
-        NR_INFO("render", "PGXP (sub-pixel vertices) enabled - experimental");
+        if (a->pgxp) NR_INFO("render", "PGXP (sub-pixel vertices) enabled - experimental");
+        else NR_ERR("render", "PGXP disabled: out of memory");
     }
     a->p->gte.pgxp = s->pgxp ? a->pgxp : NULL;
     a->p->gpu.pgxp = s->pgxp ? a->pgxp : NULL;
@@ -599,9 +682,12 @@ void nr_app_frame(nr_app *a)
         if ((u64)a->opt.vram_at[i] == a->frame) {
             char path[1200];
             u32 *v = (u32 *)malloc(1024 * 512 * 4);
-            snprintf(path, sizeof(path), "%s%svram_%06llu.png", a->opt.screenshot_dir, a->opt.screenshot_dir[0] ? "/" : "", (unsigned long long)a->frame);
+            char name[64];
+            if (!v) { NR_ERR("app", "VRAM dump skipped: out of memory"); continue; }
+            snprintf(name, sizeof(name), "vram_%06llu.png", (unsigned long long)a->frame);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
             gpu_get_vram_rgba(a->p, v);
-            nr_write_png(path, v, 1024, 512);
+            if (!nr_write_png(path, v, 1024, 512)) NR_ERR("app", "cannot write %s", path);
             free(v);
         }
     }
@@ -611,14 +697,17 @@ void nr_app_frame(nr_app *a)
     for (i = 0; i < a->opt.n_ram_at; i++) {
         if ((u64)a->opt.ram_at[i] == a->frame) {
             char path[1200];
-            snprintf(path, sizeof(path), "%s%sram_%06llu.bin", a->opt.screenshot_dir, a->opt.screenshot_dir[0] ? "/" : "", (unsigned long long)a->frame);
-            nr_write_file(path, a->p->ram, PSX_RAM_SIZE);
+            char name[64];
+            snprintf(name, sizeof(name), "ram_%06llu.bin", (unsigned long long)a->frame);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
+            if (!nr_write_file(path, a->p->ram, PSX_RAM_SIZE)) NR_ERR("app", "cannot write %s", path);
         }
     }
     for (i = 0; i < a->opt.n_screenshot_at; i++) {
         if ((u64)a->opt.screenshot_at[i] == a->frame) {
-            char path[1200];
-            snprintf(path, sizeof(path), "%s%sframe_%06llu.png", a->opt.screenshot_dir, a->opt.screenshot_dir[0] ? "/" : "", (unsigned long long)a->frame);
+            char path[1200], name[64];
+            snprintf(name, sizeof(name), "frame_%06llu.png", (unsigned long long)a->frame);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
             nr_app_screenshot(a, path);
         }
     }
@@ -674,42 +763,47 @@ void nr_app_shutdown(nr_app *a)
     free(a->script);
     free(a->fb);
     memset(a, 0, sizeof(*a));
+    nr_crash_note_errors();   /* where to report, if errors were logged */
 }
 
 /* ------------------------------------------------------------ snapshots */
 
 bool nr_app_save_state(nr_app *a, const char *path)
 {
-    u8 *blob;
+    u8 *blob, *file;
     size_t n;
-    FILE *f;
-    u64 hdr[2];
+    bool ok;
     if (!psx_state_save(a->p, &blob, &n)) return false;
-    f = nr_fopen(path, "wb");
-    if (!f) { free(blob); return false; }
-    hdr[0] = a->frame;
-    hdr[1] = ((u64)a->pad_pressed[1] << 16) | a->pad_pressed[0];
-    fwrite(hdr, sizeof(hdr), 1, f);
-    fwrite(blob, 1, n, f);
-    fclose(f);
+    file = (u8 *)malloc(n + 16);
+    if (!file) { free(blob); NR_ERR("app", "cannot save the snapshot: out of memory"); return false; }
+    /* 16-byte header, little-endian: frame number, pad state */
+    nr_wr32(file, (u32)a->frame); nr_wr32(file + 4, (u32)(a->frame >> 32));
+    nr_wr32(file + 8, ((u32)a->pad_pressed[1] << 16) | a->pad_pressed[0]); nr_wr32(file + 12, 0);
+    memcpy(file + 16, blob, n);
     free(blob);
-    return true;
+    /* atomic: a full disk or an error never leaves a truncated snapshot */
+    ok = nr_write_file_atomic(path, file, n + 16);
+    free(file);
+    if (!ok) NR_ERR("app", "cannot write the snapshot %s", path);
+    return ok;
 }
 
 bool nr_app_load_state(nr_app *a, const char *path)
 {
     u8 *d;
-    long n = nr_read_file(path, &d);
-    u64 hdr[2];
+    long n = nr_read_file_limited(path, &d, 256u * 1024u * 1024u);
+    u64 frame;
+    u32 pads;
     bool ok;
     if (n < 16) { free(d); return false; }
-    memcpy(hdr, d, sizeof(hdr));
+    frame = nr_rd32(d) | ((u64)nr_rd32(d + 4) << 32);
+    pads = nr_rd32(d + 8);
     ok = psx_state_load(a->p, d + 16, (size_t)n - 16);
     free(d);
     if (!ok) return false;
-    a->frame = hdr[0];
-    a->pad_pressed[0] = (u16)hdr[1];
-    a->pad_pressed[1] = (u16)(hdr[1] >> 16);
+    a->frame = frame;
+    a->pad_pressed[0] = (u16)pads;
+    a->pad_pressed[1] = (u16)(pads >> 16);
     while (a->script_pos < a->nscript && a->script[a->script_pos].frame < (int)a->frame) {
         a->pad_pressed[0] = a->script[a->script_pos].buttons[0];
         a->pad_pressed[1] = a->script[a->script_pos].buttons[1];
@@ -717,6 +811,9 @@ bool nr_app_load_state(nr_app *a, const char *path)
     }
     if (a->rec) nr_rlist_clear(a->rec);
     if (a->swr_active && a->swr) nr_swr_sync(a->swr, a->p->gpu.vram);
+    nr_native_state_loaded();
+    nr_pace_state_loaded();
+    if (a->mods) nr_mods_state_loaded(a->mods, a->p);
     NR_INFO("app", "snapshot loaded: %s (frame %llu)", path, (unsigned long long)a->frame);
     return true;
 }

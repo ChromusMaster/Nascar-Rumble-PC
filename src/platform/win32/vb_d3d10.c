@@ -365,7 +365,7 @@ static bool d10_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
             }
             IDXGIDevice_Release(xd);
         }
-        snprintf(b->description, sizeof(b->description), "Direct3D 10.1 (feature level %d_%d), %s", (d->fl >> 12) & 0xF, (d->fl >> 8) & 0xF, name);
+        snprintf(b->description, sizeof(b->description), "Direct3D 10.1 (feature level %d_%d), %.100s", (d->fl >> 12) & 0xF, (d->fl >> 8) & 0xF, name);
     }
     if (!d10_configure(b, nr_gfx_fit(s, b->max_vram_scale, &fit))) { snprintf(err, n, "initial configuration not supported"); return false; }
     return true;
@@ -486,7 +486,10 @@ static void d10_present(nr_vbackend *b, const nr_vpresent *p)
         draw_verts(d, q, 6);
     }
     if (b->capture_next) { b->capture_next = false; capture(b, d); }
-    IDXGISwapChain_Present(d->sc, d->s.vsync ? 1 : 0, 0);
+    {
+        HRESULT hr = IDXGISwapChain_Present(d->sc, d->s.vsync ? 1 : 0, 0);
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) b->device_lost = true;
+    }
 }
 
 static void d10_shutdown(nr_vbackend *b)

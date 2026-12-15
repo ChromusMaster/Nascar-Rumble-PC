@@ -11,7 +11,7 @@ The first matching location wins:
 3. `mods/` beside the executables.
 4. `mods/` under `nr_share_dir()`.
 
-On Windows, a writable executable folder is portable storage. Otherwise data goes to `%APPDATA%/NREngine`. On Linux, a writable executable folder outside `/usr/` and `/opt/` is portable storage. Installed Linux data goes to `$XDG_DATA_HOME/nrengine`, or `$HOME/.local/share/nrengine` when that variable is unset. Settings use `$XDG_CONFIG_HOME/nrengine` or `$HOME/.config/nrengine`; these are not necessarily the data directory. Shared installations use `/usr/share/nrengine`, `/usr/local/share/nrengine`, or the prefix-derived shared folder documented by `src/common/paths.c`.
+On Windows, a writable executable folder is portable storage, except under `Program Files`, which is always treated as an installation. Otherwise data goes to `%APPDATA%/NREngine`. On Linux, a writable executable folder outside `/usr/` and `/opt/` is portable storage. Installed Linux data goes to `$XDG_DATA_HOME/nrengine`, or `$HOME/.local/share/nrengine` when that variable is unset. Settings use `$XDG_CONFIG_HOME/nrengine` or `$HOME/.config/nrengine`; these are not necessarily the data directory. Shared installations use `/usr/share/nrengine`, `/usr/local/share/nrengine`, or the prefix-derived shared folder documented by `src/common/paths.c`.
 
 ## Launcher catalog
 
@@ -69,4 +69,6 @@ Executable translations must fit within the original string's own byte length. L
 
 Images containing text need compatible user-supplied replacements, such as `files/CW/HELPSCRN/HELP1.LSC`. The engine does not translate pixels. Overlays are limited to 64 MiB per file; paths with traversal, absolute components, Windows device names, symlinks/reparse points or special files are rejected by the path checks. Overlong paths are rejected. The executable and `SYSTEM.CNF` remain protected.
 
-Use the engine log to distinguish malformed text, duplicate IDs, unsupported characters, excessive message length and missing overlays. If a pack fails, remove the offending entry or switch back to Original. Pack contents must remain unchanged while being loaded: path validation is not a sandbox against a separate local process concurrently replacing filesystem entries. Aggregate overlay memory budgeting and a race-resistant handle-based loader remain follow-up work.
+Use the engine log to distinguish malformed text, duplicate IDs, unsupported characters, excessive message length and missing overlays. If a pack fails, remove the offending entry or switch back to Original. Pack files and launcher catalogs are read with `nr_read_file_under`, which leaves no window between the path check and the read (a link swapped in meanwhile is refused). Aggregate overlay memory budgeting remains follow-up work.
+
+`[options]` apply only to the `text.txt` that contains them, wherever the section appears in the file. Translated menu texts are written to memory again after a save state is loaded.

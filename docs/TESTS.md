@@ -9,6 +9,18 @@ scripts/run_tests.sh "/path/NASCAR Rumble (USA).cue"    # + tests with your disc
 
 or directly `build/nrtests` (with the `NR_DISC` variable for the data tests),
 or `ctest --test-dir build` (passes `NR_DISC` if it was set when `cmake` ran).
+Development builds use `-DNR_WERROR=ON`; a warning is a failure.
+
+| Test program (CTest name) | What it covers |
+|---|---|
+| `nrtests` (`unit`) | the groups below; the game group with `NR_DISC` |
+| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, FSR 1.0, CAS, MSAA, anisotropic filtering) |
+| `nr_config_security` | configuration fault injection and atomic replacement |
+| `nr_font_security` | font bitmap sizes and allocation failures |
+| `nr_mod_security` | translation catalog parsing and unsafe paths |
+| `nr_render_security` | 40 renderer configurations, VRAM copies and uploads |
+| `nr_atomic_io` (Linux) | five failure stages of the atomic write |
+| `nr_sdl_tests` (`sdl_adapter`, with SDL) | SDL2/SDL3 adapter with the dummy drivers |
 
 Without `NR_DISC` the data group is reported as **skipped** — no game data is
 needed for the unit tests. `scripts/build_deb.sh` runs the unit tests before
@@ -27,7 +39,7 @@ packaging.
 | `timers` | timer 2 with target, reset at target and IRQ |
 | `bs` | BS v2 decoder (DC, AC, sign, end of block/frame) and a grey MDEC macroblock |
 | `adpcm` | SPU-ADPCM blocks: shift, saturation, filter 1 |
-| `disc` | synthetic 40-sector ISO: volume, file lookup, reads, synthesised sector header; identification without an executable; error messages (missing file, CUE pointing at a missing BIN, unsupported track) |
+| `disc` | synthetic 40-sector ISO: volume, file lookup, reads, synthesised sector header; identification without an executable; error messages (missing file, CUE pointing at a missing BIN, audio first track, unsupported track mode) |
 | `misc` | CRC32, SHA-1, INI, PNG writing |
 | `hle` | HLE kernel call from MIPS code (`strlen` through A0h) |
 | `audio_sync` | dynamic rate control: queue at target → ratio 1; full queue → up to 0.5 % faster; overfull → block dropped; interpolation keeps a ramp |
@@ -60,8 +72,17 @@ intended, validated change alters the output, update them with
 `build/nrtests --update-golden` (with `NR_DISC` set) and record the reason in
 `docs/STATUS.md`.
 
-Typical time: about 2 s without data; several minutes with data (two
-5 600-frame races, one with enhanced rendering).
+Typical time: about 2 s without data; about 10 minutes with data (two
+5 600-frame races, one with enhanced rendering) on the 2026-12-15 Windows
+build machine. Last result: 880 ok with the reference disc, golden values
+unchanged (see [STATUS.md](STATUS.md)).
+
+The CI (`.github/workflows/security.yml`) runs the tests without game data on
+Linux and Windows, a Windows build with SDL3 and every renderer
+(`windows-gui`), AddressSanitizer + UndefinedBehaviorSanitizer
+(`-DNR_SANITIZE=ON`) and CodeQL `security-and-quality` (SARIF kept as an
+artifact and checked by `scripts/check_security_sarif.py`). The disc is never
+used in CI.
 
 ## Hardware reference vectors (local validation)
 
@@ -87,5 +108,6 @@ done locally.
 | Validate a native routine | `--verify-natives` (report on exit) |
 | Isolate the GPU model / natives | `--gpu-instant`, `--no-native` |
 | Compare physics settings | `--save-state-at N:FILE` once, then several `--load-state FILE` runs with different `--overclock` / `--physics-step` and `--screenshot-at` (snapshots hold game memory: keep them local) |
-| Reproduce a launcher UI problem | `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_TAB`, `NRLAUNCHER_LANG`; build with `-DCMAKE_C_FLAGS=-fsanitize=address` to catch memory errors |
-| Engine log of a launcher session | `nrengine.log` in the settings folder |
+| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB` and `NRLAUNCHER_LANG` work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
+| Engine log of a launcher session | `nrengine.log` in the settings folder (the previous one is `nrengine.log.1`) |
+| After a crash | `<program>-crash-<date>.txt` in the settings folder: version, commit, cause, last log lines and where to report |

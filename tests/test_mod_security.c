@@ -1,6 +1,7 @@
 #define nr_mods_open security_mods_open
 #define nr_mods_attach security_mods_attach
 #define nr_mods_frame security_mods_frame
+#define nr_mods_state_loaded security_mods_state_loaded
 #define nr_mods_close security_mods_close
 #define nr_mods_export_text security_mods_export_text
 #include "../src/mods/mods.c"
@@ -20,7 +21,7 @@ int main(void)
     REQUIRE(text && strcmp(text, "a\n\x13\\c") == 0);
     free(text);
     REQUIRE(nr_write_file("security-text.txt", catalog, strlen(catalog)));
-    load_text(&m, "security-text.txt");
+    load_text(&m, ".", "security-text.txt", "security-text.txt");
     REQUIRE(m.nfe == 2 && m.fe[0].id == 100 && m.fe[1].id == 104);
     for (i = 0; i < m.nfe; i++) free(m.fe[i].text);
     free(m.fe);

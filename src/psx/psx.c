@@ -16,6 +16,7 @@ psx *psx_create(void)
     gpu_init(p);
     spu_init(p);
     mdec_init(p);
+    if (!p->gpu.vram || !p->spu.ram || !p->spu.out || !p->spu.ext || !p->mdec.in || !p->mdec.out) { psx_destroy(p); return NULL; }
     if (!hle_init(p)) { psx_destroy(p); return NULL; }
     p->cycles_per_instr = 1;
     psx_reset(p);
@@ -215,21 +216,59 @@ bool psx_state_save(const psx *p, u8 **out, size_t *len)
     return true;
 }
 
+/* Every count/index of a loaded snapshot must be inside its array: a damaged
+ * or foreign .nrs file must not lead to out-of-bounds accesses later. */
+static bool state_sane(const psx *s, const psx *keep)
+{
+    int i;
+    const psx_cdrom *c = &s->cd;
+    const psx_gpu *g = &s->gpu;
+    const psx_mdec *m = &s->mdec;
+    if (s->cpu.pend_reg >= 32) return false;
+    if (g->cmd_len < 0 || g->cmd_len > 16 || g->cmd_need < 0 || g->cmd_need > 16 || g->state < 0 || g->state > 3) return false;
+    if (g->xfer_w > 1024 || g->xfer_h > 512 || g->xfer_cx > g->xfer_w || g->xfer_cy > g->xfer_h) return false;
+    if (c->nparam < 0 || c->nparam > 16 || c->nresp < 0 || c->nresp > 16 || c->resp_pos < 0 || c->resp_pos >= 16 ||
+        c->nresp2 < 0 || c->nresp2 > 16 || c->data_len < 0 || c->data_len > (int)sizeof(c->data) ||
+        c->data_pos < 0 || c->data_pos > c->data_len) return false;
+    if (c->audio_r >= CD_AUDIO_FIFO || c->audio_w >= CD_AUDIO_FIFO || c->scan < -1 || c->scan > 1) return false;
+    if (m->in_len > keep->mdec.in_cap || m->out_len > keep->mdec.out_cap || m->out_pos > m->out_len ||
+        m->param_pos > 64 || m->param_need > 64 || m->state < 0 || m->state > 3 || m->words_left > 0x10000u) return false;
+    for (i = 0; i < 24; i++) {
+        const psx_spu_voice *v = &s->spu.v[i];
+        if (v->counter >= (28u << 12) || v->adsr_phase < 0 || v->adsr_phase > 4) return false;
+    }
+    if (s->sio.step < 0 || s->sio.step > 4 || s->sio.device < -1 || s->sio.device > 2) return false;
+    return true;
+}
+
 bool psx_state_load(psx *p, const u8 *in, size_t len)
 {
-    const u32 *hdr = (const u32 *)in;
+    u32 hdr[4];
     psx keep = *p, s;
     void *ext, *hle;
+    u8 *old_hle;
     size_t ext_n, hle_n, need, off;
-    if (len < 16 + sizeof(psx) || hdr[0] != ST_MAGIC || hdr[1] != ST_VERSION || hdr[2] != (u32)sizeof(psx)) return false;
+    if (len < 16 + sizeof(psx)) return false;
+    memcpy(hdr, in, sizeof(hdr));
+    /* the snapshot is a raw image of this build's structures: the header
+     * also rejects files from another byte order or structure layout */
+    if (hdr[0] != ST_MAGIC || hdr[1] != ST_VERSION || hdr[2] != (u32)sizeof(psx)) return false;
     spu_state_ext(p, &ext, &ext_n);
     hle_state_blob(p, &hle, &hle_n);
     if (hdr[3] != (u32)(ext_n + hle_n)) return false;
     memcpy(&s, in + 16, sizeof(psx));
+    if (!state_sane(&s, &keep)) return false;
     need = 16 + sizeof(psx) + PSX_RAM_SIZE + PSX_VRAM_W * PSX_VRAM_H * 2 + PSX_SPU_RAM_SIZE + ext_n + hle_n +
            (size_t)s.mdec.in_len * 2 + (size_t)s.mdec.out_len * 4;
-    if (len < need || s.mdec.in_len > keep.mdec.in_cap || s.mdec.out_len > keep.mdec.out_cap) return false;
+    if (len < need) return false;
+    off = 16 + sizeof(psx) + PSX_RAM_SIZE + PSX_VRAM_W * PSX_VRAM_H * 2 + PSX_SPU_RAM_SIZE;
+    if (!spu_state_ext_valid(in + off) || !hle_state_blob_valid(in + off + ext_n)) return false;
+    /* everything that can fail is done before the running state is touched */
+    old_hle = (u8 *)malloc(hle_n);
+    if (!old_hle) return false;
+    memcpy(old_hle, hle, hle_n);
     *p = s;
+    p->halt_reason[sizeof(p->halt_reason) - 1] = 0;
     /* host-side pointers and settings stay those of the running instance */
     p->ram = keep.ram; p->bios = keep.bios;
     p->gpu.vram = keep.gpu.vram; p->gpu.rec = keep.gpu.rec; p->gpu.pgxp = keep.gpu.pgxp; p->gpu.timing = keep.gpu.timing;
@@ -247,18 +286,12 @@ bool psx_state_load(psx *p, const u8 *in, size_t len)
     memcpy(p->gpu.vram, in + off, PSX_VRAM_W * PSX_VRAM_H * 2); off += PSX_VRAM_W * PSX_VRAM_H * 2;
     memcpy(p->spu.ram, in + off, PSX_SPU_RAM_SIZE); off += PSX_SPU_RAM_SIZE;
     memcpy(ext, in + off, ext_n); off += ext_n;
-    {
-        /* the HLE block holds memory-card buffers and file paths of the
-         * running instance: keep those */
-        u8 *tmp = (u8 *)malloc(hle_n);
-        if (tmp) {
-            memcpy(tmp, hle, hle_n);
-            memcpy(hle, in + off, hle_n);
-            hle_restore_host_fields(p, tmp);
-            free(tmp);
-        }
-        off += hle_n;
-    }
+    /* the HLE block holds memory-card buffers and file paths of the running
+     * instance: keep those */
+    memcpy(hle, in + off, hle_n);
+    hle_restore_host_fields(p, old_hle);
+    free(old_hle);
+    off += hle_n;
     memcpy(p->mdec.in, in + off, (size_t)p->mdec.in_len * 2); off += (size_t)p->mdec.in_len * 2;
     memcpy(p->mdec.out, in + off, (size_t)p->mdec.out_len * 4);
     return true;

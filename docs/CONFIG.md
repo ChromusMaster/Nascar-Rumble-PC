@@ -25,7 +25,7 @@ instead. While the game runs there are no settings menus; the only keys are:
 |---|---|
 | **Esc** | pauses the game and shows *"Do you want to close the Engine?"*. **Yes** (selected by default, marked with an arrow) closes the engine; **No** resumes. Arrow keys / D-pad choose, Enter / ✕ confirm, Esc again = No |
 | **F11** | toggle full screen |
-| **F12** | PNG screenshot (in `screenshots/` in the data folder) |
+| **F12** | PNG screenshot (in `screenshots/` in the data folder, `screenshot_NNN.png`; an existing file is never replaced) |
 
 The launcher language (English US by default; English UK/Canada, Portuguese
 Brazil/Portugal, Spanish Spain/Mexico/Latin America/Argentina/US, Chinese
@@ -42,7 +42,7 @@ directly. Accepted formats:
 
 | Format | Notes |
 |---|---|
-| `.cue` + `.bin` (MODE2/2352) | recommended (1:1 copy of the disc) |
+| `.cue` + `.bin` (MODE2/2352) | recommended (1:1 copy of the disc). One or several `FILE` entries, `AUDIO` tracks, `INDEX 00/01` and `PREGAP` are understood; track 1 must be the data track. Relative `FILE` names are next to the CUE, absolute ones are used as they are |
 | `.bin` alone (2352 bytes/sector) | detected by size/sync pattern |
 | `.iso` (2048 bytes/sector) | accepted; sector headers are synthesised |
 
@@ -91,9 +91,9 @@ executables and in the current folder. The launcher lists everything it found
 
 | Mode | When | Settings (`nrengine.ini`) | Memory cards, screenshots, logs, `gamedata/`, `mods/` |
 |---|---|---|---|
-| portable | the executables' folder is writable and not under `/usr` or `/opt` (a zip extracted anywhere, a build folder) | next to the executables | next to the executables |
+| portable | the executables' folder is writable and not under `/usr`, `/opt` or (Windows) `Program Files` (a zip extracted anywhere, a build folder) | next to the executables | next to the executables |
 | installed (Linux) | `.deb` or `cmake --install` | `~/.config/nrengine/` (`$XDG_CONFIG_HOME`) | `~/.local/share/nrengine/` (`$XDG_DATA_HOME`); example mods also from `/usr/share/nrengine/mods` |
-| installed (Windows) | executables in a read-only folder such as Program Files | `%APPDATA%\NREngine` | `%APPDATA%\NREngine` |
+| installed (Windows) | executables under Program Files (even when run as administrator) or in another read-only folder | `%APPDATA%\NREngine` | `%APPDATA%\NREngine` |
 
 The launcher's Advanced tab shows the folders in use and opens them.
 
@@ -118,6 +118,11 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `video.fps` | `original` | `original`, `20`, `30`, `60` |
 | `video.show_fps` | 0 | 1 = frame-rate counter |
 | `video.internal_resolution` … `video.widescreen` | — | picture enhancements: see [GRAPHICS.md](GRAPHICS.md) |
+| `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet) |
+| `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet) |
+| `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas-prepared-not-active-yet) |
+| `video.msaa` | `1` | MSAA 2/4/8 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
+| `video.upscaler`, `video.upscale_mode`, `video.frame_gen`, `video.dlss_model` | `off`, `quality`, `off`, `transformer` | DLSS / FSR 2 / FSR 3 / FSR 4 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
 | `input.<button>` | see [CONTROLLERS.md](CONTROLLERS.md) | player 1 key (SDL key name) |
 | `input2.<button>` | — | player 2 keys |
 | `input.port2` | 0 | 1 = a controller is plugged into port 2 (2 players) |
@@ -170,12 +175,19 @@ enhancement: choose `original` for console-exact timing.
 
 128 KB raw images (`.mcd`/`.mcr`, the format used by other emulators). A
 missing file is created and formatted. Saves are written to the file at once.
+An existing file is never overwritten unless it was read as a valid card: a
+file of another size (for example a card with a header from another tool) is
+renamed to `<name>.bak` and a new formatted card is used; a file that cannot be
+read leaves the slot empty and is not touched.
 
 ## 7. Command line (diagnostics)
 
 The window engine takes no user options (the launcher writes everything to
-`nrengine.ini`). `nrengine_headless` runs the same engine without a window and
-accepts the settings as options, for tests and bug reports:
+`nrengine.ini`). Started without the launcher it logs that its command line is
+ignored and opens the launcher; an invalid command line shows a message box.
+`nrengine_headless` runs the same engine without a window and accepts the
+settings as options, for tests and bug reports (numbers are kept in range:
+log level 0–4, scale 1–8, threads 0–64, overclock 0–8):
 
 ```
 nrengine_headless [options] [disc image .cue/.bin/.iso]
@@ -190,6 +202,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--language NAME`, `--mod LIST` | language and other mods ([MODS.md](MODS.md)) |
 | `--renderer R` | renderer name (headless always draws with the software renderer) |
 | `--internal-res N`, `--aa N`, `--true-color`, `--no-dither`, `--filter N`, `--scaling M`, `--postfx M`, `--tonemap M`, `--pgxp`, `--widescreen` | picture enhancements |
+| `--msaa N`, `--anisotropy N`, `--cas S`, `--fsr-sharpness S`, `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
 | `--overclock N`, `--physics-step S`, `--threads N` | emulated CPU, physics step, renderer threads |
 | `--verify`, `--allow-modified` | disc checks |
@@ -209,10 +222,24 @@ Text, one line per change: `frame buttons`, where buttons is `none` or a
 comma-separated list of
 `select,start,up,right,down,left,l2,r2,l1,r1,triangle,circle,cross,square`.
 For port 2 add `| buttons` (e.g. `100 cross | start`). The state holds until
-the next line. Example (skips screens and accelerates):
+the next line. Lines out of frame order are sorted (with a warning), keeping
+the file order of lines on the same frame. Example (skips screens and
+accelerates):
 
 ```
 3610 cross
 3618 none
 4700 cross
 ```
+
+## 8. Logs and problem reports
+
+| File (settings folder) | Contents |
+|---|---|
+| `nrengine.log` | log of the last game session; when errors were logged it ends with where to report them |
+| `nrengine.log.1` | log of the session before (the launcher keeps one) |
+| `<program>-crash-<date>.txt` | written when a program crashes: version, commit, system, cause, last log lines, and the issues page to report to |
+
+The issues page is the one of the repository the program was built from (a
+fork reports to itself). Attach the report and the log; never attach game
+files, disc images, memory cards, save states or a BIOS.

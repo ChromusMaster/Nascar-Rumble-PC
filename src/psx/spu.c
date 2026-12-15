@@ -115,6 +115,20 @@ static spu_ext *X(psx *p) { return (spu_ext *)p->spu.ext; }
 
 void spu_state_ext(psx *p, void **ptr, size_t *size) { *ptr = p->spu.ext; *size = sizeof(spu_ext); }
 
+static bool env_valid(const env_state *e) { return (e->rate >> 2) <= 31; }
+
+bool spu_state_ext_valid(const void *blob)
+{
+    spu_ext x;
+    int i;
+    memcpy(&x, blob, sizeof(x));   /* the snapshot bytes may be unaligned */
+    if (x.reverb_base >= 0x80000u) return false;
+    if (!env_valid(&x.main_sweep[0]) || !env_valid(&x.main_sweep[1])) return false;
+    for (i = 0; i < 24; i++)
+        if (!env_valid(&x.v[i].adsr) || !env_valid(&x.v[i].sweep[0]) || !env_valid(&x.v[i].sweep[1])) return false;
+    return true;
+}
+
 void spu_init(psx *p)
 {
     psx_spu *s = &p->spu;
@@ -516,7 +530,15 @@ static void generate_sample(psx *p)
             nr_wr16(s->ram + off, (u16)raw);
         }
     }
-    /* capture buffers for CD audio (silent: no CD audio on this disc) */
+    /* CD audio input (CD-DA / XA-ADPCM after the drive's volume matrix):
+     * SPUCNT bit 0 mixes it, bit 2 also sends it to the reverb */
+    cdrom_audio_pop(p, &s->cd_l, &s->cd_r);
+    if (s->ctrl & 1) {
+        s32 cl = (s->cd_l * s->cd_vol_l) >> 15, cr = (s->cd_r * s->cd_vol_r) >> 15;
+        l += cl; r += cr;
+        if (s->ctrl & 4) { rl += cl; rr += cr; }
+    }
+    /* capture buffers for CD audio */
     nr_wr16(s->ram + s->capture_pos * 2, (u16)s->cd_l);
     nr_wr16(s->ram + 0x400 + s->capture_pos * 2, (u16)s->cd_r);
     check_irq(p, s->capture_pos * 2, 2);

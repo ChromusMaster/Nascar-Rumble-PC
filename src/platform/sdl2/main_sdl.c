@@ -11,9 +11,13 @@
 #include "../../app/audio_sync.h"
 #include "../../common/paths.h"
 #include "../../common/proc.h"
+#include "../../common/crash.h"
 #include "../../input/input.h"
 #include "../../ui/ui.h"
 #include "../video.h"
+#include "../../render/upscale.h"
+#include "../../render/fsr1.h"
+#include "../../render/cas.h"
 #include "../sysinfo.h"
 
 #include "../nr_sdl.h"
@@ -196,6 +200,19 @@ static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui
     vb->present(vb, &pr);
 }
 
+/* The GPU device was lost (driver update or crash, GPU reset): start the
+ * renderer again (or the next one that works). */
+static bool recover_backend(nr_app *a, nr_vbackend *vb, SDL_Window **win, const nr_sysinfo *si, bool *hires_synced)
+{
+    NR_ERR("video", "the %s device was lost; restarting the renderer", vb->name);
+    vb->shutdown(vb);
+    if (!open_backend(win, &a->opt, vb, si)) return false;
+    a->gpu_backend = vb->gpu_hires;
+    nr_app_set_gfx(a, &a->opt.gfx);
+    *hires_synced = false;
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     nr_app a;
@@ -209,7 +226,7 @@ int main(int argc, char **argv)
     nr_ui ui;
     nr_audio_sync as;
     s16 *abuf = NULL, *rbuf = NULL;
-    u64 perf_freq, next_tick, fps_t0;
+    u64 perf_freq, next_tick, fps_t0, pace_origin, pace_frames;
     u64 flips0 = 0;
     u32 presents = 0;
     double frame_ticks;
@@ -218,10 +235,17 @@ int main(int argc, char **argv)
 
     nr_utf8_args(&argc, &argv);
     nr_paths_init();
+    nr_crash_init("nrengine", nr_user_dir());
     memset(&a, 0, sizeof(a));
     memset(&pt, 0, sizeof(pt));
     nr_options_default(&a.opt);
-    if (!nr_options_parse(&a.opt, argc, argv)) return 2;
+    if (!nr_options_parse(&a.opt, argc, argv)) {
+        /* nrengine has no console on Windows: say why it stops */
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NR Engine",
+                                 "Invalid or unsupported command line.\n\nStart the game with nrlauncher. "
+                                 "The command-line options are listed by: nrengine_headless --help", NULL);
+        return 2;
+    }
     nr_log_set_level((nr_log_level)a.opt.log_level);
     if (a.opt.log_file[0]) nr_log_set_file(a.opt.log_file);
 
@@ -241,6 +265,8 @@ int main(int argc, char **argv)
     }
     /* The engine only runs from the launcher, where the settings are chosen. */
     if (!nr_session_valid(a.opt.launcher_session)) {
+        if (argc > 1) NR_WARN("sdl", "nrengine was not started by the launcher: its command line is ignored and the launcher opens "
+                                     "(use nrengine_headless for command-line runs)");
         SDL_Quit();
         return start_launcher();
     }
@@ -262,9 +288,25 @@ int main(int argc, char **argv)
 
     {
         char hw[256];
+        nr_gpu_caps gc;
+        char why[512];
         nr_sysinfo_query(&si);
         nr_sysinfo_describe(&si, hw, sizeof(hw));
         NR_INFO("system", "%s", hw);
+        nr_gpu_detect(si.gpu_vendor_id, si.gpu_name, &gc);
+        if (gc.rtx_series) NR_INFO("system", "GPU class: NVIDIA RTX %d (%s)", gc.rtx_series, gc.rtx_arch);
+        if (gc.rdna) NR_INFO("system", "GPU class: AMD RDNA %d", gc.rdna);
+        /* keep the optional features within what the GPU, renderer and build support */
+        if (nr_upscale_sanitize(&a.opt.gfx, &gc, a.opt.renderer, why, sizeof(why)))
+            NR_WARN("video", "upscaler setting not used: %s", why);
+        if (nr_gfx_msaa_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
+            NR_WARN("video", "MSAA setting not used: %s", why);
+        if (nr_gfx_aniso_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
+            NR_WARN("video", "anisotropic filtering not used: %s", why);
+        if (nr_cas_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))   /* before FSR 1.0: it depends on it */
+            NR_WARN("video", "CAS not used: %s", why);
+        if (nr_fsr1_sanitize(&a.opt.gfx, a.opt.renderer, nr_fsr1_backend_available(), why, sizeof(why)))
+            NR_WARN("video", "FSR 1.0 not used (the scaling filter is used instead): %s", why);
     }
     vb_ok = open_backend(&win, &a.opt, &vb, &si);
     if (!vb_ok) {
@@ -294,18 +336,34 @@ int main(int argc, char **argv)
     nr_audio_sync_init(&as, 2205);    /* ~50 ms of queued audio */
     abuf = (s16 *)SDL_malloc(44100 * 4);
     rbuf = (s16 *)SDL_malloc(44100 * 4 + 64);
+    if (!abuf || !rbuf) {
+        NR_ERR("sdl", "out of memory");
+        SDL_free(abuf); SDL_free(rbuf);
+        for (shot = 0; shot < 2; shot++) nr_pad_close(pt.pad[shot]);
+        if (audio) nr_sdl_audio_close(audio);
+        if (vb_ok) vb.shutdown(&vb);
+        nr_ui_free(&ui);
+        if (win) SDL_DestroyWindow(win);
+        SDL_Quit();
+        nr_app_shutdown(&a);
+        return 1;
+    }
 
     perf_freq = SDL_GetPerformanceFrequency();
     frame_ticks = (double)perf_freq / NTSC_FPS;
     next_tick = SDL_GetPerformanceCounter();
+    pace_origin = next_tick;
+    pace_frames = 0;
     fps_t0 = next_tick;
 
     while (running && !a.p->halted) {
         SDL_Event ev;
         int i;
         u32 now = nr_sdl_ticks();
-        /* test hook: NRENGINE_TEST_ESC_AT=N presses Esc at frame N, saves the
-         * dialog to quit_dialog.png and then confirms the default answer */
+#ifdef NR_TEST_HOOKS
+        /* test hook (builds with -DNR_TEST_HOOKS=ON only):
+         * NRENGINE_TEST_ESC_AT=N presses Esc at frame N, saves the dialog to
+         * quit_dialog.png and then confirms the default answer */
         {
             static int esc_at = -2, step;
             if (esc_at == -2) { const char *e = getenv("NRENGINE_TEST_ESC_AT"); esc_at = e ? atoi(e) : -1; }
@@ -326,6 +384,7 @@ int main(int argc, char **argv)
                 }
             }
         }
+#endif
         while (SDL_PollEvent(&ev)) {
             nr_ui_key uk = UI_KEY_NONE;
             switch (ev.type) {
@@ -337,14 +396,18 @@ int main(int argc, char **argv)
                     nr_sdl_toggle_fullscreen(win);
                 } else if (k == SDLK_F12) {
                     char path[1300];
+                    bool free_name = false;
                     if (!nr_is_dir(shot_dir)) nr_mkdir(shot_dir);
-                    for (;;) {
+                    /* first unused name; an existing screenshot is never replaced */
+                    while (shot <= 99999) {
                         char name[64];
                         snprintf(name, sizeof(name), "screenshot_%03d.png", shot++);
                         nr_path_join(path, sizeof(path), shot_dir, name);
-                        if (!nr_file_exists(path) || shot > 999) break;
+                        if (!nr_file_exists(path)) { free_name = true; break; }
                     }
-                    if (nr_app_screenshot(&a, path)) nr_ui_message(&ui, now, "screenshot saved: %s", nr_path_basename(path));
+                    if (!free_name) nr_ui_message(&ui, now, "screenshot not saved: the screenshots folder is full");
+                    else if (nr_app_screenshot(&a, path)) nr_ui_message(&ui, now, "screenshot saved: %s", nr_path_basename(path));
+                    else nr_ui_message(&ui, now, "screenshot not saved: cannot write %s", nr_path_basename(path));
                 } else if (paused) {
                     uk = map_key(k);
                 } else if (k == SDLK_ESCAPE) {
@@ -370,7 +433,8 @@ int main(int argc, char **argv)
                 else if (r == UI_QUIT_NO) {
                     /* resume: restart pacing and audio from now */
                     paused = false;
-                    next_tick = SDL_GetPerformanceCounter();
+                    pace_origin = SDL_GetPerformanceCounter();
+                    pace_frames = 0;
                     if (audio) nr_sdl_audio_pause(audio, 0);
                 }
             }
@@ -380,6 +444,11 @@ int main(int argc, char **argv)
         if (paused) {
             /* simulation stopped: keep showing the last frame under the dialog */
             present_frame(&a, &vb, win, &ui, now, false);
+            if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced)) {
+                vb_ok = false;
+                show_error("The graphics device was lost and no renderer could be started again (see nrengine.log).");
+                break;
+            }
             SDL_Delay(16);
             continue;
         }
@@ -418,9 +487,15 @@ int main(int argc, char **argv)
                 for (i = 0; i < a.opt.n_screenshot_at; i++) if ((u64)a.opt.screenshot_at[i] == a.frame) vb.capture_next = true;
                 vb.cap_w = 0;
                 present_frame(&a, &vb, win, &ui, now, true);
+                if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced)) {
+                    vb_ok = false;
+                    show_error("The graphics device was lost and no renderer could be started again (see nrengine.log).");
+                    running = false;
+                }
                 if (vb.cap_w > 0) {
-                    char path[1200];
-                    snprintf(path, sizeof(path), "%s%swindow_%06llu.png", a.opt.screenshot_dir, a.opt.screenshot_dir[0] ? "/" : "", (unsigned long long)a.frame);
+                    char path[1200], name[64];
+                    snprintf(name, sizeof(name), "window_%06llu.png", (unsigned long long)a.frame);
+                    nr_path_join(path, sizeof(path), a.opt.screenshot_dir, name);
                     if (nr_write_png(path, vb.cap_px, vb.cap_w, vb.cap_h)) NR_INFO("video", "window captured: %s (%dx%d)", path, vb.cap_w, vb.cap_h);
                     vb.cap_w = 0;
                 }
@@ -441,8 +516,11 @@ int main(int argc, char **argv)
             }
         }
 
-        /* pacing at the NTSC field rate */
-        next_tick += (u64)frame_ticks;
+        /* pacing at the NTSC field rate: the deadline is computed from the
+         * origin (no accumulated rounding of the fractional frame length);
+         * sleep, then spin only for the last millisecond */
+        pace_frames++;
+        next_tick = pace_origin + (u64)((double)pace_frames * frame_ticks);
         {
             u64 t = SDL_GetPerformanceCounter();
             if (t < next_tick) {
@@ -450,16 +528,17 @@ int main(int argc, char **argv)
                 if (ms > 1) SDL_Delay((Uint32)(ms - 1));
                 while (SDL_GetPerformanceCounter() < next_tick) { }
             } else if (t - next_tick > perf_freq / 4) {
-                next_tick = t; /* too far behind: resync */
+                pace_origin = t; pace_frames = 0; /* too far behind: resync */
             }
         }
         /* The audio device is the reference clock: when the emulation got
          * ahead of it (e.g. while catching up after a stall), wait for the
-         * queue to drain instead of discarding sound. */
+         * queue to drain instead of discarding sound, by at most about one
+         * frame per frame (it used to be up to 100 ms, a visible hitch). */
         if (audio) {
             int guard = 0;
-            while (nr_sdl_audio_queued(audio) / 4 > as.target * 2 && guard++ < 100) SDL_Delay(1);
-            if (guard > 0) next_tick = SDL_GetPerformanceCounter();
+            while (nr_sdl_audio_queued(audio) / 4 > as.target * 2 && guard++ < 16) SDL_Delay(1);
+            if (guard > 0) { pace_origin = SDL_GetPerformanceCounter(); pace_frames = 0; }
         }
         if (a.opt.frames && (int)a.frame >= a.opt.frames) running = false;
     }

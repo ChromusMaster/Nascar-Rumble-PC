@@ -73,6 +73,13 @@ bool nr_is_dir(const char *path);
 /* Reads a whole file. Caller frees *out. Returns size or -1. */
 long nr_read_file(const char *path, u8 **out);
 long nr_read_file_limited(const char *path, u8 **out, size_t limit);
+/* Reads base/rel only if rel passes nr_safe_relative_path(base, rel), with no
+ * window between that check and the read (links swapped in are refused). */
+long nr_read_file_under(const char *base, const char *rel, u8 **out, size_t limit);
+long long nr_file_size(const char *path);            /* -1 if missing or unreadable */
+long long nr_file_size_fp(FILE *f);                  /* rewinds the stream */
+bool nr_rename_noreplace(const char *from, const char *to);
+bool nr_remove(const char *path);                    /* UTF-8 path */
 bool nr_write_file_atomic(const char *path, const void *data, size_t len);
 bool nr_write_file(const char *path, const void *data, size_t len);
 /* Calls fn for every entry (files and directories, without "." and "..") of

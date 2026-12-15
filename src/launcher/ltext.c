@@ -140,6 +140,7 @@ static struct {
     FcResult (*PatternGetString)(const FcPattern *, const char *, int, FcChar8 **);
     FcResult (*PatternGetInteger)(const FcPattern *, const char *, int, int *);
     void (*PatternDestroy)(FcPattern *);
+    void (*Fini)(void);    /* optional: releases fontconfig's caches */
 } fc;
 
 static bool fc_load(void)
@@ -151,6 +152,7 @@ static bool fc_load(void)
     FCS(Init) FCS(NameParse) FCS(ConfigSubstitute) FCS(DefaultSubstitute) FCS(FontMatch)
     FCS(PatternGetString) FCS(PatternGetInteger) FCS(PatternDestroy)
 #undef FCS
+    *(void **)&fc.Fini = dlsym(fc.lib, "FcFini");
     fc.Init();
     return true;
 }
@@ -306,7 +308,12 @@ void lt_shutdown(void)
 {
     free_fonts();
 #ifndef _WIN32
-    if (fc.lib) { dlclose(fc.lib); memset(&fc, 0, sizeof(fc)); }
+    if (fc.lib) {
+        /* free what FcInit allocated (LeakSanitizer reported it as leaks) */
+        if (fc.Fini) fc.Fini();
+        dlclose(fc.lib);
+        memset(&fc, 0, sizeof(fc));
+    }
 #endif
 }
 

@@ -106,6 +106,12 @@ static void do_transfer(psx *p, int ch)
             if (!bs) bs = 0x10000;
             words = bs * ba;
         }
+        /* bs * ba can reach ~4 billion words, which would hang the emulator:
+         * more than 4 MB (twice the RAM, which wraps) is never meaningful */
+        if (words > 0x100000u) {
+            NR_WARN("dma", "channel %d block transfer of %u words cut to 0x100000 (bcr=%08X pc=%08X)", ch, words, d->bcr[ch], p->cpu.cur_pc);
+            words = 0x100000u;
+        }
         for (i = 0; i < words; i++) {
             u32 a = addr & 0x1FFFFC;
             if (from_ram) {

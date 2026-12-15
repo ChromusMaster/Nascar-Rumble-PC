@@ -99,7 +99,8 @@ void nr_options_default(nr_options *o);
 /* Parses command line + optional config file. Returns false and prints usage on error. */
 bool nr_options_parse(nr_options *o, int argc, char **argv);
 /* Opens the disc, validates it, creates the machine and boots. On failure
- * prints a clear error message and returns false. */
+ * prints a clear error message and returns false; what was already created
+ * stays in *a, so the caller must still call nr_app_shutdown(a). */
 bool nr_app_start(nr_app *a);
 void nr_app_frame(nr_app *a);
 /* Snapshot of the running machine (local analysis only: it contains the
@@ -112,7 +113,8 @@ bool nr_app_screenshot(nr_app *a, const char *path);
  * Takes effect from the next frame. */
 void nr_app_set_gfx(nr_app *a, const nr_gfx_settings *s);
 /* 0 = console timing, 20/30 = presentation cap (frontend), 60 = unlocked
- * (GPU drawing time not modelled + CPU overclock x3: an enhancement). */
+ * (GPU drawing time not modelled + CPU overclock x3, or x4 with the steady
+ * physics step: an enhancement; engine.cpu_overclock overrides it). */
 void nr_app_set_fps_mode(nr_app *a, int mode);
 /* True when the settings need the high-resolution renderer (otherwise the
  * console framebuffer is shown exactly as the hardware would). */
@@ -131,6 +133,8 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *value);
 #endif
 void nr_native_register_all(psx *p);
 void nr_pace_register(psx *p, int step_ticks);
+void nr_native_state_loaded(void);
+void nr_pace_state_loaded(void);
 int nr_physics_step_parse(const char *v);
 
 #endif

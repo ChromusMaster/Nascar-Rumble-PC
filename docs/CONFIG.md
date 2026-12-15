@@ -91,9 +91,9 @@ executables and in the current folder. The launcher lists everything it found
 
 | Mode | When | Settings (`nrengine.ini`) | Memory cards, screenshots, logs, `gamedata/`, `mods/` |
 |---|---|---|---|
-| portable | the executables' folder is writable and not under `/usr` or `/opt` (a zip extracted anywhere, a build folder) | next to the executables | next to the executables |
+| portable | the executables' folder is writable and not under `/usr`, `/opt` or (Windows) `Program Files` (a zip extracted anywhere, a build folder) | next to the executables | next to the executables |
 | installed (Linux) | `.deb` or `cmake --install` | `~/.config/nrengine/` (`$XDG_CONFIG_HOME`) | `~/.local/share/nrengine/` (`$XDG_DATA_HOME`); example mods also from `/usr/share/nrengine/mods` |
-| installed (Windows) | executables in a read-only folder such as Program Files | `%APPDATA%\NREngine` | `%APPDATA%\NREngine` |
+| installed (Windows) | executables under Program Files (even when run as administrator) or in another read-only folder | `%APPDATA%\NREngine` | `%APPDATA%\NREngine` |
 
 The launcher's Advanced tab shows the folders in use and opens them.
 
@@ -170,6 +170,10 @@ enhancement: choose `original` for console-exact timing.
 
 128 KB raw images (`.mcd`/`.mcr`, the format used by other emulators). A
 missing file is created and formatted. Saves are written to the file at once.
+An existing file is never overwritten unless it was read as a valid card: a
+file of another size (for example a card with a header from another tool) is
+renamed to `<name>.bak` and a new formatted card is used; a file that cannot be
+read leaves the slot empty and is not touched.
 
 ## 7. Command line (diagnostics)
 

@@ -10,6 +10,7 @@
 #include <shlobj.h>
 #else
 #include <unistd.h>
+#include <pwd.h>
 #endif
 
 static bool g_init, g_portable;
@@ -19,16 +20,25 @@ bool nr_path_is_absolute(const char *p)
 {
     if (!p || !*p) return false;
     if (p[0] == '/' || p[0] == '\\') return true;
-    return ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':';
+    /* "C:\x" is absolute; "C:x" is relative to the current folder of drive C */
+    return ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '/' || p[2] == '\\');
 }
 
 /* creates every missing component of dir */
 static void mkdirs(const char *dir)
 {
     char tmp[1024];
-    size_t i;
+    size_t i, first = 1;
     nr_strlcpy(tmp, dir, sizeof(tmp));
-    for (i = 1; tmp[i]; i++) {
+    if (!tmp[0]) return;
+    /* UNC path (\\server\share\...): the server and share cannot be created */
+    if ((tmp[0] == '\\' || tmp[0] == '/') && (tmp[1] == '\\' || tmp[1] == '/')) {
+        int seps = 0;
+        for (i = 2; tmp[i] && seps < 2; i++) if (tmp[i] == '\\' || tmp[i] == '/') seps++;
+        if (seps < 2) return;
+        first = i;
+    }
+    for (i = first; tmp[i]; i++) {
         if (tmp[i] == '/' || tmp[i] == '\\') {
             char c = tmp[i];
             if (i == 2 && tmp[1] == ':') continue;
@@ -48,7 +58,7 @@ static bool dir_writable(const char *dir)
     f = nr_fopen(probe, "wb");
     if (!f) return false;
     fclose(f);
-    remove(probe);
+    nr_remove(probe);
     return true;
 }
 
@@ -59,7 +69,30 @@ void nr_paths_init(void)
     nr_exe_dir(g_exe, sizeof(g_exe));
     if (!g_exe[0]) nr_strlcpy(g_exe, ".", sizeof(g_exe));
 #ifdef _WIN32
-    g_portable = dir_writable(g_exe);
+    {
+        /* Like /usr on Linux: a copy under Program Files is an installation,
+         * never portable, even when it is run once as administrator (the exe
+         * folder is writable then, and the settings would be split between
+         * Program Files and AppData). */
+        static const int k_pf[] = { CSIDL_PROGRAM_FILES, CSIDL_PROGRAM_FILESX86 };
+        bool system_install = false;
+        size_t k;
+        for (k = 0; k < NR_ARRAY_COUNT(k_pf) && !system_install; k++) {
+            wchar_t w[MAX_PATH];
+            char pf[1024];
+            size_t l;
+            if (!SUCCEEDED(SHGetFolderPathW(NULL, k_pf[k], NULL, 0, w))) continue;
+            if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, pf, sizeof(pf), NULL, NULL)) continue;
+            l = strlen(pf);
+            if (l && strlen(g_exe) >= l && (g_exe[l] == 0 || g_exe[l] == '\\' || g_exe[l] == '/')) {
+                char c = g_exe[l];
+                g_exe[l] = 0;
+                system_install = nr_strcasecmp(g_exe, pf) == 0;
+                g_exe[l] = c;
+            }
+        }
+        g_portable = !system_install && dir_writable(g_exe);
+    }
     nr_strlcpy(g_share, g_exe, sizeof(g_share));
     if (g_portable) {
         nr_strlcpy(g_user, g_exe, sizeof(g_user));
@@ -83,7 +116,11 @@ void nr_paths_init(void)
         } else {
             const char *home = getenv("HOME"), *xc = getenv("XDG_CONFIG_HOME"), *xd = getenv("XDG_DATA_HOME");
             char tmp[1024];
-            if (!home || !*home) home = ".";
+            if (!home || !*home) {
+                const struct passwd *pw = getpwuid(getuid());
+                home = pw && pw->pw_dir && *pw->pw_dir ? pw->pw_dir : "/tmp";
+                NR_WARN("paths", "HOME is not set; using %s", home);
+            }
             if (xc && *xc) nr_path_join(g_user, sizeof(g_user), xc, "nrengine");
             else { snprintf(tmp, sizeof(tmp), "%s/.config", home); nr_path_join(g_user, sizeof(g_user), tmp, "nrengine"); }
             if (xd && *xd) nr_path_join(g_data, sizeof(g_data), xd, "nrengine");

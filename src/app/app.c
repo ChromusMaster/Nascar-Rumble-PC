@@ -271,14 +271,27 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else nr_strlcpy(o->disc_path, s, sizeof(o->disc_path));
 #undef NEXT
     }
+    /* numbers from the command line and the configuration are kept in range */
+    if (o->log_level < NR_LOG_ERROR) o->log_level = NR_LOG_ERROR;
+    if (o->log_level > NR_LOG_TRACE) o->log_level = NR_LOG_TRACE;
+    if (o->scale < 1) o->scale = 1;
+    if (o->scale > 8) o->scale = 8;
+    if (o->screenshot_every < 0) o->screenshot_every = 0;
+    if (o->frames < 0) o->frames = 0;
+    if (o->threads < 0) o->threads = 0;
+    if (o->threads > 64) o->threads = 64;
+    if (o->cpu_overclock < 0) o->cpu_overclock = 0;
+    if (o->cpu_overclock > 8) o->cpu_overclock = 8;
     return true;
 }
 
 static bool load_script(nr_app *a, const char *path)
 {
     u8 *txt;
-    long n = nr_read_file(path, &txt);
+    long n = nr_read_file_limited(path, &txt, 64u * 1024u * 1024u);
     char *line, *next;
+    int cap = 0, i;
+    bool sorted = true;
     if (n < 0) { NR_ERR("app", "cannot read the input script %s", path); return false; }
     for (line = (char *)txt; line && *line; line = next) {
         int frame;
@@ -301,7 +314,14 @@ static bool load_script(nr_app *a, const char *path)
                 for (k = 0; k < NR_ARRAY_COUNT(map); k++) if (strstr(bar + 1, map[k].n)) b[1] |= map[k].b;
             }
             for (k = 0; k < NR_ARRAY_COUNT(map); k++) if (strstr(btns, map[k].n)) b[0] |= map[k].b;
-            a->script = (nr_input_event *)realloc(a->script, sizeof(nr_input_event) * (size_t)(a->nscript + 1));
+            if (a->nscript == cap) {
+                int nc = cap ? cap * 2 : 256;
+                nr_input_event *ns = nc > 0 && nc < (1 << 24) ? (nr_input_event *)realloc(a->script, sizeof(nr_input_event) * (size_t)nc) : NULL;
+                if (!ns) { NR_ERR("app", "input script %s: too many events or out of memory", path); free(txt); return false; }
+                a->script = ns;
+                cap = nc;
+            }
+            if (a->nscript && frame < a->script[a->nscript - 1].frame) sorted = false;
             a->script[a->nscript].frame = frame;
             a->script[a->nscript].buttons[0] = b[0];
             a->script[a->nscript].buttons[1] = b[1];
@@ -309,6 +329,17 @@ static bool load_script(nr_app *a, const char *path)
         }
     }
     free(txt);
+    if (!sorted) {
+        /* events are consumed in frame order: sort them, keeping the file
+         * order of events on the same frame (stable insertion sort) */
+        NR_WARN("app", "input script %s is not in frame order; sorting it", path);
+        for (i = 1; i < a->nscript; i++) {
+            nr_input_event e = a->script[i];
+            int j = i - 1;
+            while (j >= 0 && a->script[j].frame > e.frame) { a->script[j + 1] = a->script[j]; j--; }
+            a->script[j + 1] = e;
+        }
+    }
     NR_INFO("app", "input script: %d events", a->nscript);
     return true;
 }
@@ -403,6 +434,7 @@ bool nr_app_start(nr_app *a)
     }
     if (a->opt.input_script[0] && !load_script(a, a->opt.input_script)) return false;
     a->fb = (u32 *)calloc(1024 * 512, 4);
+    if (!a->fb) { NR_ERR("app", "out of memory"); return false; }
     a->frame = 0;
     if (a->mods) {
         if (a->opt.verify_natives) NR_WARN("mods", "--verify-natives is on: translated texts are disabled for this run");
@@ -457,7 +489,8 @@ static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
 {
     if (s->pgxp && !a->pgxp) {
         a->pgxp = (struct nr_pgxp_s *)calloc(1, sizeof(nr_pgxp));
-        NR_INFO("render", "PGXP (sub-pixel vertices) enabled - experimental");
+        if (a->pgxp) NR_INFO("render", "PGXP (sub-pixel vertices) enabled - experimental");
+        else NR_ERR("render", "PGXP disabled: out of memory");
     }
     a->p->gte.pgxp = s->pgxp ? a->pgxp : NULL;
     a->p->gpu.pgxp = s->pgxp ? a->pgxp : NULL;
@@ -599,9 +632,12 @@ void nr_app_frame(nr_app *a)
         if ((u64)a->opt.vram_at[i] == a->frame) {
             char path[1200];
             u32 *v = (u32 *)malloc(1024 * 512 * 4);
-            snprintf(path, sizeof(path), "%s%svram_%06llu.png", a->opt.screenshot_dir, a->opt.screenshot_dir[0] ? "/" : "", (unsigned long long)a->frame);
+            char name[64];
+            if (!v) { NR_ERR("app", "VRAM dump skipped: out of memory"); continue; }
+            snprintf(name, sizeof(name), "vram_%06llu.png", (unsigned long long)a->frame);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
             gpu_get_vram_rgba(a->p, v);
-            nr_write_png(path, v, 1024, 512);
+            if (!nr_write_png(path, v, 1024, 512)) NR_ERR("app", "cannot write %s", path);
             free(v);
         }
     }
@@ -611,14 +647,17 @@ void nr_app_frame(nr_app *a)
     for (i = 0; i < a->opt.n_ram_at; i++) {
         if ((u64)a->opt.ram_at[i] == a->frame) {
             char path[1200];
-            snprintf(path, sizeof(path), "%s%sram_%06llu.bin", a->opt.screenshot_dir, a->opt.screenshot_dir[0] ? "/" : "", (unsigned long long)a->frame);
-            nr_write_file(path, a->p->ram, PSX_RAM_SIZE);
+            char name[64];
+            snprintf(name, sizeof(name), "ram_%06llu.bin", (unsigned long long)a->frame);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
+            if (!nr_write_file(path, a->p->ram, PSX_RAM_SIZE)) NR_ERR("app", "cannot write %s", path);
         }
     }
     for (i = 0; i < a->opt.n_screenshot_at; i++) {
         if ((u64)a->opt.screenshot_at[i] == a->frame) {
-            char path[1200];
-            snprintf(path, sizeof(path), "%s%sframe_%06llu.png", a->opt.screenshot_dir, a->opt.screenshot_dir[0] ? "/" : "", (unsigned long long)a->frame);
+            char path[1200], name[64];
+            snprintf(name, sizeof(name), "frame_%06llu.png", (unsigned long long)a->frame);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
             nr_app_screenshot(a, path);
         }
     }
@@ -680,36 +719,40 @@ void nr_app_shutdown(nr_app *a)
 
 bool nr_app_save_state(nr_app *a, const char *path)
 {
-    u8 *blob;
+    u8 *blob, *file;
     size_t n;
-    FILE *f;
-    u64 hdr[2];
+    bool ok;
     if (!psx_state_save(a->p, &blob, &n)) return false;
-    f = nr_fopen(path, "wb");
-    if (!f) { free(blob); return false; }
-    hdr[0] = a->frame;
-    hdr[1] = ((u64)a->pad_pressed[1] << 16) | a->pad_pressed[0];
-    fwrite(hdr, sizeof(hdr), 1, f);
-    fwrite(blob, 1, n, f);
-    fclose(f);
+    file = (u8 *)malloc(n + 16);
+    if (!file) { free(blob); NR_ERR("app", "cannot save the snapshot: out of memory"); return false; }
+    /* 16-byte header, little-endian: frame number, pad state */
+    nr_wr32(file, (u32)a->frame); nr_wr32(file + 4, (u32)(a->frame >> 32));
+    nr_wr32(file + 8, ((u32)a->pad_pressed[1] << 16) | a->pad_pressed[0]); nr_wr32(file + 12, 0);
+    memcpy(file + 16, blob, n);
     free(blob);
-    return true;
+    /* atomic: a full disk or an error never leaves a truncated snapshot */
+    ok = nr_write_file_atomic(path, file, n + 16);
+    free(file);
+    if (!ok) NR_ERR("app", "cannot write the snapshot %s", path);
+    return ok;
 }
 
 bool nr_app_load_state(nr_app *a, const char *path)
 {
     u8 *d;
-    long n = nr_read_file(path, &d);
-    u64 hdr[2];
+    long n = nr_read_file_limited(path, &d, 256u * 1024u * 1024u);
+    u64 frame;
+    u32 pads;
     bool ok;
     if (n < 16) { free(d); return false; }
-    memcpy(hdr, d, sizeof(hdr));
+    frame = nr_rd32(d) | ((u64)nr_rd32(d + 4) << 32);
+    pads = nr_rd32(d + 8);
     ok = psx_state_load(a->p, d + 16, (size_t)n - 16);
     free(d);
     if (!ok) return false;
-    a->frame = hdr[0];
-    a->pad_pressed[0] = (u16)hdr[1];
-    a->pad_pressed[1] = (u16)(hdr[1] >> 16);
+    a->frame = frame;
+    a->pad_pressed[0] = (u16)pads;
+    a->pad_pressed[1] = (u16)(pads >> 16);
     while (a->script_pos < a->nscript && a->script[a->script_pos].frame < (int)a->frame) {
         a->pad_pressed[0] = a->script[a->script_pos].buttons[0];
         a->pad_pressed[1] = a->script[a->script_pos].buttons[1];
@@ -717,6 +760,9 @@ bool nr_app_load_state(nr_app *a, const char *path)
     }
     if (a->rec) nr_rlist_clear(a->rec);
     if (a->swr_active && a->swr) nr_swr_sync(a->swr, a->p->gpu.vram);
+    nr_native_state_loaded();
+    nr_pace_state_loaded();
+    if (a->mods) nr_mods_state_loaded(a->mods, a->p);
     NR_INFO("app", "snapshot loaded: %s (frame %llu)", path, (unsigned long long)a->frame);
     return true;
 }

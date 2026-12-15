@@ -116,7 +116,7 @@ Each item may produce behaviour different from the real hardware.
 | D4 | GPU | 16.16 interpolation by plane equations; edge rules checked, but no bit-exact guarantee on every triangle | 1-pixel/1-level differences possible |
 | D5 | SPU | reverb processed at 22.05 kHz **without** the 39-tap FIR resampling filters | slightly different reverb timbre |
 | D6 | Timers | the 1–2-cycle hold at 0000h after reset/overflow is not modelled; timer 0 HBlank sync approximated per line | deviations of a few cycles |
-| D7 | CD-ROM | estimated seek times; no CD-DA and XA-ADPCM (the disc uses neither; such commands are logged as "not implemented") | approximate loading times |
+| D7 | CD-ROM | estimated seek times; CD-DA and XA-ADPCM are implemented but NASCAR Rumble uses neither (one data track, no XA audio sector), so they are covered only by synthetic tests; XA is resampled linearly to 44100 Hz (the drive uses a 6x interpolation filter) | approximate loading times |
 | D8 | HLE kernel | reimplemented from documentation; the original BIOS `SysDeqIntRP` bug is not reproduced; minimal `DefInt`/threads semantics | only affects software relying on these details (not seen in this game) |
 | D9 | Memory card | served at sector level by the HLE kernel with the retail event sequence, one sector per video field; on the SIO bus the card answers "not connected" | card access is faster than on the console; games accessing the card directly would fail (this one uses the BIOS) |
 | D10 | Controller | digital pad only; no DualShock analog/vibration; the 2-player path was **not** validated | — |
@@ -200,7 +200,7 @@ exit). None of these was triggered by the game in the tests.
 
 | Component | Feature |
 |---|---|
-| CD-ROM | CD-DA (Play/Forward/Backward), XA-ADPCM, `Test` sub-functions beyond the used ones |
+| CD-ROM | `Test` sub-functions beyond the used ones |
 | DMA | linked lists outside the GPU channel; directions not supported by the hardware |
 | GTE | undefined opcodes |
 | CPU | unused COP0/COP2 variants |

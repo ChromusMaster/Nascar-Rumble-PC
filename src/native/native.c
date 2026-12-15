@@ -66,6 +66,10 @@ static const native_entry k_natives[] = {
     { 0x8009905Cu, { 0x00804821u, 0x00004021u, 0x8F8C0448u, 0x8F8B044Cu }, nat_decode_bs, "DecodeBS (MDEC decoder)", false },
 };
 
+/* After a snapshot: the captured table may belong to another moment of the
+ * game; until the game builds it again the original decoder runs. */
+void nr_native_state_loaded(void) { g_table_valid = false; }
+
 void nr_native_register_all(psx *p)
 {
     size_t i;

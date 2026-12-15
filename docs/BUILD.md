@@ -101,6 +101,10 @@ Useful variables:
 | `CMAKE_INSTALL_PREFIX` | `/usr/local` | where `cmake --install` puts files |
 | `NR_BUILD_SDL2` | `OFF` | build only the programs without a window |
 | `NR_BUILD_TESTS` | `OFF` | do not build `nrtests` |
+| `NR_WERROR` | `ON` | treat compiler warnings as errors (default `OFF`; CI and `build_windows.bat` use `ON`) |
+| `NR_SANITIZE` | `ON` | AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) |
+| `NR_TEST_HOOKS` | `ON` | compile the environment-variable test hooks of `nrengine`/`nrlauncher` (never in release builds) |
+| `NR_DEB_MAINTAINER` | `"Name <you@example.org>"` | Maintainer field of the `.deb` (the default is a placeholder) |
 | `NR_UDEV_DIR` | `lib/udev/rules.d` | where the controller udev rule is installed (relative to the prefix) |
 
 ### 3.4 Run from the build folder (portable mode)

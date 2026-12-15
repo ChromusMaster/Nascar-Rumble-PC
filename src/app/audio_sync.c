@@ -23,7 +23,15 @@ u32 nr_audio_sync_process(nr_audio_sync *s, const s16 *in, u32 n, u32 queued, s1
     s->consumed += n;
     /* Far too much queued (e.g. after the window was dragged and the
      * emulation caught up): the only remedy is to skip this block. */
-    if ((u64)queued > (u64)s->target * 6) { s->dropped += n; return 0; }
+    if ((u64)queued > (u64)s->target * 6) {
+        /* the next block continues from the last skipped frame (index -1),
+         * not from a stale position and a sample of an older block */
+        s->dropped += n;
+        s->prev[0] = in[(n - 1) * 2];
+        s->prev[1] = in[(n - 1) * 2 + 1];
+        s->pos = -1.0;
+        return 0;
+    }
     err = ((double)queued - (double)s->target) / (double)s->target;   /* >0: too much queued */
     if (err > 1.0) err = 1.0;
     if (err < -1.0) err = -1.0;

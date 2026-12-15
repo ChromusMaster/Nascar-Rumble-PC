@@ -438,6 +438,7 @@ void cpu_run(psx *p, u64 until)
                 u32 a = vs + simm;
                 u32 cur = (c->pend_reg == rt && rt) ? c->pend_val : ((ld_now_reg == rt && rt) ? ld_now_val : vt);
                 u32 w, sh = a & 3, r;
+                if (c->cop0[C0_SR] & 0x10000) break;   /* cache isolated: like the other loads */
                 p->cycles += load_cost(a, 4);
                 w = bus_read32(p, a & ~3u);
                 if (op == 0x22) r = (cur & (0x00FFFFFFu >> (sh * 8))) | (w << (24 - sh * 8));
@@ -500,6 +501,7 @@ void cpu_run(psx *p, u64 until)
             case 0x32: { /* LWC2 */
                 u32 a = vs + simm;
                 if (a & 3) { if (ld_now_reg) { c->r[ld_now_reg] = ld_now_val; ld_now_reg = 0; } c->r[0] = 0; address_error(p, EXC_ADEL, a); continue; }
+                if (c->cop0[C0_SR] & 0x10000) break;   /* cache isolated */
                 p->cycles += load_cost(a, 4);
                 gte_write_data(&p->gte, (int)rt, bus_read32(p, a));
                 break;
@@ -507,6 +509,7 @@ void cpu_run(psx *p, u64 until)
             case 0x3A: { /* SWC2 */
                 u32 a = vs + simm;
                 if (a & 3) { if (ld_now_reg) { c->r[ld_now_reg] = ld_now_val; ld_now_reg = 0; } c->r[0] = 0; address_error(p, EXC_ADES, a); continue; }
+                if (c->cop0[C0_SR] & 0x10000) break;   /* cache isolated */
                 bus_write32(p, a, gte_read_data(&p->gte, (int)rt));
                 break;
             }

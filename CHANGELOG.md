@@ -1,0 +1,123 @@
+# Changelog
+
+All notable changes to NR Engine. Dates are YYYY-MM-DD. The numbering
+restarted at 0.0.4-alpha01 (builds 0.1.0 to 0.3.3 were internal); the Debian
+package uses the epoch `1:` so that `1:0.0.4~alpha01` replaces 0.3.x.
+
+Tags: `0.0.4-alpha01` is the commit that sets that version (9b3c400).
+`0.0.4-alpha` points to a37b0e8 (the 0.3.3 merge) and `0.0.3-alpha` to
+b8586ed (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
+`main`); both are kept so that existing links and releases keep working.
+
+## Unreleased (branch `claude-fixes`)
+
+Result of a full audit of the repository. Verified with GCC 16.2 + SDL3 on
+Windows with warnings as errors, 7/7 test programs, and the game test suite
+with the reference disc (golden VRAM CRCs `boot400=9B2E1255`,
+`race5600=50A0F62F` unchanged).
+
+### Added
+- CD-DA playback (Play, Forward, Backward, autopause, report mode) and the
+  full table of contents (GetTN/GetTD/GetlocP per track).
+- XA-ADPCM decoding (4/8-bit, mono/stereo, 37800/18900 Hz, file/channel
+  filter), mixed into the SPU through the CD volume matrix.
+- CUE sheets with several files and tracks (`AUDIO`, `INDEX 00/01`,
+  `PREGAP`); absolute `FILE` paths.
+- Crash reports (`<program>-crash-<time>.txt`) and an error summary at the
+  end of `nrengine.log`, both saying where to report: the issues page of the
+  repository the build came from (forks report to themselves) or
+  `-DNR_ISSUES_URL`.
+- D3D9/10/11/12 device-loss detection; the renderer is started again.
+- CMake options `NR_WERROR`, `NR_TEST_HOOKS`, `NR_SANITIZE`,
+  `NR_DEB_MAINTAINER`, `NR_ISSUES_URL`.
+- `tests/test_regressions.c`; CI job `windows-gui` (MSYS2, SDL3, Direct3D,
+  OpenGL); `memory.md`, `AGENTS.md`, `CLAUDE.md`.
+
+### Fixed — data safety and security
+- Memory cards are never overwritten: a file of another size is kept as
+  `<name>.bak`, an unreadable file leaves the slot empty.
+- Disc/format parsers: heap overflow in `nr_ctrl_extract`, endless loops on
+  wrapping chunk sizes (CTRL, SWVR), ISO9660 name read past the record,
+  directory loops; HID report descriptors with huge counts; every index of a
+  save state is validated before it is used.
+- udev rule: Sony and Nintendo only by controller product ID; vendors that
+  also make keyboards (8BitDo, Mad Catz, Saitek) removed.
+- Mod files and launcher catalogs are read without a check-then-use window
+  (`nr_read_file_under`).
+- Child processes get a private environment (the launcher token no longer
+  changes the parent's environment).
+
+### Fixed — robustness
+- Unchecked allocations in the core, frontend and launcher; DMA block
+  transfers capped; MDEC buffers grow safely.
+- Configuration rewrite: commented examples no longer create duplicate keys,
+  new keys go after the last key of their section, values with spaces or
+  quotes survive, one bad entry no longer discards the file.
+- Windows portable mode is never used under Program Files; `C:foo` is
+  relative; UNC paths; missing `HOME`.
+- 64-bit file sizes; `fclose`/`fwrite` errors; atomic writes sync the folder,
+  respect the umask and refuse links; UTF-8 remove/rename on Windows.
+- Save states are written atomically with a little-endian header.
+- Frame pacing without drift; audio wait limited to one frame; F12 never
+  overwrites a screenshot; invalid command line shows a message box.
+- Launcher: failed settings save stops the launch; the previous log is kept
+  as `nrengine.log.1`.
+- Emulation: 8/16-bit writes to the upper half of I_MASK; scratchpad through
+  KSEG1 for every access width; cache isolation for LWL/LWR/LWC2/SWC2; timer 1
+  vblank update done once.
+- Mods: `[options]` apply to their own file; texts are written again after a
+  save state is loaded; longer executable translations are rejected (as
+  documented).
+
+### Changed
+- `NR_WERROR` is OFF by default (user and package builds); CI,
+  `scripts/build.sh` and `scripts/build_windows.bat` turn it on.
+- Test hooks (`NRENGINE_TEST_ESC_AT`, `NRLAUNCHER_AUTOPLAY`,
+  `NRLAUNCHER_TEST_CLICKS`, `NRLAUNCHER_SCREENSHOT`) exist only with
+  `-DNR_TEST_HOOKS=ON`.
+- CI actions pinned by commit SHA; the CodeQL job keeps its
+  `security-and-quality` SARIF as an artifact and the gate, without
+  uploading (the repository's CodeQL default setup owns the Security tab).
+- Removed `docs/validation/` (logs of an external 0.3.2 build) and the dated
+  reports, whose content is summarised below.
+
+## 0.0.4-alpha01 — 2026-10-22
+- Version renumbered to make the alpha stage clear; README rewritten with
+  launcher screenshots.
+
+## 0.3.3 — 2026-10-22
+- Tone mapping on linear luminance, normalised to white, never out of range;
+  colour grading keeps luminance (software, GLSL, HLSL SM3/SM4 match).
+- PGXP cache entries expire after two display flips; conflicting depths
+  disable an entry; statistics at exit.
+- `src/platform/sysinfo.c`: RAM, CPU threads and GPU memory detection; the
+  launcher only offers resolutions/anti-aliasing that fit.
+- Warnings as errors (`NR_WERROR`), `-Wno-*` suppressions removed;
+  `_WIN32_WINNT=0x0601` (Windows 7 minimum).
+- `.deb` for SDL3 (`build_deb.sh`, Docker scripts); `docs/CODE.md`.
+
+### Remediation, SDL3 and MinGW fixes (2026-10-21/22, in 0.3.3)
+- Configuration reader/writer with bounded buffers and atomic replacement.
+- Software renderer: widened VRAM offset arithmetic, checked allocation and
+  replay invariants; render list budget checked before growth.
+- `stb_truetype.h` local patch: checked bitmap sizes, packing and SDF
+  parameters; launcher font loading validates SFNT/TTC tables.
+- Audio resampler read before its input at position -1 (found with ASan).
+- Language packs: UTF-8/escape validation, safe overlay paths, external
+  `launcher.ini` catalogs (`docs/TRANSLATIONS.md`).
+- Executable icons for `nrlauncher` and `nrengine_headless`.
+- SDL3 support through `src/platform/nr_sdl.h` (SDL2 still supported),
+  `NR_SDL_VERSION=AUTO|2|3`, `NR_REQUIRE_SDL`; `build_windows.bat` finds SDK
+  layouts.
+- MinGW format and size warnings fixed in `swr.c` and `common.c`.
+
+## Launcher font — 2026-10-20
+- NREngine Sans, an original typeface embedded in `src/launcher/lfont.c`
+  (`scripts/gen_launcher_font.py`), system fonts as fallback.
+
+## 0.3.2 — 2026-10-16
+- HLE kernel memory-card events follow the retail BIOS sequence; saving and
+  loading work.
+- Texture coordinates clamped above 1x: no seam in two-polygon backgrounds.
+
+## First playable version — 2026-10-16

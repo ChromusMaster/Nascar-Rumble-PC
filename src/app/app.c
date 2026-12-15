@@ -1,5 +1,6 @@
 #include "app.h"
 #include "../common/paths.h"
+#include "../common/crash.h"
 #include "../render/swr.h"
 #include "../render/postfx.h"
 #include "../render/pgxp.h"
@@ -713,6 +714,7 @@ void nr_app_shutdown(nr_app *a)
     free(a->script);
     free(a->fb);
     memset(a, 0, sizeof(*a));
+    nr_crash_note_errors();   /* where to report, if errors were logged */
 }
 
 /* ------------------------------------------------------------ snapshots */

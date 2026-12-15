@@ -118,4 +118,6 @@ is prepared infrastructure, not a tested feature.
 
 - no byte of your `.bin`/`.iso` image is modified;
 - no original text or file ships with the engine;
-- mods only change what the game reads **while it runs**.
+- mods only change what the game reads **while it runs**;
+- replacing the same file twice uses the last replacement for both its data
+  and its directory entry.

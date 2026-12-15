@@ -11,6 +11,7 @@
 #include "../../app/audio_sync.h"
 #include "../../common/paths.h"
 #include "../../common/proc.h"
+#include "../../common/crash.h"
 #include "../../input/input.h"
 #include "../../ui/ui.h"
 #include "../video.h"
@@ -231,6 +232,7 @@ int main(int argc, char **argv)
 
     nr_utf8_args(&argc, &argv);
     nr_paths_init();
+    nr_crash_init("nrengine", nr_user_dir());
     memset(&a, 0, sizeof(a));
     memset(&pt, 0, sizeof(pt));
     nr_options_default(&a.opt);

@@ -56,7 +56,43 @@ set(NR_CORE_SOURCES
   src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c
   src/render/rlist.c src/render/gfx.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c
-  src/common/paths.c src/common/proc.c src/input/hidparse.c)
+  src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
+
+# Where crash and error reports tell the user to report problems: the issues
+# page of the `origin` remote of this checkout (a fork reports to itself),
+# unless NR_ISSUES_URL is given.
+set(NR_ISSUES_URL "" CACHE STRING "Issue tracker URL printed in crash/error reports (empty = from git remote origin)")
+set(NR_GIT_COMMIT "unknown")
+find_package(Git QUIET)
+if(GIT_FOUND)
+  execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                  OUTPUT_VARIABLE NR_GIT_COMMIT_OUT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE NR_GIT_RC)
+  if(NR_GIT_RC EQUAL 0 AND NR_GIT_COMMIT_OUT)
+    set(NR_GIT_COMMIT "${NR_GIT_COMMIT_OUT}")
+  endif()
+  if(NOT NR_ISSUES_URL)
+    execute_process(COMMAND ${GIT_EXECUTABLE} remote get-url origin WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                    OUTPUT_VARIABLE NR_ORIGIN OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE NR_GIT_RC)
+    if(NR_GIT_RC EQUAL 0 AND NR_ORIGIN)
+      # git@host:owner/repo(.git) or https://[user@]host/owner/repo(.git)
+      string(REGEX REPLACE "^git@([^:]+):" "https://\\1/" NR_ORIGIN_HTTP "${NR_ORIGIN}")
+      string(REGEX REPLACE "^ssh://git@([^/]+)/" "https://\\1/" NR_ORIGIN_HTTP "${NR_ORIGIN_HTTP}")
+      string(REGEX REPLACE "://[^@/]+@" "://" NR_ORIGIN_HTTP "${NR_ORIGIN_HTTP}")
+      string(REGEX REPLACE "\\.git$" "" NR_ORIGIN_HTTP "${NR_ORIGIN_HTTP}")
+      if(NR_ORIGIN_HTTP MATCHES "^https://github\\.com/")
+        set(NR_ISSUES_URL_FINAL "${NR_ORIGIN_HTTP}/issues/new")
+      elseif(NR_ORIGIN_HTTP MATCHES "^https://")
+        set(NR_ISSUES_URL_FINAL "${NR_ORIGIN_HTTP}/issues")
+      endif()
+    endif()
+  endif()
+endif()
+if(NR_ISSUES_URL)
+  set(NR_ISSUES_URL_FINAL "${NR_ISSUES_URL}")
+endif()
+message(STATUS "Problem reports go to: ${NR_ISSUES_URL_FINAL} (commit ${NR_GIT_COMMIT})")
+set_source_files_properties(src/common/crash.c PROPERTIES COMPILE_DEFINITIONS
+  "NR_ISSUES_URL=\"${NR_ISSUES_URL_FINAL}\";NR_GIT_COMMIT=\"${NR_GIT_COMMIT}\"")
 
 add_library(nrcore STATIC ${NR_CORE_SOURCES})
 target_include_directories(nrcore PUBLIC src)
@@ -232,7 +268,8 @@ if(UNIX AND NOT APPLE)
   install(FILES nrengine.ini.example DESTINATION ${CMAKE_INSTALL_DATADIR}/nrengine)
   install(FILES README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME copyright)
-  install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR} PATTERN "validation" EXCLUDE PATTERN "*_20[0-9][0-9]-*.md" EXCLUDE)
+  install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR})
+  install(FILES CHANGELOG.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES packaging/linux/nrengine.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES packaging/icons/nrlauncher.svg packaging/icons/nrengine_headless.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
   install(FILES packaging/linux/nrengine.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

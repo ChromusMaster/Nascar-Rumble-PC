@@ -12,7 +12,7 @@ import zipfile
 FORBIDDEN_EXT = {
     ".bin", ".cue", ".iso", ".img", ".chd", ".pbp", ".ecm", ".ccd", ".sub", ".mdf", ".mds",
     ".trk", ".lsc", ".wve", ".av", ".psx", ".68", ".cnf", ".dat", ".exe_psx",
-    ".mcd", ".mcr", ".srm", ".sav",
+    ".mcd", ".mcr", ".srm", ".sav", ".rom", ".bios", ".nrs",
     ".png", ".bmp", ".jpg", ".jpeg", ".wav", ".mp4", ".avi", ".raw", ".vag",
 }
 FORBIDDEN_NAMES = {"slus_010.68", "system.cnf", "glbldata.psx", "dummy.dat"}
@@ -49,6 +49,8 @@ def check(name, data, problems):
                 return
             problems.append(f"{name}: project image changed; review it and update its SHA-256 in check_package.py")
             return
+    if base.startswith("scph"):
+        problems.append(f"{name}: PlayStation BIOS file name (never distributed; the engine needs none)")
     if base in FORBIDDEN_NAMES:
         problems.append(f"{name}: file name of the game disc")
     if ext in FORBIDDEN_EXT:

@@ -41,6 +41,11 @@ void nr_log_set_level(nr_log_level lvl);
 nr_log_level nr_log_get_level(void);
 void nr_log_set_file(const char *path); /* NULL = stderr only */
 void nr_log(nr_log_level lvl, const char *sys, const char *fmt, ...) NR_PRINTF(3, 4);
+/* errors logged so far; the last log lines (oldest first), for crash reports */
+#define NR_LOG_RING_LINE 256
+int nr_log_error_count(void);
+int nr_log_ring_count(void);
+void nr_log_ring_line(int i, char *out, size_t n);
 
 #define NR_ERR(sys, ...)   nr_log(NR_LOG_ERROR, sys, __VA_ARGS__)
 #define NR_WARN(sys, ...)  nr_log(NR_LOG_WARN, sys, __VA_ARGS__)

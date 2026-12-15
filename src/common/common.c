@@ -24,6 +24,22 @@
 
 static nr_log_level g_level = NR_LOG_INFO;
 static FILE *g_logfile = NULL;
+static int g_errors;
+/* last log lines, for crash reports */
+#define LOG_RING 64
+static char g_ring[LOG_RING][NR_LOG_RING_LINE];
+static unsigned g_ring_next, g_ring_n;
+
+int nr_log_error_count(void) { return g_errors; }
+int nr_log_ring_count(void) { return (int)g_ring_n; }
+void nr_log_ring_line(int i, char *out, size_t n)
+{
+    unsigned k;
+    if (!n) return;
+    if (i < 0 || (unsigned)i >= g_ring_n) { out[0] = 0; return; }
+    k = (g_ring_next + LOG_RING - g_ring_n + (unsigned)i) % LOG_RING;
+    nr_strlcpy(out, g_ring[k], n);
+}
 
 void nr_log_set_level(nr_log_level lvl) { g_level = lvl; }
 nr_log_level nr_log_get_level(void) { return g_level; }
@@ -43,6 +59,11 @@ void nr_log(nr_log_level lvl, const char *sys, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
+    if (lvl == NR_LOG_ERROR) g_errors++;
+    /* long lines are cut in the ring (the full line goes to the log) */
+    snprintf(g_ring[g_ring_next], sizeof(g_ring[0]), "[%-5s] %-6s %.200s", names[lvl], sys, buf);
+    g_ring_next = (g_ring_next + 1) % LOG_RING;
+    if (g_ring_n < LOG_RING) g_ring_n++;
     fprintf(stderr, "[%-5s] %-6s %s\n", names[lvl], sys, buf);
     if (g_logfile) { fprintf(g_logfile, "[%-5s] %-6s %s\n", names[lvl], sys, buf); fflush(g_logfile); }
 }

@@ -135,6 +135,8 @@ with synthetic descriptors (a "PC Twin Shock"-style pad with 5 axes, a hat,
 controller was connected during development of this release**, so direct USB
 reading has not been exercised with real hardware; please report the
 controller's name and VID:PID with the engine log if something does not work.
+Descriptors with report sizes or counts that cannot fit a report (over 64 K
+bits) are refused, so a faulty device cannot stall the parser.
 
 Sources: [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)
 (community mappings used by SDL), [SDL forum report on DragonRise layouts](https://discourse.libsdl.org/t/duplicated-conflicting-guids-for-the-dragonrise-pc-twin-shock-controllers/24112),

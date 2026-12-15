@@ -1,0 +1,129 @@
+# memory.md — shared project memory for LLM assistants
+
+This file is the single source of rules and context for any LLM (Claude,
+GPT/Codex, Gemini, Copilot, …) working on this repository. Read it **before**
+doing anything. Keep it current: when a fact here changes, update the file in
+the same change, and add a line to the log at the end. `AGENTS.md` and
+`CLAUDE.md` only point here.
+
+The user writes in Portuguese (Brazil); answer in the user's language. Code,
+comments, commit messages and documentation are written in **English**.
+
+---
+
+## 1. What this project is
+
+**NR Engine** (`nrengine`) is a from-scratch reimplementation engine, written
+in portable C99, that runs the PlayStation game **NASCAR Rumble** (NTSC-U,
+`SLUS-01068`, executable SHA-1 `2726ac3e6f3d756f78982f7c66e507fc3aaf7aff`) on
+Windows and Linux from the **user's own disc image**.
+
+- It contains a PlayStation execution core (MIPS R3000A interpreter, GTE, GPU,
+  SPU, MDEC, DMA, timers, CD-ROM with CD-DA/XA, SIO) and a high-level
+  reimplementation of the PlayStation kernel (no BIOS).
+- On top of it: native reimplementations of game routines (verified against
+  the original), enhanced renderers (OpenGL, Direct3D 9/10/11/12, software
+  high-resolution, PGXP, post-processing), an SDL2/SDL3 frontend, a launcher
+  with localisation, translation/file mods, generic USB controller support,
+  crash/error reports, and Debian packaging.
+- Programs: `nrlauncher` (start here), `nrengine` (window, started by the
+  launcher), `nrengine_headless` (tests/diagnostics), `nrtool` (disc tools),
+  `nrtests` and the other `nr_*` test programs.
+- Version: `0.0.4-alpha01` (alpha). See `CHANGELOG.md` and `docs/STATUS.md`.
+
+## 2. Assets are never distributed
+
+No game asset is ever committed, packaged, uploaded, pasted into an issue or
+generated from the user's copy for distribution: textures, models, sounds,
+music, videos, texts, fonts, executables, file contents, extracted data,
+screenshots of game content, memory cards, save states, RAM/VRAM dumps.
+Tools that extract data (`nrtool lsc`, `swvr-wav`, `export-text`, `--ram-at`,
+`--save-state-at`, …) write only where the user asks, for personal use.
+Translation mods ship **only text written for this project** (see
+`docs/MODS.md`). `scripts/check_package.py` must pass on every package.
+Identification metadata (file names, sizes, CRC32, SHA-1, routine signatures,
+golden VRAM CRCs) is allowed; it cannot rebuild content. Details:
+`docs/LEGAL.md`.
+
+## 3. One branch per LLM; never touch another LLM's work
+
+- Every LLM works on **its own branch**, named after it and the topic, for
+  example `claude-fixes`, `claude/<topic>`, `codex/<topic>`, `gemini/<topic>`.
+- Never commit to, rebase, merge, reset, force-push or delete another LLM's
+  branch, and never edit its uncommitted files in a shared checkout, **unless
+  the user explicitly asks for it**. Prefer a separate worktree.
+- Merges into `main` and pull requests are made only when the user asks.
+- When you find a problem in another LLM's work, report it to the user; do
+  not fix it on that branch on your own.
+
+## 4. The user has the final word
+
+An LLM may analyse, explain and **suggest**. It must not take decisions that
+change the project — code behaviour, file layout, dependencies, versions,
+licences, CI, releases, tags, repository settings, deleting files — without
+the user's explicit consent. When there is any doubt or more than one
+reasonable reading of a request, **ask first** and wait for the answer.
+Actions outside the repository (pushing, tags, releases, issues, settings)
+always need explicit approval for that specific action.
+
+## 5. Warnings are errors in development; reports in final builds
+
+- **Development builds treat every compiler warning as an error.** Use
+  `-DNR_WERROR=ON` (the CI, `scripts/build.sh` and `scripts/build_windows.bat`
+  do this). Never silence a warning with a pragma or a flag to make a build
+  pass: fix the code. New warnings introduced by a change are bugs of that
+  change.
+- **Final builds** (packages, user builds) keep the CMake default
+  `NR_WERROR=OFF`, so a newer compiler cannot stop a user's build.
+- **Final builds report problems:** every program installs a crash handler
+  (`src/common/crash.c`). A crash writes `<program>-crash-<time>.txt` in the
+  user folder (version, commit, system, cause, last log lines) and errors are
+  summarised at the end of `nrengine.log`. Both tell the user **which
+  repository to report to and how to open an issue**. The address comes from
+  the `origin` remote of the checkout that was built (a fork reports to the
+  fork) or from `-DNR_ISSUES_URL=...`. Keep this working when changing the
+  logging or the entry points.
+
+## 6. The original ROM / disc image is never distributed
+
+The game disc (`.bin/.cue/.iso/.chd/…`, any track) and the executable
+`SLUS_010.68` are never committed, packaged, uploaded or shared, not even
+partially or for tests. The user supplies their own legal copy locally
+(launcher, `gamedata/`, or `NR_DISC` for the game tests). Never copy the
+user's image into the repository, a build folder that is packaged, a CI job
+or an issue. `.gitignore` already blocks the usual extensions; do not weaken
+it.
+
+## 7. No PlayStation BIOS is distributed (and none is needed)
+
+The engine does **not** use a PlayStation BIOS: the kernel is reimplemented
+at high level (`src/psx/hle_bios.c`) from public documentation. A Sony BIOS
+(`SCPH*.bin` or any dump) must never be committed, packaged, downloaded by a
+script, requested from the user or loaded by new code. If a future feature
+seems to need one, stop and ask the user.
+
+---
+
+## Working facts
+
+- **Build (development, Windows):** MSYS2 UCRT64 (GCC 16, SDL3):
+  `cmake -S . -B build-ucrt -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON`
+  then `cmake --build build-ucrt` and `ctest --test-dir build-ucrt`.
+  Linux: `scripts/build.sh Debug`. Details: `docs/BUILD.md`.
+- **Game tests:** set `NR_DISC` to the user's `.cue`; the `[game data]` group
+  must reproduce the golden VRAM CRCs in `tests/golden_slus01068.txt`
+  (`boot400=9B2E1255`, `race5600=50A0F62F`). It takes about 10 minutes.
+- **CI:** `.github/workflows/security.yml` — unit (Linux/Windows), windows-gui
+  (MSYS2 SDL3 + D3D), sanitizers (ASan/UBSan), CodeQL `security-and-quality`
+  (not uploaded: the repository's CodeQL default setup owns the Security tab).
+- **Line endings:** sources are CRLF in the working copy on Windows; keep
+  the existing style of each file.
+- **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
+  state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, …) and `CHANGELOG.md`.
+- **Known limits:** see `docs/STATUS.md` ("Known differences").
+
+## Update log
+
+Add one line per change to this file: date (YYYY-MM-DD), who, what.
+
+- 2026-12-15 — Claude (branch `claude-fixes`) — created with the user's seven rules.

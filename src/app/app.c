@@ -4,6 +4,9 @@
 #include "../render/swr.h"
 #include "../render/postfx.h"
 #include "../render/pgxp.h"
+#include "../render/upscale.h"
+#include "../render/fsr1.h"
+#include "../render/cas.h"
 #include "../mods/mods.h"
 
 #include <stdio.h>
@@ -64,11 +67,18 @@ static void usage(void)
         "  --true-color          24-bit colour (no 15-bit quantisation)\n"
         "  --no-dither           turn off the console's dithering\n"
         "  --filter N            texture filtering: 0 none, 1 bilinear 3D, 2 bilinear everything\n"
-        "  --scaling M           integer | nearest | bilinear | sharp\n"
+        "  --scaling M           integer | nearest | bilinear | sharp | fsr1 (FSR 1.0: prepared, falls back to bilinear)\n"
+        "  --fsr-sharpness S     FSR 1.0 sharpening, 0 (sharpest) .. 2\n"
         "  --postfx M            off | crt | scanlines | vignette | colorgrade | grain | sharpen | cinematic\n"
         "  --tonemap M           off | reinhard | aces | filmic\n"
         "  --pgxp                sub-pixel vertices + perspective-correct textures (experimental)\n"
         "  --widescreen          16:9 projection (experimental; changes what the game computes)\n"
+        "  --msaa N              multisampling 1, 2, 4, 8 (prepared: no renderer uses it yet)\n"
+        "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (prepared)\n"
+        "  --cas S               AMD CAS sharpening 0..1 (0 = off; prepared)\n"
+        "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (prepared: no renderer runs them yet)\n"
+        "  --upscale-mode M      native, quality, balanced, performance, ultra_performance\n"
+        "  --dlss-model M        cnn or transformer; --frame-gen N: off, 2x, 3x, 4x\n"
         "  --fps MODE            original (default) | 20 | 30 (limit what is shown) | 60 (unlocked)\n"
         "  --scale N             initial window scale (default 3)\n"
         "  --fullscreen          full screen\n"
@@ -129,7 +139,12 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     else if (strcmp(key, "true_color") == 0) s->true_color = parse_bool(v);
     else if (strcmp(key, "dithering") == 0) s->dithering = parse_bool(v);
     else if (strcmp(key, "texture_filter") == 0) { s->texture_filter = atoi(v); if (s->texture_filter < 0 || s->texture_filter > 2) s->texture_filter = 0; }
-    else if (strcmp(key, "scaling") == 0) s->scaling = (nr_gfx_scaling)lookup(v, scal, 4, GFX_SCALE_BILINEAR);
+    else if (strcmp(key, "scaling") == 0) {
+        /* "fsr1": AMD FSR 1.0, with bilinear as the filter while FSR cannot run */
+        s->fsr1 = nr_strcasecmp(v, "fsr1") == 0;
+        s->scaling = s->fsr1 ? GFX_SCALE_BILINEAR : (nr_gfx_scaling)lookup(v, scal, 4, GFX_SCALE_BILINEAR);
+    }
+    else if (strcmp(key, "fsr1_sharpness") == 0) s->fsr1_sharpness = nr_fsr1_clamp_sharpness((float)atof(v));
     else if (strcmp(key, "aspect") == 0) s->aspect = (nr_gfx_aspect)lookup(v, ar, 3, GFX_AR_4_3);
     else if (strcmp(key, "post_fx") == 0) s->post_fx = (nr_gfx_fx)lookup(v, fx, GFX_FX_COUNT, GFX_FX_OFF);
     else if (strcmp(key, "post_fx_strength") == 0) s->post_fx_strength = (float)atof(v);
@@ -141,6 +156,26 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     else if (strcmp(key, "vsync") == 0) s->vsync = parse_bool(v);
     else if (strcmp(key, "pgxp") == 0) s->pgxp = parse_bool(v);
     else if (strcmp(key, "widescreen") == 0) s->widescreen = parse_bool(v);
+    else if (strcmp(key, "msaa") == 0) { int n = atoi(v); s->msaa = (n == 2 || n == 4 || n == 8) ? n : 1; }
+    else if (strcmp(key, "anisotropy") == 0) { int n = atoi(v); s->anisotropy = (n == 2 || n == 4 || n == 8 || n == 16) ? n : 1; }
+    else if (strcmp(key, "cas") == 0) s->cas = parse_bool(v);
+    else if (strcmp(key, "cas_sharpness") == 0) s->cas_sharpness = nr_cas_clamp_sharpness((float)atof(v));
+    else if (strcmp(key, "upscaler") == 0) {
+        static const char *const up[] = { "off", "dlss", "fsr2", "fsr3", "fsr4" };
+        s->upscaler = (nr_gfx_upscaler)lookup(v, up, GFX_UPSCALER_COUNT, GFX_UPSCALER_OFF);
+    }
+    else if (strcmp(key, "upscale_mode") == 0) {
+        static const char *const um[] = { "native", "quality", "balanced", "performance", "ultra_performance" };
+        s->upscale_mode = (nr_gfx_upscale_mode)lookup(v, um, GFX_UPSCALE_COUNT, GFX_UPSCALE_QUALITY);
+    }
+    else if (strcmp(key, "dlss_model") == 0) {
+        static const char *const mm[] = { "cnn", "transformer" };
+        s->dlss_model = (nr_gfx_dlss_model)lookup(v, mm, GFX_DLSS_MODEL_COUNT, GFX_DLSS_MODEL_TRANSFORMER);
+    }
+    else if (strcmp(key, "frame_gen") == 0) {
+        static const char *const fg[] = { "off", "2x", "3x", "4x" };
+        s->frame_gen = (nr_gfx_frame_gen)lookup(v, fg, GFX_FG_COUNT, GFX_FG_OFF);
+    }
     else return false;
     if (s->post_fx_strength < 0) s->post_fx_strength = 0;
     if (s->post_fx_strength > 1) s->post_fx_strength = 1;
@@ -154,7 +189,8 @@ static void apply_config(nr_options *o, const nr_config *c)
     const char *v;
     static const char *const gfx_keys[] = { "internal_resolution", "antialiasing", "true_color", "dithering", "texture_filter",
                                             "scaling", "aspect", "post_fx", "post_fx_strength", "tonemap", "brightness",
-                                            "contrast", "saturation", "gamma", "vsync", "pgxp", "widescreen" };
+                                            "contrast", "saturation", "gamma", "vsync", "pgxp", "widescreen",
+                                            "msaa", "anisotropy", "cas", "cas_sharpness", "upscaler", "upscale_mode", "dlss_model", "frame_gen", "fsr1_sharpness" };
     size_t k;
     if ((v = nr_config_get(c, "game.disc", NULL))) nr_strlcpy(o->cfg_disc, v, sizeof(o->cfg_disc));
     if ((v = nr_config_get(c, "game.disc_image", NULL))) nr_strlcpy(o->cfg_disc_image, v, sizeof(o->cfg_disc_image));
@@ -262,6 +298,19 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--tonemap") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "tonemap", v); }
         else if (strcmp(s, "--pgxp") == 0) o->gfx.pgxp = true;
         else if (strcmp(s, "--widescreen") == 0) { o->gfx.widescreen = true; o->gfx.aspect = GFX_AR_16_9; }
+        else if (strcmp(s, "--fsr-sharpness") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "fsr1_sharpness", v); }
+        else if (strcmp(s, "--msaa") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "msaa", v); }
+        else if (strcmp(s, "--anisotropy") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "anisotropy", v); }
+        else if (strcmp(s, "--cas") == 0) {
+            char *v = NEXT();
+            if (!v) return false;
+            nr_gfx_parse(&o->gfx, "cas_sharpness", v);
+            o->gfx.cas = o->gfx.cas_sharpness > 0.0f;
+        }
+        else if (strcmp(s, "--upscaler") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "upscaler", v); }
+        else if (strcmp(s, "--upscale-mode") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "upscale_mode", v); }
+        else if (strcmp(s, "--dlss-model") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "dlss_model", v); }
+        else if (strcmp(s, "--frame-gen") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "frame_gen", v); }
         else if (strcmp(s, "--threads") == 0) { char *v = NEXT(); if (!v) return false; o->threads = atoi(v); }
         else if (strcmp(s, "--fps") == 0) { char *v = NEXT(); if (!v) return false; o->fps_mode = nr_strcasecmp(v, "original") == 0 ? 0 : atoi(v); }
         else if (strcmp(s, "--physics-step") == 0) { char *v = NEXT(); if (!v) return false; o->physics_step = nr_physics_step_parse(v); }

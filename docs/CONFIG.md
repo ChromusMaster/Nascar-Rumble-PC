@@ -118,6 +118,11 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `video.fps` | `original` | `original`, `20`, `30`, `60` |
 | `video.show_fps` | 0 | 1 = frame-rate counter |
 | `video.internal_resolution` … `video.widescreen` | — | picture enhancements: see [GRAPHICS.md](GRAPHICS.md) |
+| `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet) |
+| `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet) |
+| `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas-prepared-not-active-yet) |
+| `video.msaa` | `1` | MSAA 2/4/8 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
+| `video.upscaler`, `video.upscale_mode`, `video.frame_gen`, `video.dlss_model` | `off`, `quality`, `off`, `transformer` | DLSS / FSR 2 / FSR 3 / FSR 4 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
 | `input.<button>` | see [CONTROLLERS.md](CONTROLLERS.md) | player 1 key (SDL key name) |
 | `input2.<button>` | — | player 2 keys |
 | `input.port2` | 0 | 1 = a controller is plugged into port 2 (2 players) |

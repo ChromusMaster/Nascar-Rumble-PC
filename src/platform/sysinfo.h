@@ -8,6 +8,8 @@ typedef struct {
     int cpu_threads;
     char gpu_name[128];
     u64 gpu_vram;
+    u32 gpu_vendor_id;   /* PCI vendor: 0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel; 0 = unknown */
+    u32 gpu_device_id;   /* PCI device; 0 = unknown */
 } nr_sysinfo;
 
 bool nr_sysinfo_query(nr_sysinfo *si);

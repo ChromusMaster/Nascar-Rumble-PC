@@ -254,3 +254,84 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   frontend shuts the renderer down and opens it again (or the next one that
   works).
 
+## render/gpucaps.h — GPU identification
+
+### `void nr_gpu_detect(u32 vendor_id, const char *gpu_name, nr_gpu_caps *out)`
+
+- Purpose: NVIDIA RTX series (20/30/40/50, with GeForce, TITAN, Quadro RTX,
+  RTX A, Ada Generation and RTX PRO Blackwell names) and AMD RDNA 4 (Radeon
+  RX 9000, Radeon AI PRO R9000) from the PCI vendor and the adapter name.
+- Tests: `test_upscale` in `tests/test_regressions.c`.
+
+## render/upscale.h — temporal upscalers and frame generation (preparation)
+
+### `bool nr_upscaler_gpu_ok(...)`, `bool nr_upscaler_renderer_ok(...)`, `bool nr_upscale_mode_ok(...)`, `nr_gfx_frame_gen nr_frame_gen_max(...)`
+
+- Purpose: the rules of the table in GRAPHICS.md (DLSS: RTX, Direct3D 11/12;
+  FSR 2/3: any GPU, Direct3D 12; FSR 4: RDNA 4, Direct3D 12; no Native AA for
+  FSR 2; frame generation only with Direct3D 12).
+
+### `void nr_upscale_input_size(nr_gfx_upscaler u, nr_gfx_upscale_mode m, int out_w, int out_h, int *in_w, int *in_h)`
+
+- Purpose: render size per mode, with each SDK's published ratios.
+
+### `bool nr_upscale_sanitize(nr_gfx_settings *s, const nr_gpu_caps *gpu, const char *renderer, char *why, size_t n)`
+
+- Purpose: lowers upscaler, mode, model and frame generation to what the GPU,
+  renderer and build support; used by the engine at start.
+
+### `bool nr_upscaler_backend_available(nr_gfx_upscaler u)` / `const char *nr_upscaler_backend_note(nr_gfx_upscaler u)`
+
+- Purpose: whether a renderer runs the upscaler (false until integrated) and
+  why not.
+
+## render/gfx.h — MSAA (preparation)
+
+### `int nr_gfx_msaa_max(const char *renderer)` / `bool nr_gfx_msaa_sanitize(...)` / `bool nr_gfx_msaa_backend_available(void)`
+
+- Purpose: MSAA 2/4/8 on the GPU renderers (none on software); turned off
+  while no renderer implements it.
+
+## render/gfx.h — anisotropic filtering (preparation)
+
+### `int nr_gfx_aniso_max(const char *renderer)` / `bool nr_gfx_aniso_sanitize(...)` / `bool nr_gfx_aniso_backend_available(void)`
+
+- Purpose: 2/4/8/16x on the GPU renderers, only with bilinear texture
+  filtering; turned off while no renderer implements it.
+
+## render/cas.h — AMD FidelityFX CAS (preparation)
+
+### `bool nr_cas_renderer_ok(const char *renderer)` / `float nr_cas_clamp_sharpness(float s)` / `bool nr_cas_sanitize(...)`
+
+- Purpose: CAS on OpenGL and Direct3D 9/10/11/12; strength 0..1; off with
+  FSR 1.0 (RCAS already sharpens) and while no renderer implements it.
+
+## platform/sysinfo.h
+
+- `gpu_vendor_id`, `gpu_device_id`: PCI IDs of the adapter (DXGI on Windows,
+  `/sys/class/drm` on Linux; the model of an NVIDIA GPU on Linux comes from
+  `/proc/driver/nvidia`).
+
+## render/fsr1.h — AMD FSR 1.0 window scaling (preparation)
+
+### `bool nr_fsr1_renderer_ok(const char *renderer)`
+
+- Purpose: FSR 1.0 is offered with OpenGL, Direct3D 10/11/12 and `auto`;
+  not with Direct3D 9 or the software renderer.
+
+### `bool nr_fsr1_applies(int in_w, int in_h, int out_w, int out_h)`
+
+- Purpose: FSR only upscales: true when the destination is larger on at
+  least one axis and smaller on none.
+
+### `float nr_fsr1_clamp_sharpness(float stops)` / `bool nr_fsr1_sanitize(nr_gfx_settings *s, const char *renderer, bool backend, char *why, size_t n)`
+
+- Purpose: RCAS sharpness kept within 0 (sharpest) … 2; FSR turned off when
+  the renderer or the build cannot run it (`why` says which). Used by the
+  engine at start.
+
+### `bool nr_fsr1_backend_available(void)` / `const char *nr_fsr1_backend_note(void)`
+
+- Purpose: whether a renderer runs the FSR passes (false until implemented)
+  and why not.
+

@@ -229,8 +229,16 @@ exit). None of these was triggered by the game in the tests.
 
 ## 5. Pending (next steps)
 
-0. Run the CI workflow of the branch (Linux, sanitizers, `windows-gui`) and a
-   crash on Linux; test Direct3D device loss on real hardware.
+0. Run a crash on Linux; test Direct3D device loss on real hardware.
+0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
+   rows exist; the renderer integration (SDKs, depth and motion vectors,
+   jitter; multisampled targets) is open, see
+   [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
+0d. Anisotropic filtering and CAS: settings, rules and launcher rows exist;
+   the shader passes are open, see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet).
+0c. FSR 1.0: the setting, renderer rules and launcher rows exist; the EASU
+   and RCAS passes in the present shaders are open, see
+   [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet).
 1. Walk systematically through every game mode (full race, championship,
    2 players, every track) with input scripts and regression references.
 2. Compare with a real console: screenshots, audio and frame timing recorded

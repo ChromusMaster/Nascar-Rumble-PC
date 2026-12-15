@@ -15,6 +15,9 @@
 #include "../../input/input.h"
 #include "../../ui/ui.h"
 #include "../video.h"
+#include "../../render/upscale.h"
+#include "../../render/fsr1.h"
+#include "../../render/cas.h"
 #include "../sysinfo.h"
 
 #include "../nr_sdl.h"
@@ -285,9 +288,25 @@ int main(int argc, char **argv)
 
     {
         char hw[256];
+        nr_gpu_caps gc;
+        char why[512];
         nr_sysinfo_query(&si);
         nr_sysinfo_describe(&si, hw, sizeof(hw));
         NR_INFO("system", "%s", hw);
+        nr_gpu_detect(si.gpu_vendor_id, si.gpu_name, &gc);
+        if (gc.rtx_series) NR_INFO("system", "GPU class: NVIDIA RTX %d (%s)", gc.rtx_series, gc.rtx_arch);
+        if (gc.rdna) NR_INFO("system", "GPU class: AMD RDNA %d", gc.rdna);
+        /* keep the optional features within what the GPU, renderer and build support */
+        if (nr_upscale_sanitize(&a.opt.gfx, &gc, a.opt.renderer, why, sizeof(why)))
+            NR_WARN("video", "upscaler setting not used: %s", why);
+        if (nr_gfx_msaa_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
+            NR_WARN("video", "MSAA setting not used: %s", why);
+        if (nr_gfx_aniso_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
+            NR_WARN("video", "anisotropic filtering not used: %s", why);
+        if (nr_cas_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))   /* before FSR 1.0: it depends on it */
+            NR_WARN("video", "CAS not used: %s", why);
+        if (nr_fsr1_sanitize(&a.opt.gfx, a.opt.renderer, nr_fsr1_backend_available(), why, sizeof(why)))
+            NR_WARN("video", "FSR 1.0 not used (the scaling filter is used instead): %s", why);
     }
     vb_ok = open_backend(&win, &a.opt, &vb, &si);
     if (!vb_ok) {

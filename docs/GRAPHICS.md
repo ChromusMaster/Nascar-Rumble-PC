@@ -198,6 +198,126 @@ Known limitations of the enhanced renderers:
   objects with its 4:3 field of view, so objects can pop in at the edges. It
   changes what the game computes (do not use it for fidelity tests).
 
+## Anti-aliasing: SSAA and MSAA
+
+**SSAA** (supersampling, the "Anti-aliasing (SSAA)" row, `video.antialiasing`
+2/4/8/16) is implemented on every renderer: each pixel is drawn several
+times and averaged, which smooths polygon edges and textures. Its limit
+comes from the GPU memory (see "Memory limit" above).
+
+**MSAA** (multisampling, "Anti-aliasing (MSAA)", `video.msaa` 2/4/8) is
+**prepared, not active yet**. It smooths only polygon edges (not textures)
+and is cheaper than SSAA; the two combine. It is offered on the GPU renderers
+(OpenGL, Direct3D 9/10/11/12) up to 8x; the renderer will clamp it to what the
+device reports. The remaining work is multisampled render targets in the
+render-list replay, resolved before the game's VRAM copies and reads.
+
+## Anisotropic filtering (prepared, not active yet)
+
+"Anisotropic filtering" (`video.anisotropy` 2/4/8/16) keeps textures sharp on
+surfaces seen at a steep angle, such as the track far ahead. The engine
+decodes PlayStation textures (palette/CLUT) from VRAM in the shader and
+filters them there, so the GPU's own anisotropic sampler cannot be used; it
+will be done in the shader with several bilinear taps along the axis of the
+texture footprint. It applies only to 3D polygons with bilinear texture
+filtering (`video.texture_filter = 1` or `2`), on the GPU renderers (OpenGL,
+Direct3D 9/10/11/12). The launcher shows the row only in that case. Until it
+is implemented the engine logs "anisotropic filtering not used" and draws as
+before.
+
+## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4 (prepared, not active yet)
+
+One **Upscaler** row lists only what the detected GPU and the chosen renderer
+support; below it come the mode, the frame generation (only when available)
+and, for DLSS, the model. No renderer runs an upscaler yet: the setting is
+saved, logged at start ("upscaler setting not used: ...") and ignored.
+
+| Upscaler | GPUs | Renderer | Modes | Frame generation |
+|---|---|---|---|---|
+| NVIDIA DLSS | GeForce RTX / RTX professional (RTX 20 and newer) | Direct3D 11 or 12 | Native (DLAA), Quality 2/3, Balanced 0.58, Performance 1/2, Ultra Performance 1/3; model CNN (DLSS 2/3) or transformer (DLSS 4) | 2x on RTX 40+, 3x/4x on RTX 50+ (Direct3D 12) |
+| AMD FSR 2 (2.2) | any | Direct3D 12 | Quality 1/1.5, Balanced 1/1.7, Performance 1/2, Ultra Performance 1/3 | none |
+| AMD FSR 3 (3.1) | any | Direct3D 12 | Native AA + the FSR 2 modes | 2x (Direct3D 12) |
+| AMD FSR 4 | AMD RDNA 4 (Radeon RX 9000, Radeon AI PRO R9000) | Direct3D 12 | Native AA + the FSR 2 modes | 2x (Direct3D 12) |
+
+Settings: `video.upscaler = off | dlss | fsr2 | fsr3 | fsr4`,
+`video.upscale_mode = native | quality | balanced | performance |
+ultra_performance`, `video.frame_gen = off | 2x | 3x | 4x`,
+`video.dlss_model = cnn | transformer`.
+
+Not offered: DLSS 1.0 (it never had a public SDK; NVIDIA trained one network
+per game) and Ray Reconstruction (it needs ray tracing). FSR 2/3/4 need
+Direct3D 12 because the FidelityFX SDK targets Direct3D 12 and Vulkan and this
+engine has no Vulkan renderer; for the same reason nothing is offered on Linux
+(OpenGL). FSR 1.0 is a separate window scaling filter (next section).
+
+**Detection** (`src/render/gpucaps.c`): PCI vendor (NVIDIA `0x10DE`, AMD
+`0x1002`, from DXGI on Windows and sysfs on Linux) and adapter name — GeForce
+RTX 20/30/40/50, TITAN RTX and Quadro RTX (Turing), RTX A-series (Ampere),
+"Ada Generation" and "Blackwell" professional cards; Radeon RX 9000 and
+Radeon AI PRO R9000 (RDNA 4). Once an SDK is integrated, its own capability
+query (NVIDIA NGX, AMD FidelityFX) becomes the authority, because it also
+checks the driver. The engine applies the same rules as the launcher
+(`nr_upscale_sanitize`).
+
+**What the integration still needs.**
+
+1. The SDKs, kept **outside** the repository: NVIDIA DLSS
+   (`-DNR_DLSS=ON -DNR_DLSS_SDK_DIR=...`) and AMD FidelityFX
+   (`-DNR_FFX=ON -DNR_FFX_SDK_DIR=...`). The DLSS DLL is proprietary and ships
+   next to the executables under NVIDIA's licence, never in git.
+2. Per-pixel **depth** and **motion vectors** for every one of these
+   upscalers. The PlayStation has no depth buffer and the engine produces
+   neither today. The plan is to take depth from the PGXP vertex `w` (so an
+   upscaler would require PGXP) and motion by matching vertices between
+   frames; HUD and 2D sprites are drawn after the upscale. Without good motion
+   vectors the result shows ghosting.
+3. Sub-pixel **jitter** of the render-list replay, a lower-resolution render
+   target (`nr_upscale_input_size`) and the dispatch in the Direct3D 11/12
+   renderers. Frame generation is limited by the game's own frame rate
+   (about 30–40 fps in a race).
+
+## AMD FSR 1.0 (prepared, not active yet)
+
+FSR 1.0 is offered as a fifth **Scaling** filter: it would enlarge the
+picture from the internal resolution (320×240 × N) to the window with EASU
+(edge-adaptive upsampling) and RCAS (sharpening). It never changes what is
+drawn, needs no motion vectors or depth, and runs on any GPU vendor.
+
+| Item | Value |
+|---|---|
+| Setting | `video.scaling = fsr1`, `video.fsr1_sharpness = 0.2` (0 sharpest … 2 softest) |
+| Renderers | OpenGL 3.3, Direct3D 10/11/12 (and `auto`); not Direct3D 9 nor software |
+| GPUs | any (NVIDIA, AMD, Intel) |
+| Applies | only when the window area is larger than the picture; otherwise the bilinear filter is used |
+| With an upscaler | independent: an upscaler (or DLAA / Native AA) produces the picture, FSR 1.0 would scale it to the window |
+
+No renderer runs FSR yet: the launcher shows the option and the sharpness
+row, the setting is saved, and the engine logs "FSR 1.0 not used" and scales
+with the bilinear filter. The AMD reference code (`ffx_fsr1.h`, `ffx_a.h`,
+MIT) stays outside the repository: `-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>`
+accepts the FidelityFX-FSR repository or the FidelityFX SDK. The remaining
+work is the EASU and RCAS passes in the OpenGL and Direct3D 10/11/12 present
+paths (`src/render/fsr1.h`).
+
+## AMD FidelityFX CAS (prepared, not active yet)
+
+CAS (Contrast Adaptive Sharpening) sharpens the final picture by an amount
+that depends on the local contrast: soft areas get more, strong edges less.
+It runs on any GPU and needs no extra data.
+
+| Item | Value |
+|---|---|
+| Setting | `video.cas = 1`, `video.cas_sharpness = 0.5` (0 … 1); `--cas S` |
+| Where | Effects tab, after the post-processing effect |
+| Renderers | OpenGL, Direct3D 9/10/11/12 (and `auto`); not software |
+| With FSR 1.0 | not applied: FSR's RCAS pass already sharpens |
+
+No renderer runs CAS yet: the setting is saved, logged at start ("CAS not
+used") and ignored, and the Effects preview does not show it. The AMD
+reference code (`ffx_cas.h`, `ffx_a.h`, MIT) stays outside the repository:
+`-DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>` (FidelityFX-CAS repository or
+FidelityFX SDK).
+
 ## Frame rate (`video.fps`)
 
 | Mode | What it does |

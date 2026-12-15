@@ -6,8 +6,12 @@
 #include "../src/input/hidparse.h"
 #include "../src/psx/psx.h"
 #include "../src/app/audio_sync.h"
+#include "../src/app/app.h"
 #include "../src/disc/disc.h"
 #include "../src/common/crash.h"
+#include "../src/render/upscale.h"
+#include "../src/render/fsr1.h"
+#include "../src/render/cas.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -256,9 +260,149 @@ static void test_xa(void)
     CHECK(out[0] == 4096 && out[1] == (4096 * 60 + 32) >> 6);
 }
 
+static void test_upscale(void)
+{
+    static const struct { u32 vendor; const char *name; int rtx, rdna; } k[] = {
+        { 0x10DE, "NVIDIA GeForce RTX 2060 SUPER", 20, 0 },
+        { 0x10DE, "NVIDIA GeForce RTX 3060", 30, 0 },
+        { 0x10DE, "NVIDIA GeForce RTX 4090 Laptop GPU", 40, 0 },
+        { 0x10DE, "NVIDIA GeForce RTX 5080", 50, 0 },
+        { 0x10DE, "NVIDIA TITAN RTX", 20, 0 },
+        { 0x10DE, "Quadro RTX 6000", 20, 0 },
+        { 0x10DE, "NVIDIA RTX A4000", 30, 0 },
+        { 0x10DE, "NVIDIA RTX 5000 Ada Generation", 40, 0 },
+        { 0x10DE, "NVIDIA RTX PRO 6000 Blackwell Workstation Edition", 50, 0 },
+        { 0x10DE, "NVIDIA GeForce GTX 1660 SUPER", 0, 0 },
+        { 0x10DE, "NVIDIA GeForce MX450", 0, 0 },
+        { 0x10DE, "Quadro P4000", 0, 0 },
+        { 0x1002, "AMD Radeon RX 9070 XT", 0, 4 },
+        { 0x1002, "AMD Radeon RX 9060 XT", 0, 4 },
+        { 0x1002, "AMD Radeon AI PRO R9700", 0, 4 },
+        { 0x1002, "AMD Radeon RX 7900 XTX", 0, 0 },
+        { 0x1002, "AMD Radeon RX 580", 0, 0 },
+        { 0x8086, "Intel(R) Arc(TM) A770 Graphics", 0, 0 },
+        { 0x1002, "RTX 4090 (name of another vendor)", 0, 0 },
+        { 0, "NVIDIA GeForce RTX 4070", 40, 0 },
+        { 0, "AMD Radeon RX 9070", 0, 4 },
+    };
+    nr_gpu_caps g;
+    nr_gfx_settings s;
+    char why[512];
+    size_t i;
+    int w, h;
+    for (i = 0; i < NR_ARRAY_COUNT(k); i++) {
+        nr_gpu_detect(k[i].vendor, k[i].name, &g);
+        if (g.rtx_series != k[i].rtx || g.rdna != k[i].rdna) { fprintf(stderr, "FAIL gpu detect: %s -> RTX %d RDNA %d\n", k[i].name, g.rtx_series, g.rdna); failures++; }
+    }
+    /* which upscalers each GPU gets */
+    nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 3060", &g);
+    CHECK(nr_upscaler_gpu_ok(&g, GFX_UPSCALER_DLSS) && nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR2) && nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR3) && !nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR4));
+    nr_gpu_detect(0x10DE, "NVIDIA GeForce GTX 1080", &g);
+    CHECK(!nr_upscaler_gpu_ok(&g, GFX_UPSCALER_DLSS) && nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR3));
+    nr_gpu_detect(0x1002, "AMD Radeon RX 9070 XT", &g);
+    CHECK(nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR4) && !nr_upscaler_gpu_ok(&g, GFX_UPSCALER_DLSS));
+    /* modes and ratios */
+    CHECK(!nr_upscale_mode_ok(GFX_UPSCALER_FSR2, GFX_UPSCALE_NATIVE) && nr_upscale_mode_ok(GFX_UPSCALER_FSR3, GFX_UPSCALE_NATIVE) &&
+          nr_upscale_mode_ok(GFX_UPSCALER_DLSS, GFX_UPSCALE_NATIVE));
+    nr_upscale_input_size(GFX_UPSCALER_DLSS, GFX_UPSCALE_QUALITY, 1920, 1080, &w, &h);
+    CHECK(w == 1280 && h == 720);
+    nr_upscale_input_size(GFX_UPSCALER_FSR3, GFX_UPSCALE_BALANCED, 1700, 1700, &w, &h);
+    CHECK(w == 1000 && h == 1000);
+    nr_upscale_input_size(GFX_UPSCALER_FSR2, GFX_UPSCALE_PERFORMANCE, 2560, 1440, &w, &h);
+    CHECK(w == 1280 && h == 720);
+#ifdef _WIN32
+    /* renderers and frame generation */
+    CHECK(nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "d3d11") && !nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "d3d11") &&
+          nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "d3d12") && !nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "opengl"));
+    nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 3060", &g);
+    CHECK(nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d12") == GFX_FG_OFF && nr_frame_gen_max(&g, GFX_UPSCALER_FSR3, "d3d12") == GFX_FG_2X);
+    nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 5090", &g);
+    CHECK(nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d12") == GFX_FG_4X && nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d11") == GFX_FG_OFF);
+    nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 4080", &g);
+    CHECK(nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d12") == GFX_FG_2X && nr_frame_gen_max(&g, GFX_UPSCALER_FSR2, "d3d12") == GFX_FG_OFF);
+    /* sanitize: everything is reported and turned off (no backend yet) */
+    nr_gfx_defaults(&s);
+    s.upscaler = GFX_UPSCALER_DLSS; s.frame_gen = GFX_FG_4X;
+    CHECK(nr_upscale_sanitize(&s, &g, "d3d12", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && s.frame_gen == GFX_FG_OFF &&
+          strstr(why, "newer GPU") && strstr(why, "not implemented"));
+    s.upscaler = GFX_UPSCALER_FSR4;
+    CHECK(nr_upscale_sanitize(&s, &g, "d3d12", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && strstr(why, "not supported by this GPU"));
+    s.upscaler = GFX_UPSCALER_FSR2; s.upscale_mode = GFX_UPSCALE_NATIVE;
+    CHECK(nr_upscale_sanitize(&s, &g, "opengl", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && strstr(why, "Direct3D 12"));
+#endif
+    /* MSAA: GPU renderers, combined with SSAA; not drawn yet */
+    nr_gfx_defaults(&s);
+    CHECK(s.msaa == 1 && nr_gfx_msaa_max("software") == 1 && nr_gfx_msaa_max("opengl") == 8);
+    CHECK(nr_gfx_parse(&s, "msaa", "4") && s.msaa == 4 && nr_gfx_parse(&s, "msaa", "3") && s.msaa == 1);
+    s.msaa = 8; s.antialias = 4;
+    CHECK(nr_gfx_msaa_sanitize(&s, "software", why, sizeof(why)) && s.msaa == 1 && s.antialias == 4);
+    s.msaa = 4;
+    CHECK(nr_gfx_msaa_sanitize(&s, "d3d11", why, sizeof(why)) && s.msaa == 1 && strstr(why, "prepared"));
+    CHECK(!nr_gfx_msaa_backend_available() && !nr_upscaler_backend_available(GFX_UPSCALER_FSR3));
+    /* configuration names */
+    CHECK(nr_gfx_parse(&s, "upscaler", "fsr4") && s.upscaler == GFX_UPSCALER_FSR4 && strcmp(nr_upscaler_name(s.upscaler), "fsr4") == 0);
+    CHECK(nr_gfx_parse(&s, "frame_gen", "3x") && s.frame_gen == GFX_FG_3X && nr_gfx_parse(&s, "upscale_mode", "ultra_performance") &&
+          s.upscale_mode == GFX_UPSCALE_ULTRA_PERFORMANCE);
+}
+
+static void test_fsr1(void)
+{
+    nr_gfx_settings s;
+    char why[512];
+    nr_gfx_defaults(&s);
+    CHECK(!s.fsr1 && s.fsr1_sharpness > 0.19f && s.fsr1_sharpness < 0.21f);
+    /* renderers: OpenGL and Direct3D 10/11/12; not Direct3D 9 nor software */
+    CHECK(nr_fsr1_renderer_ok("opengl") && nr_fsr1_renderer_ok("d3d10") && nr_fsr1_renderer_ok("D3D11") &&
+          nr_fsr1_renderer_ok("d3d12") && nr_fsr1_renderer_ok("auto"));
+    CHECK(!nr_fsr1_renderer_ok("d3d9") && !nr_fsr1_renderer_ok("software") && !nr_fsr1_renderer_ok(NULL));
+    /* upscaling only */
+    CHECK(nr_fsr1_applies(640, 480, 1920, 1080) && !nr_fsr1_applies(1280, 960, 1280, 960) && !nr_fsr1_applies(1280, 960, 1024, 768));
+    CHECK(nr_fsr1_clamp_sharpness(-1.0f) == 0.0f && nr_fsr1_clamp_sharpness(5.0f) == 2.0f && nr_fsr1_clamp_sharpness(0.5f) == 0.5f);
+    /* config: "fsr1" keeps bilinear as the fallback filter */
+    CHECK(nr_gfx_parse(&s, "scaling", "fsr1") && s.fsr1 && s.scaling == GFX_SCALE_BILINEAR);
+    CHECK(nr_gfx_parse(&s, "fsr1_sharpness", "9") && s.fsr1_sharpness == 2.0f);
+    CHECK(nr_fsr1_sanitize(&s, "d3d9", true, why, sizeof(why)) && !s.fsr1 && strstr(why, "Direct3D"));
+    s.fsr1 = true;
+    CHECK(!nr_fsr1_sanitize(&s, "opengl", true, why, sizeof(why)) && s.fsr1);
+    CHECK(nr_fsr1_sanitize(&s, "opengl", false, why, sizeof(why)) && !s.fsr1);
+    CHECK(nr_gfx_parse(&s, "scaling", "sharp") && !s.fsr1 && s.scaling == GFX_SCALE_SHARP_BILINEAR);
+    CHECK(!nr_fsr1_backend_available());
+}
+
+static void test_cas_aniso(void)
+{
+    nr_gfx_settings s;
+    char why[512];
+    nr_gfx_defaults(&s);
+    CHECK(!s.cas && s.cas_sharpness == 0.5f && s.anisotropy == 1);
+    /* CAS: GPU renderers including Direct3D 9; never with FSR 1.0; not drawn yet */
+    CHECK(nr_cas_renderer_ok("d3d9") && nr_cas_renderer_ok("opengl") && nr_cas_renderer_ok("d3d12") && nr_cas_renderer_ok("auto") &&
+          !nr_cas_renderer_ok("software") && !nr_cas_renderer_ok(NULL));
+    CHECK(nr_cas_clamp_sharpness(-0.5f) == 0.0f && nr_cas_clamp_sharpness(3.0f) == 1.0f);
+    s.cas = true;
+    CHECK(nr_cas_sanitize(&s, "software", why, sizeof(why)) && !s.cas && strstr(why, "GPU renderer"));
+    s.cas = true; s.fsr1 = true;
+    CHECK(nr_cas_sanitize(&s, "d3d11", why, sizeof(why)) && !s.cas && strstr(why, "RCAS"));
+    s.cas = true; s.fsr1 = false;
+    CHECK(nr_cas_sanitize(&s, "d3d11", why, sizeof(why)) && !s.cas && !nr_cas_backend_available());
+    CHECK(nr_gfx_parse(&s, "cas", "1") && s.cas && nr_gfx_parse(&s, "cas_sharpness", "0.8") && s.cas_sharpness > 0.79f && s.cas_sharpness < 0.81f);
+    /* anisotropic filtering: 2..16x, GPU renderers, bilinear only, not drawn yet */
+    CHECK(nr_gfx_aniso_max("software") == 1 && nr_gfx_aniso_max("d3d9") == 16 && nr_gfx_aniso_max("opengl") == 16);
+    CHECK(nr_gfx_parse(&s, "anisotropy", "16") && s.anisotropy == 16 && nr_gfx_parse(&s, "anisotropy", "3") && s.anisotropy == 1);
+    s.anisotropy = 16; s.texture_filter = 0;
+    CHECK(nr_gfx_aniso_sanitize(&s, "d3d11", why, sizeof(why)) && s.anisotropy == 1 && strstr(why, "bilinear"));
+    s.anisotropy = 16; s.texture_filter = 1;
+    CHECK(nr_gfx_aniso_sanitize(&s, "software", why, sizeof(why)) && s.anisotropy == 1 && strstr(why, "GPU renderer"));
+    s.anisotropy = 8;
+    CHECK(nr_gfx_aniso_sanitize(&s, "opengl", why, sizeof(why)) && s.anisotropy == 1 && strstr(why, "prepared"));
+}
+
 int main(void)
 {
     nr_log_set_level(NR_LOG_ERROR);
+    test_upscale();
+    test_fsr1();
+    test_cas_aniso();
     {
         /* crash report: header, cause, log tail and where to report */
         u8 *t;

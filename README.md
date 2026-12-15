@@ -88,6 +88,10 @@ deliberately not part of the repository.
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | Crash and error reports that say where to report | ✅ |
 | PGXP and widescreen | 🔧 experimental |
+| Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
+| MSAA 2x/4x/8x next to SSAA (GPU renderers): settings ready; renderer integration pending | 🔧 prepared |
+| Anisotropic filtering up to 16x and AMD FidelityFX CAS (GPU renderers): settings ready; shaders pending | 🔧 prepared |
+| AMD FSR 1.0 window scaling (any GPU, OpenGL/Direct3D 10–12): settings and launcher options ready; shaders pending | 🔧 prepared |
 | Full races to the results screen, championship, 2-player, every track and car | ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, MSVC, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (software renderer does) | ⏳ |

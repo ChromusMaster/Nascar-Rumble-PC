@@ -25,6 +25,72 @@ option(NR_TEST_HOOKS "Build the test hooks driven by environment variables" OFF)
 if(NR_TEST_HOOKS)
   add_compile_definitions(NR_TEST_HOOKS=1)
 endif()
+# NVIDIA DLSS (preparation): the SDK is never part of the repository. With
+# -DNR_DLSS=ON -DNR_DLSS_SDK_DIR=<extracted DLSS SDK> the build checks the SDK
+# and records that it is present; the renderer integration is not written yet,
+# so DLSS stays unavailable at run time either way.
+option(NR_DLSS "Look for the NVIDIA DLSS SDK (outside the repository)" OFF)
+set(NR_DLSS_SDK_DIR "" CACHE PATH "Folder of the extracted NVIDIA DLSS SDK (contains include/nvsdk_ngx.h)")
+if(NR_DLSS)
+  if(NOT WIN32)
+    message(FATAL_ERROR "NR_DLSS: DLSS needs Direct3D 11/12 (Windows); this engine has no Vulkan renderer")
+  endif()
+  if(NOT EXISTS "${NR_DLSS_SDK_DIR}/include/nvsdk_ngx.h")
+    message(FATAL_ERROR "NR_DLSS: set NR_DLSS_SDK_DIR to the extracted NVIDIA DLSS SDK (include/nvsdk_ngx.h not found in '${NR_DLSS_SDK_DIR}')")
+  endif()
+  add_compile_definitions(NR_DLSS_SDK=1)
+  message(STATUS "NVIDIA DLSS SDK: ${NR_DLSS_SDK_DIR} (renderer integration not implemented yet)")
+endif()
+
+# AMD FidelityFX CAS (preparation): reference code outside the repository,
+# like FSR 1.0. Accepts the FidelityFX-CAS repository (ffx-cas/ffx_cas.h) or
+# the FidelityFX SDK (sdk/include/FidelityFX/gpu/cas/ffx_cas.h).
+option(NR_CAS "Look for the AMD CAS reference code (outside the repository)" OFF)
+set(NR_CAS_SDK_DIR "" CACHE PATH "Folder of the AMD FidelityFX CAS code (FidelityFX-CAS or FidelityFX SDK)")
+if(NR_CAS)
+  if(NOT EXISTS "${NR_CAS_SDK_DIR}/ffx-cas/ffx_cas.h" AND NOT EXISTS "${NR_CAS_SDK_DIR}/sdk/include/FidelityFX/gpu/cas/ffx_cas.h")
+    message(FATAL_ERROR "NR_CAS: set NR_CAS_SDK_DIR to the AMD FidelityFX-CAS repository or FidelityFX SDK (ffx_cas.h not found in '${NR_CAS_SDK_DIR}')")
+  endif()
+  add_compile_definitions(NR_CAS_SDK=1)
+  message(STATUS "AMD CAS code: ${NR_CAS_SDK_DIR} (renderer integration not implemented yet)")
+endif()
+
+# AMD FidelityFX SDK for FSR 2/3/4 (preparation, outside the repository, like
+# DLSS): checks the SDK and records that it is present. FSR 2/3/4 need
+# Direct3D 12 (Windows); the renderer integration is not written yet.
+option(NR_FFX "Look for the AMD FidelityFX SDK (FSR 2/3/4, outside the repository)" OFF)
+set(NR_FFX_SDK_DIR "" CACHE PATH "Folder of the extracted AMD FidelityFX SDK")
+if(NR_FFX)
+  if(NOT WIN32)
+    message(FATAL_ERROR "NR_FFX: FSR 2/3/4 need Direct3D 12 (Windows); this engine has no Vulkan renderer")
+  endif()
+  if(NOT EXISTS "${NR_FFX_SDK_DIR}/sdk/include/FidelityFX/host/ffx_fsr3.h" AND NOT EXISTS "${NR_FFX_SDK_DIR}/ffx-api/include/ffx_api/ffx_upscale.h"
+     AND NOT EXISTS "${NR_FFX_SDK_DIR}/Kits/FidelityFX/api/include/ffx_api.h")
+    message(FATAL_ERROR "NR_FFX: set NR_FFX_SDK_DIR to the extracted AMD FidelityFX SDK (FSR 3 / FSR API headers not found in '${NR_FFX_SDK_DIR}')")
+  endif()
+  add_compile_definitions(NR_FFX_SDK=1)
+  message(STATUS "AMD FidelityFX SDK: ${NR_FFX_SDK_DIR} (renderer integration not implemented yet)")
+endif()
+
+# AMD FSR 1.0 (preparation): the AMD reference code stays outside the
+# repository. -DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder> accepts the FidelityFX-FSR
+# repository (ffx-fsr/ffx_fsr1.h) or the FidelityFX SDK
+# (sdk/include/FidelityFX/gpu/fsr1/ffx_fsr1.h); the renderer integration is
+# not written yet, so FSR stays unavailable at run time either way.
+option(NR_FSR "Look for the AMD FSR 1.0 reference code (outside the repository)" OFF)
+set(NR_FSR_SDK_DIR "" CACHE PATH "Folder of the AMD FidelityFX FSR 1.0 code (FidelityFX-FSR or FidelityFX SDK)")
+if(NR_FSR)
+  if(EXISTS "${NR_FSR_SDK_DIR}/ffx-fsr/ffx_fsr1.h")
+    set(NR_FSR_INCLUDE "${NR_FSR_SDK_DIR}/ffx-fsr")
+  elseif(EXISTS "${NR_FSR_SDK_DIR}/sdk/include/FidelityFX/gpu/fsr1/ffx_fsr1.h")
+    set(NR_FSR_INCLUDE "${NR_FSR_SDK_DIR}/sdk/include/FidelityFX/gpu/fsr1")
+  else()
+    message(FATAL_ERROR "NR_FSR: set NR_FSR_SDK_DIR to the AMD FidelityFX-FSR repository or FidelityFX SDK (ffx_fsr1.h not found in '${NR_FSR_SDK_DIR}')")
+  endif()
+  add_compile_definitions(NR_FSR_SDK=1)
+  message(STATUS "AMD FSR 1.0 code: ${NR_FSR_INCLUDE} (renderer integration not implemented yet)")
+endif()
+
 # AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)
 option(NR_SANITIZE "Build with -fsanitize=address,undefined" OFF)
 if(NR_SANITIZE AND NOT MSVC)
@@ -54,7 +120,7 @@ set(NR_CORE_SOURCES
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
   src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c
-  src/render/rlist.c src/render/gfx.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
+  src/render/rlist.c src/render/gfx.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
 

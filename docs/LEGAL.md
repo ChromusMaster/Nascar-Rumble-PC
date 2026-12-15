@@ -21,7 +21,12 @@ contain no game content; captures of the running game are never committed.
   high level from public documentation). No BIOS is downloaded, requested or
   loaded by any program or script, and `check_package.py` refuses `SCPH*`
   files;
-- saves / memory cards, machine snapshots.
+- saves / memory cards, machine snapshots;
+- the AMD FidelityFX FSR 1.0 and CAS code and the FidelityFX SDK (FSR 2/3/4; a build
+  that uses them takes them from a folder outside the repository);
+- the NVIDIA DLSS SDK or its DLL (proprietary; a build that uses it takes it
+  from a folder outside the repository and ships the DLL under NVIDIA's
+  licence).
 
 This applies to the source archive, the Windows zip and the Debian package
 alike. The user supplies their **own legal copy** of the game by selecting the

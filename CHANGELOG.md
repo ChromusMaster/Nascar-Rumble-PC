@@ -17,6 +17,28 @@ with the reference disc (golden VRAM CRCs `boot400=9B2E1255`,
 `race5600=50A0F62F` unchanged).
 
 ### Added
+- AMD FSR 1.0 preparation: "AMD FSR 1.0" as a scaling filter on OpenGL and
+  Direct3D 10/11/12 (`video.scaling = fsr1`, `video.fsr1_sharpness`,
+  `--fsr-sharpness`), sharpness row in the launcher, `NR_FSR`/`NR_FSR_SDK_DIR`
+  (AMD code outside the repository). No renderer runs FSR yet; bilinear is
+  used meanwhile.
+- Upscaler preparation: one "Upscaler" row (NVIDIA DLSS on RTX 20+, AMD
+  FSR 2 and FSR 3 on any GPU, AMD FSR 4 on Radeon RX 9000 / RDNA 4) listing
+  only what the GPU and renderer support, with mode (Native DLAA/Native AA,
+  Quality … Ultra Performance), frame generation (DLSS 2x on RTX 40+, 3x/4x on
+  RTX 50+; FSR 3/4 2x; Direct3D 12) and DLSS model (CNN/transformer). GPU
+  vendor/device detection (`src/render/gpucaps.c`), `video.upscaler*`,
+  `video.frame_gen` and `--upscaler*` options, `NR_DLSS`/`NR_DLSS_SDK_DIR`
+  and `NR_FFX`/`NR_FFX_SDK_DIR` (SDKs outside the repository). No renderer
+  runs an upscaler yet.
+- AMD FidelityFX CAS preparation: Effects tab toggle and strength on the GPU
+  renderers (`video.cas`, `video.cas_sharpness`, `--cas`), not applied with
+  FSR 1.0; `NR_CAS`/`NR_CAS_SDK_DIR` (AMD code outside the repository).
+- Anisotropic filtering preparation: 2x/4x/8x/16x on the GPU renderers for 3D
+  textures with bilinear filtering (`video.anisotropy`, `--anisotropy`), done
+  in the shader when implemented (the textures are decoded there).
+- MSAA preparation: "Anti-aliasing (MSAA)" 2x/4x/8x next to SSAA on the GPU
+  renderers (`video.msaa`, `--msaa`); not drawn yet.
 - CD-DA playback (Play, Forward, Backward, autopause, report mode) and the
   full table of contents (GetTN/GetTD/GetlocP per track).
 - XA-ADPCM decoding (4/8-bit, mono/stereo, 37800/18900 Hz, file/channel

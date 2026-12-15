@@ -38,7 +38,7 @@ const char *nr_build_commit(void) { return NR_GIT_COMMIT; }
 
 static void build_header(void)
 {
-    char os[160];
+    char os[256];   /* uname fields are up to 65 bytes each */
 #ifdef _WIN32
     SYSTEM_INFO si;
     GetNativeSystemInfo(&si);

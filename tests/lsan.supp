@@ -1,0 +1,3 @@
+# LeakSanitizer suppressions for the CI sanitizer job.
+# fontconfig (loaded by the launcher text renderer) keeps process-wide caches.
+leak:libfontconfig.so

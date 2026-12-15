@@ -17,6 +17,15 @@ typedef enum {
 } nr_gfx_fx;
 typedef enum { GFX_TM_OFF = 0, GFX_TM_REINHARD, GFX_TM_ACES, GFX_TM_FILMIC, GFX_TM_COUNT } nr_gfx_tonemap;
 typedef enum { GFX_AR_4_3 = 0, GFX_AR_STRETCH, GFX_AR_16_9 } nr_gfx_aspect;
+/* Temporal upscalers (see render/upscale.h). Only the settings and the
+ * hardware checks exist today; no renderer runs an upscaler yet. */
+typedef enum { GFX_UPSCALER_OFF = 0, GFX_UPSCALER_DLSS, GFX_UPSCALER_FSR2, GFX_UPSCALER_FSR3, GFX_UPSCALER_FSR4, GFX_UPSCALER_COUNT } nr_gfx_upscaler;
+typedef enum {
+    GFX_UPSCALE_NATIVE = 0,   /* DLAA (DLSS) / Native AA (FSR 3, 4): full resolution, anti-aliasing only */
+    GFX_UPSCALE_QUALITY, GFX_UPSCALE_BALANCED, GFX_UPSCALE_PERFORMANCE, GFX_UPSCALE_ULTRA_PERFORMANCE, GFX_UPSCALE_COUNT
+} nr_gfx_upscale_mode;
+typedef enum { GFX_DLSS_MODEL_CNN = 0, GFX_DLSS_MODEL_TRANSFORMER, GFX_DLSS_MODEL_COUNT } nr_gfx_dlss_model;
+typedef enum { GFX_FG_OFF = 0, GFX_FG_2X, GFX_FG_3X, GFX_FG_4X, GFX_FG_COUNT } nr_gfx_frame_gen;
 
 typedef struct {
     int internal_scale;      /* 1..8: output resolution multiplier */
@@ -36,9 +45,37 @@ typedef struct {
     bool vsync;
     bool pgxp;               /* sub-pixel vertices + perspective-correct textures (experimental) */
     bool widescreen;         /* 16:9 projection hack (experimental, changes what the game computes) */
+    int msaa;                      /* 1 (off), 2, 4, 8: multisampling of polygon edges, GPU renderers (prepared) */
+    nr_gfx_upscaler upscaler;      /* DLSS / FSR 2 / FSR 3 / FSR 4 (prepared) */
+    nr_gfx_upscale_mode upscale_mode;
+    nr_gfx_dlss_model dlss_model;  /* CNN (DLSS 2/3) or transformer (DLSS 4) */
+    nr_gfx_frame_gen frame_gen;    /* frame generation of the upscaler: 2x, or 3x/4x (DLSS on RTX 50) */
+    int anisotropy;                /* 1 (off), 2, 4, 8, 16: anisotropic filtering of 3D textures, GPU renderers (prepared) */
+    bool cas;                      /* AMD FidelityFX CAS sharpening of the final picture (see render/cas.h) */
+    float cas_sharpness;           /* 0..1 */
+    bool fsr1;                     /* AMD FSR 1.0 window scaling (see render/fsr1.h); `scaling` is the fallback */
+    float fsr1_sharpness;          /* RCAS stops: 0 = sharpest .. 2 = softest */
 } nr_gfx_settings;
 
 void nr_gfx_defaults(nr_gfx_settings *s);
+
+/* MSAA (preparation): multisampled render targets smooth polygon edges, not
+ * textures; it combines with SSAA (`antialias`). Offered on the GPU renderers
+ * (OpenGL, Direct3D 9/10/11/12) up to 8x; the renderer will clamp to what the
+ * device reports when it is implemented. No renderer uses it yet. */
+int nr_gfx_msaa_max(const char *renderer);
+
+/* Anisotropic filtering (preparation). The PlayStation textures are decoded
+ * from VRAM (palette/CLUT) in the shader and filtered there, so the GPU's own
+ * anisotropic sampler cannot be used: it will be done in the shader with
+ * several bilinear taps along the axis of the footprint. It applies only to
+ * 3D polygons with bilinear texture filtering, on the GPU renderers, up to
+ * 16x. No renderer uses it yet. */
+int nr_gfx_aniso_max(const char *renderer);
+bool nr_gfx_aniso_backend_available(void);
+bool nr_gfx_aniso_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n);
+bool nr_gfx_msaa_backend_available(void);
+bool nr_gfx_msaa_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n);
 /* supersampling grid for an AA level: 1 (1x1), 2 (2x1), 4 (2x2), 8 (4x2), 16 (4x4) */
 void nr_gfx_aa_grid(int aa, int *ax, int *ay);
 /* Returns s, or a copy in *tmp reduced so that internal scale x AA grid fits

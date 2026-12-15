@@ -178,8 +178,10 @@ void mdec_reset(psx *p)
 static void push_out(psx_mdec *m, u32 v)
 {
     if (m->out_len >= m->out_cap) {
+        u32 *n = m->out_cap < 0x4000000u ? (u32 *)realloc(m->out, (size_t)m->out_cap * 2 * sizeof(u32)) : NULL;
+        if (!n) { NR_ERR("mdec", "output buffer full; decoded data dropped"); return; }
+        m->out = n;
         m->out_cap *= 2;
-        m->out = (u32 *)realloc(m->out, m->out_cap * sizeof(u32));
     }
     m->out[m->out_len++] = v;
 }
@@ -193,11 +195,17 @@ static void run_decode(psx *p)
     u32 pos = 0;
     m->out_len = m->out_pos = 0;
     if (nr_log_get_level() >= NR_LOG_TRACE) {
+        /* diagnostic dumps in the current folder: at most 1000 per run (the
+         * counter used to wrap and overwrite the first dumps of the run) */
         static int dumpn;
         char path[64];
-        snprintf(path, sizeof(path), "mdec_in_%03d.bin", dumpn++);
-        nr_write_file(path, m->in, m->in_len * 2);
-        NR_TRACE("mdec", "decode cmd=%08X depth=%u words=%u -> %s", m->cmd, depth, m->in_len / 2, path);
+        if (dumpn < 1000) {
+            snprintf(path, sizeof(path), "mdec_in_%03d.bin", dumpn++);
+            nr_write_file(path, m->in, m->in_len * 2);
+            NR_TRACE("mdec", "decode cmd=%08X depth=%u words=%u -> %s", m->cmd, depth, m->in_len / 2, path);
+        } else {
+            NR_TRACE("mdec", "decode cmd=%08X depth=%u words=%u (dump limit reached)", m->cmd, depth, m->in_len / 2);
+        }
     }
     while (pos < m->in_len) {
         /* skip padding */
@@ -280,8 +288,10 @@ static void accept_word(psx *p, u32 v)
     }
     if (m->state == 1) {
         if (m->in_len + 2 > m->in_cap) {
+            u16 *n = m->in_cap < 0x1000000u ? (u16 *)realloc(m->in, (size_t)m->in_cap * 2 * sizeof(u16)) : NULL;
+            if (!n) { NR_ERR("mdec", "input buffer full; command dropped"); m->state = 0; m->in_len = 0; return; }
+            m->in = n;
             m->in_cap *= 2;
-            m->in = (u16 *)realloc(m->in, m->in_cap * sizeof(u16));
         }
         m->in[m->in_len++] = (u16)v;
         m->in[m->in_len++] = (u16)(v >> 16);

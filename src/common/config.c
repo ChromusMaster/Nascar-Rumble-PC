@@ -127,7 +127,9 @@ nr_config *nr_config_load(const char *path)
             if (*section) ok = append(&key, section, strlen(section)) && append(&key, ".", 1);
             ok = ok && append(&key, k, strlen(k)) && config_set(c, key.data, v);
             free(key.data);
-            if (!ok) { free(txt); nr_config_free(c); return NULL; }
+            /* one bad entry (too long, out of memory) must not discard the
+             * whole configuration: skip it */
+            if (!ok) NR_WARN("config", "%s: entry ignored (too long or out of memory)", path);
         }
     }
     free(txt);
@@ -171,6 +173,42 @@ static bool valid_name(const char *s)
     return n && !isspace((unsigned char)s[0]) && !isspace((unsigned char)s[n-1]) && !strpbrk(s, "\r\n[]=;#");
 }
 
+/* What one line of the file is, relative to [section] key. */
+enum { LINE_OTHER, LINE_SECTION, LINE_KEY, LINE_ACTIVE_MATCH, LINE_COMMENT_MATCH };
+
+static int classify_line(char *scratch, const u8 *txt, size_t start, size_t content, const char *section, const char *key, bool *in_sec)
+{
+    char *t, *eq;
+    bool comment = false;
+    memcpy(scratch, txt+start, content);
+    scratch[content] = 0;
+    t = trim(scratch);
+    if (*t == '[') {
+        char *e = strchr(t, ']');
+        *in_sec = false;
+        if (e) { *e = 0; *in_sec = nr_strcasecmp(trim(t+1), section) == 0; }
+        return *in_sec ? LINE_SECTION : LINE_OTHER;
+    }
+    if (!*in_sec || !*t) return LINE_OTHER;
+    if (*t == ';' || *t == '#') { comment = true; t = trim(t+1); }
+    eq = strchr(t, '=');
+    if (!eq) return LINE_OTHER;
+    *eq = 0;
+    if (nr_strcasecmp(trim(t), key) == 0) return comment ? LINE_COMMENT_MATCH : LINE_ACTIVE_MATCH;
+    return comment ? LINE_OTHER : LINE_KEY;
+}
+
+/* values with outer spaces or quotes are written quoted, so that
+ * nr_config_load (which trims and removes one pair of quotes) reads them back */
+static bool append_value(config_buffer *b, const char *value)
+{
+    size_t n = strlen(value);
+    bool quote = n && (isspace((unsigned char)value[0]) || isspace((unsigned char)value[n-1]) || (value[0] == '"' && n >= 2 && value[n-1] == '"'));
+    if (quote && !append(b, "\"", 1)) return false;
+    if (!append(b, value, n)) return false;
+    return !quote || append(b, "\"", 1);
+}
+
 bool nr_config_update_file(const char *path, const char *fullkey, const char *value)
 {
     u8 *txt = NULL;
@@ -178,7 +216,7 @@ bool nr_config_update_file(const char *path, const char *fullkey, const char *va
     const char *dot, *key, *nl = "\n";
     config_buffer out = {0}, add = {0};
     size_t n, pos, insert = 0, nllen = 1;
-    bool in_sec = false, seen = false, done = false, ok = false;
+    bool in_sec = false, seen = false, done = false, ok = false, has_active = false;
     long count;
     if (!path || !fullkey || !value || strlen(fullkey) > CONFIG_KEY_LIMIT || strlen(value) > CONFIG_VALUE_LIMIT || strpbrk(value, "\r\n")) goto cleanup;
     dot = strchr(fullkey, '.');
@@ -201,39 +239,44 @@ bool nr_config_update_file(const char *path, const char *fullkey, const char *va
     }
     pos = n >= 3 && memcmp(txt, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
     if (pos && !append(&out, txt, pos)) goto cleanup;
+    /* pass 1: is the key already set (not commented out)? Then commented
+     * examples of it are left alone; otherwise the first one is reused. */
+    {
+        size_t q = pos;
+        bool sec = false;
+        while (q < n && !has_active) {
+            size_t start = q, end, content;
+            while (q < n && txt[q] != '\n') q++;
+            end = q < n ? ++q : q;
+            content = end-start;
+            while (content && (txt[start+content-1] == '\n' || txt[start+content-1] == '\r')) content--;
+            if (classify_line(scratch, txt, start, content, section, key, &sec) == LINE_ACTIVE_MATCH) has_active = true;
+        }
+    }
     while (pos < n) {
         size_t start = pos, end, content;
-        char *t, *eq;
-        bool replace = false;
+        int kind;
+        bool replace;
         while (pos < n && txt[pos] != '\n') pos++;
         end = pos < n ? ++pos : pos;
         content = end-start;
         while (content && (txt[start+content-1] == '\n' || txt[start+content-1] == '\r')) content--;
-        memcpy(scratch, txt+start, content);
-        scratch[content] = 0;
-        t = trim(scratch);
-        if (*t == '[') {
-            char *e = strchr(t, ']');
-            in_sec = false;
-            if (e) { *e = 0; in_sec = nr_strcasecmp(trim(t+1), section) == 0; }
-            if (in_sec) seen = true;
-        } else if (in_sec) {
-            char *k = t;
-            if (*k == ';' || *k == '#') k = trim(k+1);
-            eq = strchr(k, '=');
-            if (eq) { *eq = 0; replace = nr_strcasecmp(trim(k), key) == 0; }
-        }
+        kind = classify_line(scratch, txt, start, content, section, key, &in_sec);
+        if (kind == LINE_SECTION) seen = true;
+        replace = kind == LINE_ACTIVE_MATCH || (!has_active && !done && kind == LINE_COMMENT_MATCH);
         if (replace) {
-            if (!append(&out, key, strlen(key)) || !append(&out, " = ", 3) || !append(&out, value, strlen(value)) || !append(&out, txt+start+content, end-start-content)) goto cleanup;
+            if (!append(&out, key, strlen(key)) || !append(&out, " = ", 3) || !append_value(&out, value) || !append(&out, txt+start+content, end-start-content)) goto cleanup;
             done = true;
         } else if (!append(&out, txt+start, end-start)) goto cleanup;
-        if (in_sec) insert = out.len;
+        /* a new key goes after the last header/key line of the section, not
+         * after the comments and blank lines that introduce the next one */
+        if (in_sec && (kind == LINE_SECTION || kind == LINE_KEY || replace)) insert = out.len;
     }
     if (!done) {
         if (!seen) insert = out.len;
         if (insert && out.data[insert-1] != '\n' && !append(&add, nl, nllen)) goto cleanup;
         if (!seen && (!append(&add, "[", 1) || !append(&add, section, strlen(section)) || !append(&add, "]", 1) || !append(&add, nl, nllen))) goto cleanup;
-        if (!append(&add, key, strlen(key)) || !append(&add, " = ", 3) || !append(&add, value, strlen(value)) || !append(&add, nl, nllen)) goto cleanup;
+        if (!append(&add, key, strlen(key)) || !append(&add, " = ", 3) || !append_value(&add, value) || !append(&add, nl, nllen)) goto cleanup;
         {
             size_t old = out.len;
             if (!append(&out, add.data, add.len)) goto cleanup;

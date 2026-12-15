@@ -1,4 +1,5 @@
-/* Disc image access: CUE/BIN (raw 2352-byte sectors) and cooked ISO (2048).
+/* Disc image access: CUE/BIN (raw 2352-byte sectors, one or several files,
+ * data and CD audio tracks) and cooked ISO (2048).
  * LBA 0 is the first sector of track 1 (MSF 00:02:00). */
 #ifndef NR_DISC_H
 #define NR_DISC_H
@@ -28,7 +29,14 @@ const char *nr_disc_image_path(const nr_disc *d);
 u32 nr_disc_sector_count(const nr_disc *d);
 bool nr_disc_is_raw(const nr_disc *d);
 
-/* Reads a full 2352-byte sector (synthesized header for cooked images). */
+/* Table of contents: tracks are numbered from 1; lba is the track's INDEX 01. */
+int nr_disc_track_count(const nr_disc *d);
+bool nr_disc_track_info(const nr_disc *d, int number, u32 *lba, bool *audio);
+int nr_disc_track_at(const nr_disc *d, u32 lba);   /* track holding lba (1 if before track 2) */
+bool nr_disc_lba_is_audio(const nr_disc *d, u32 lba);
+
+/* Reads a full 2352-byte sector (synthesized header for cooked images; for
+ * an audio track: 588 stereo 16-bit samples). */
 bool nr_disc_read_raw(nr_disc *d, u32 lba, u8 out[NR_SECTOR_RAW]);
 /* Reads the 2048-byte user data area of a Mode1 / Mode2 Form1 sector. */
 bool nr_disc_read_data(nr_disc *d, u32 lba, u8 out[NR_SECTOR_DATA]);

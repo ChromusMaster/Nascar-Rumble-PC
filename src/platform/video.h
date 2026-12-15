@@ -41,6 +41,9 @@ struct nr_vbackend {
     bool capture_next;
     u32 *cap_px;
     int cap_w, cap_h;
+    /* set by present() when the GPU device was lost or removed (driver
+     * update/crash, GPU reset): the frontend then recreates the renderer */
+    bool device_lost;
     /* window: platform handle (HWND for Direct3D, SDL_Window* for OpenGL and software) */
     bool (*init)(nr_vbackend *b, void *window, const nr_gfx_settings *s, char *err, size_t errlen);
     /* settings changed; returns false if they cannot be applied (kept old) */

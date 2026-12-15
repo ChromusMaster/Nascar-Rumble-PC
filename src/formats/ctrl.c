@@ -36,14 +36,15 @@ void nr_ctrl_dump(const u8 *d, u32 len, FILE *out)
             sz = to_boundary < 8 ? to_boundary : (off + 8 <= len ? nr_rd32(d + off + 4) : 4);
             if (sz != to_boundary) {
                 fprintf(out, "%08X FILL with unexpected size (%X, expected %X)\n", off, sz, to_boundary);
-                if (sz < 4 || off + sz > len) break;
+                if (sz < 4 || sz > len - off) break;   /* (off + sz could wrap) */
             }
+            if (sz > len - off) break;
             off += sz;
             continue;
         }
         if (off + 8 > len) break;
         sz = nr_rd32(d + off + 4);
-        if (sz < 8 || off + sz > len) { fprintf(out, "%08X invalid chunk '%s' size %X\n", off, tag, sz); break; }
+        if (sz < 8 || sz > len - off) { fprintf(out, "%08X invalid chunk '%s' size %X\n", off, tag, sz); break; }
         if (strcmp(tag, "CTRL") == 0) {
             groups++;
             fprintf(out, "%08X CTRL group #%u: group size=%X (fields %08X %08X %08X)\n", off, groups,
@@ -92,13 +93,13 @@ u8 *nr_ctrl_extract(const u8 *d, u32 len, const char *type, int nth, u32 *out_si
         if (strcmp(tag, "FILL") == 0) {
             u32 tb = 0x6000 - (off % 0x6000);
             sz = tb < 8 ? tb : (off + 8 <= len ? nr_rd32(d + off + 4) : 4);
-            if (sz < 4 || off + sz > len) break;
+            if (sz < 4 || sz > len - off) break;
             off += sz;
             continue;
         }
         if (off + 8 > len) break;
         sz = nr_rd32(d + off + 4);
-        if (sz < 8 || off + sz > len) break;
+        if (sz < 8 || sz > len - off) break;
         if (strcmp(tag, "SHOC") == 0 && sz >= 0x14) {
             fourcc(d + off + 0x10, sub);
             if (strcmp(sub, "SHDR") == 0 && sz >= 0x24) {
@@ -107,7 +108,9 @@ u8 *nr_ctrl_extract(const u8 *d, u32 len, const char *type, int nth, u32 *out_si
                 if (strcmp(typ, type) == 0 && ++idx == nth) {
                     want = true;
                     res_size = nr_rd32(d + off + 0x20);
-                    buf = (u8 *)calloc(1, res_size + 1);
+                    /* a resource cannot hold more data than the file */
+                    if (res_size > len) return NULL;
+                    buf = (u8 *)calloc(1, (size_t)res_size + 1);
                     if (!buf) return NULL;
                     got = 0;
                 }

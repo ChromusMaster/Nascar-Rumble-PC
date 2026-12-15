@@ -35,14 +35,15 @@ static int walk(const u8 *d, u32 len, swvr_cb cb, void *user, FILE *log)
         fourcc(d + off, tag);
         if (strcmp(tag, "FILL") == 0) {
             u32 tb = 0x6000 - (off % 0x6000);
+            if (tb >= 8 && len - off < 8) break;
             sz = tb < 8 ? tb : nr_rd32(d + off + 4);
-            if (sz < 4 || off + sz > len) break;
+            if (sz < 4 || sz > len - off) break;   /* (off + sz could wrap) */
             off += sz;
             continue;
         }
         if (off + 8 > len) break;
         sz = nr_rd32(d + off + 4);
-        if (sz < 8 || off + sz > len) { if (log) fprintf(log, "%08X invalid chunk '%s'\n", off, tag); return 1; }
+        if (sz < 8 || sz > len - off) { if (log) fprintf(log, "%08X invalid chunk '%s'\n", off, tag); return 1; }
         if (strcmp(tag, "SWVR") == 0) {
             u32 k;
             memset(name, 0, sizeof(name));
@@ -58,8 +59,8 @@ static void dump_cb(void *user, const char *stream, const char *tag, const u8 *c
 {
     FILE *out = (FILE *)user;
     if (strcmp(tag, "SWVR") == 0) fprintf(out, "SWVR  %s\n", stream);
-    else if (strcmp(tag, "VAGB") == 0) fprintf(out, "  VAGB mono  %6u bytes ADPCM (%u samples)\n", sz - 0x18, (sz - 0x18) / 16 * 28);
-    else if (strcmp(tag, "VAGM") == 0)
+    else if (strcmp(tag, "VAGB") == 0 && sz >= 0x18) fprintf(out, "  VAGB mono  %6u bytes ADPCM (%u samples)\n", sz - 0x18, (sz - 0x18) / 16 * 28);
+    else if (strcmp(tag, "VAGM") == 0 && sz >= 0x1C)
         fprintf(out, "  VAGM block %u/%u, %u bytes per channel\n", nr_rd16(c + 0x16) + 1, nr_rd16(c + 0x14), nr_rd32(c + 0x18));
     else fprintf(out, "  %-4s %u bytes\n", tag, sz);
 }
@@ -95,9 +96,13 @@ static void wav_cb(void *user, const char *stream, const char *tag, const u8 *c,
             w->frames += 28;
         }
     } else if (strcmp(tag, "VAGM") == 0) {
-        u32 per = nr_rd32(c + 0x18);
-        const u8 *l = c + 0x1C, *r = c + 0x1C + per;
-        if (0x1C + per * 2 > sz) return;
+        u32 per;
+        const u8 *l, *r;
+        if (sz < 0x1C) return;
+        per = nr_rd32(c + 0x18);
+        if (per > (sz - 0x1C) / 2) return;      /* (0x1C + per * 2 could wrap) */
+        l = c + 0x1C;
+        r = c + 0x1C + per;
         for (i = 0; i + 16 <= per; i += 16) {
             int k;
             s16 st[56];
@@ -125,9 +130,11 @@ int nr_swvr_to_wav(const u8 *data, u32 len, const char *wav_path, FILE *log)
     nr_wr32(h + 16, 16); nr_wr16(h + 20, 1); nr_wr16(h + 22, 2); nr_wr32(h + 24, rate);
     nr_wr32(h + 28, rate * 4); nr_wr16(h + 32, 4); nr_wr16(h + 34, 16);
     memcpy(h + 36, "data", 4); nr_wr32(h + 40, w.frames * 4);
-    fseek(w.f, 0, SEEK_SET);
-    fwrite(h, 1, 44, w.f);
-    fclose(w.f);
+    {
+        bool ok = fseek(w.f, 0, SEEK_SET) == 0 && fwrite(h, 1, 44, w.f) == 44 && !ferror(w.f);
+        if (fclose(w.f) != 0) ok = false;
+        if (!ok) { if (log) fprintf(log, "ERROR: could not write %s\n", wav_path); return 1; }
+    }
     if (log) fprintf(log, "%u stereo samples written to %s (%u Hz)\n", w.frames, wav_path, rate);
     return 0;
 }

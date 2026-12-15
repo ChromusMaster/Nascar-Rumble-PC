@@ -8,19 +8,20 @@
 
 static void be32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
 
-static void chunk(FILE *f, const char *type, const u8 *data, u32 len)
+static bool chunk(FILE *f, const char *type, const u8 *data, u32 len)
 {
     u8 hdr[8];
     u32 crc;
+    bool ok;
     be32(hdr, len);
     memcpy(hdr + 4, type, 4);
-    fwrite(hdr, 1, 8, f);
-    if (len) fwrite(data, 1, len, f);
+    ok = fwrite(hdr, 1, 8, f) == 8;
+    if (len) ok = ok && fwrite(data, 1, len, f) == len;
     crc = nr_crc32(0, hdr + 4, 4);
     /* continue CRC over data: nr_crc32 supports chaining */
     crc = nr_crc32(crc, data, len);
     be32(hdr, crc);
-    fwrite(hdr, 1, 4, f);
+    return ok && fwrite(hdr, 1, 4, f) == 4;
 }
 
 static u32 adler32(const u8 *d, size_t n)
@@ -34,11 +35,15 @@ static u32 adler32(const u8 *d, size_t n)
 bool nr_write_png(const char *path, const u32 *rgba, int w, int h)
 {
     FILE *f;
-    size_t raw_len = (size_t)h * ((size_t)w * 3 + 1), i, pos = 0, zlen;
+    size_t raw_len, i, pos = 0, zlen;
     u8 *raw, *z;
     u8 ihdr[13];
     int x, y;
+    bool ok;
     static const u8 sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+    /* stored deflate: keep the image well below 4 GiB (IDAT length is 32-bit) */
+    if (!path || !rgba || w <= 0 || h <= 0 || w > 16384 || h > 16384) return false;
+    raw_len = (size_t)h * ((size_t)w * 3 + 1);
     raw = (u8 *)malloc(raw_len);
     if (!raw) return false;
     for (y = 0; y < h; y++) {
@@ -65,14 +70,15 @@ bool nr_write_png(const char *path, const u32 *rgba, int w, int h)
     pos += 4;
     f = nr_fopen(path, "wb");
     if (!f) { free(raw); free(z); return false; }
-    fwrite(sig, 1, 8, f);
+    ok = fwrite(sig, 1, 8, f) == 8;
     be32(ihdr, (u32)w); be32(ihdr + 4, (u32)h);
     ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-    chunk(f, "IHDR", ihdr, 13);
-    chunk(f, "IDAT", z, (u32)pos);
-    chunk(f, "IEND", NULL, 0);
-    fclose(f);
+    ok = ok && chunk(f, "IHDR", ihdr, 13);
+    ok = ok && chunk(f, "IDAT", z, (u32)pos);
+    ok = ok && chunk(f, "IEND", NULL, 0);
+    if (fclose(f) != 0) ok = false;
     free(raw);
     free(z);
-    return true;
+    if (!ok) nr_remove(path);
+    return ok;
 }

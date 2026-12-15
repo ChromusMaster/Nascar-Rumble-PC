@@ -1,10 +1,10 @@
 # Code reference
 
-This document describes public functions, types and constants. The source
-files carry no comments; rationale and hardware notes live here and in the
-documents referenced from each entry. Entries were added starting with 0.0.4-alpha01;
-APIs older than that are described in ARCHITECTURE.md, GRAPHICS.md and
-NATIVE.md until they are moved here.
+This document describes public functions, types and constants. Short
+comments in the sources explain local decisions; rationale and hardware notes
+live here and in the documents referenced from each entry. Entries were added
+starting with 0.0.4-alpha01; APIs older than that are described in
+ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 ## render/gfx.h — picture enhancement settings
 
@@ -151,3 +151,187 @@ NATIVE.md until they are moved here.
 
 - Purpose: name of the physical device behind an opened audio stream (SDL3);
   "system default" with SDL2. Logged when audio starts.
+
+## common/common.h — files
+
+### `long nr_read_file_under(const char *base, const char *rel, u8 **out, size_t limit)`
+
+- Purpose: reads `base/rel` only if `rel` passes `nr_safe_relative_path`, with
+  no window between the check and the read.
+- POSIX: each component is opened with `openat(O_NOFOLLOW)` from the previous
+  directory descriptor; the last one must be a regular file (FIFOs are
+  opened non-blocking and refused). Windows: the file is opened first without
+  `FILE_SHARE_DELETE` and without following reparse points, then the path is
+  checked while it cannot be renamed.
+- Output: size and a malloc'd buffer (NUL-terminated), or -1 (`errno` set).
+- Used by: mod files and `text.txt` (`mods.c`), launcher catalogs (`l10n.c`).
+
+### `long long nr_file_size(const char *path)` / `long long nr_file_size_fp(FILE *f)`
+
+- Purpose: 64-bit file size (`_ftelli64` / `ftello`); the stream is rewound.
+- Output: -1 when the file is missing or cannot be read.
+
+### `bool nr_rename_noreplace(const char *from, const char *to)` / `bool nr_remove(const char *path)`
+
+- Purpose: UTF-8 rename that never replaces an existing file, and UTF-8
+  remove. Used for memory-card backups and the previous `nrengine.log.1`.
+
+### `int nr_log_error_count(void)`, `nr_log_ring_count`, `nr_log_ring_line`
+
+- Purpose: number of errors logged, and the last 64 log lines (cut to 200
+  characters) for crash reports.
+
+## common/crash.h — crash and error reports
+
+### `void nr_crash_init(const char *program, const char *report_dir)`
+
+- Purpose: installs the crash handler (Windows unhandled-exception filter;
+  POSIX SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT) and prepares the report header.
+- Effect on a crash: writes `<program>-crash-<date>.txt` in `report_dir`
+  (version, commit, system, cause, last log lines, how to report) and, on
+  Windows, shows a message box; then the process ends as before.
+- Call it first in every program (`nrengine`, `nrlauncher`,
+  `nrengine_headless`).
+
+### `const char *nr_issues_url(void)` / `const char *nr_build_commit(void)`
+
+- Purpose: the report address and commit fixed at configure time (CMake
+  `NR_ISSUES_URL` or `git remote get-url origin`, `git rev-parse`).
+
+### `bool nr_crash_write_report(const char *path, const char *cause)`
+
+- Purpose: writes a report with the given cause (used by the handler and by
+  `tests/test_regressions.c`).
+
+### `void nr_crash_note_errors(void)`
+
+- Purpose: when errors were logged, appends the reporting instructions to the
+  log. Called by `nr_app_shutdown`.
+
+## disc/disc.h — table of contents
+
+### `int nr_disc_track_count(const nr_disc *d)` / `bool nr_disc_track_info(const nr_disc *d, int number, u32 *lba, bool *audio)`
+
+- Purpose: tracks of the image (numbered from 1); `lba` is the track's
+  INDEX 01. A `.bin`/`.iso` without a CUE has one data track.
+
+### `int nr_disc_track_at(const nr_disc *d, u32 lba)` / `bool nr_disc_lba_is_audio(const nr_disc *d, u32 lba)`
+
+- Purpose: the track holding a sector, and whether it is CD audio (a
+  `PREGAP` belongs to the track that follows).
+
+## psx/psx.h — CD audio and snapshots
+
+### `void cdrom_audio_pop(psx *p, s16 *l, s16 *r)`
+
+- Purpose: next CD audio frame (CD-DA or XA, 44100 Hz) after the drive's
+  volume matrix and mute; 0 when the FIFO is empty. Called by the SPU once per
+  sample; mixed when SPUCNT bit 0 is set (bit 2: also into the reverb).
+
+### `int cdrom_xa_decode(const u8 *raw, s32 old[2], s32 older[2], s16 *out, bool *stereo, u32 *rate)`
+
+- Purpose: decodes the 18 sound groups of one XA-ADPCM sector (4 or 8 bits,
+  mono or stereo, filters 0–3, shift 13–15 treated as 9) into samples
+  (interleaved L/R in stereo). Returns samples per channel; `rate` is 37800
+  or 18900. Reference: psx-spx "CDROM XA Audio ADPCM Compression".
+
+### `bool spu_state_ext_valid(const void *blob)` / `bool hle_state_blob_valid(const void *blob)`
+
+- Purpose: snapshot checks for the SPU extension and the HLE kernel blobs;
+  `psx_state_load` also checks every count/index of the machine state before
+  changing anything.
+
+### `void timers_vblank_sync(psx *p)` / `void timers_vblank(psx *p, bool start)`
+
+- Purpose: timer 1 at a vblank edge: count with the old gate state first,
+  then reset/reschedule with the new one (`gpu.c`).
+
+## platform/video.h — backend interface
+
+### `bool device_lost` (in `nr_vbackend`)
+
+- Set by `present()` when Direct3D reports the device lost/removed/hung; the
+  frontend shuts the renderer down and opens it again (or the next one that
+  works).
+
+## render/gpucaps.h — GPU identification
+
+### `void nr_gpu_detect(u32 vendor_id, const char *gpu_name, nr_gpu_caps *out)`
+
+- Purpose: NVIDIA RTX series (20/30/40/50, with GeForce, TITAN, Quadro RTX,
+  RTX A, Ada Generation and RTX PRO Blackwell names) and AMD RDNA 4 (Radeon
+  RX 9000, Radeon AI PRO R9000) from the PCI vendor and the adapter name.
+- Tests: `test_upscale` in `tests/test_regressions.c`.
+
+## render/upscale.h — temporal upscalers and frame generation (preparation)
+
+### `bool nr_upscaler_gpu_ok(...)`, `bool nr_upscaler_renderer_ok(...)`, `bool nr_upscale_mode_ok(...)`, `nr_gfx_frame_gen nr_frame_gen_max(...)`
+
+- Purpose: the rules of the table in GRAPHICS.md (DLSS: RTX, Direct3D 11/12;
+  FSR 2/3: any GPU, Direct3D 12; FSR 4: RDNA 4, Direct3D 12; no Native AA for
+  FSR 2; frame generation only with Direct3D 12).
+
+### `void nr_upscale_input_size(nr_gfx_upscaler u, nr_gfx_upscale_mode m, int out_w, int out_h, int *in_w, int *in_h)`
+
+- Purpose: render size per mode, with each SDK's published ratios.
+
+### `bool nr_upscale_sanitize(nr_gfx_settings *s, const nr_gpu_caps *gpu, const char *renderer, char *why, size_t n)`
+
+- Purpose: lowers upscaler, mode, model and frame generation to what the GPU,
+  renderer and build support; used by the engine at start.
+
+### `bool nr_upscaler_backend_available(nr_gfx_upscaler u)` / `const char *nr_upscaler_backend_note(nr_gfx_upscaler u)`
+
+- Purpose: whether a renderer runs the upscaler (false until integrated) and
+  why not.
+
+## render/gfx.h — MSAA (preparation)
+
+### `int nr_gfx_msaa_max(const char *renderer)` / `bool nr_gfx_msaa_sanitize(...)` / `bool nr_gfx_msaa_backend_available(void)`
+
+- Purpose: MSAA 2/4/8 on the GPU renderers (none on software); turned off
+  while no renderer implements it.
+
+## render/gfx.h — anisotropic filtering (preparation)
+
+### `int nr_gfx_aniso_max(const char *renderer)` / `bool nr_gfx_aniso_sanitize(...)` / `bool nr_gfx_aniso_backend_available(void)`
+
+- Purpose: 2/4/8/16x on the GPU renderers, only with bilinear texture
+  filtering; turned off while no renderer implements it.
+
+## render/cas.h — AMD FidelityFX CAS (preparation)
+
+### `bool nr_cas_renderer_ok(const char *renderer)` / `float nr_cas_clamp_sharpness(float s)` / `bool nr_cas_sanitize(...)`
+
+- Purpose: CAS on OpenGL and Direct3D 9/10/11/12; strength 0..1; off with
+  FSR 1.0 (RCAS already sharpens) and while no renderer implements it.
+
+## platform/sysinfo.h
+
+- `gpu_vendor_id`, `gpu_device_id`: PCI IDs of the adapter (DXGI on Windows,
+  `/sys/class/drm` on Linux; the model of an NVIDIA GPU on Linux comes from
+  `/proc/driver/nvidia`).
+
+## render/fsr1.h — AMD FSR 1.0 window scaling (preparation)
+
+### `bool nr_fsr1_renderer_ok(const char *renderer)`
+
+- Purpose: FSR 1.0 is offered with OpenGL, Direct3D 10/11/12 and `auto`;
+  not with Direct3D 9 or the software renderer.
+
+### `bool nr_fsr1_applies(int in_w, int in_h, int out_w, int out_h)`
+
+- Purpose: FSR only upscales: true when the destination is larger on at
+  least one axis and smaller on none.
+
+### `float nr_fsr1_clamp_sharpness(float stops)` / `bool nr_fsr1_sanitize(nr_gfx_settings *s, const char *renderer, bool backend, char *why, size_t n)`
+
+- Purpose: RCAS sharpness kept within 0 (sharpest) … 2; FSR turned off when
+  the renderer or the build cannot run it (`why` says which). Used by the
+  engine at start.
+
+### `bool nr_fsr1_backend_available(void)` / `const char *nr_fsr1_backend_note(void)`
+
+- Purpose: whether a renderer runs the FSR passes (false until implemented)
+  and why not.
+

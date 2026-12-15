@@ -38,7 +38,7 @@ set "NR_BUILD=%NR_ROOT%\build-sdl%NR_SDL_MAJOR%-%NR_STYLE%"
 echo == SDL%NR_SDL_MAJOR% package: %NR_SDL_DIR%
 if "%NR_STYLE%"=="mingw" goto mingw
 echo == configuring for Visual Studio x64
-cmake -S "%NR_ROOT%" -B "%NR_BUILD%" -A x64 -DNR_BUILD_SDL=ON -DNR_REQUIRE_SDL=ON -DNR_SDL_VERSION=%NR_SDL_MAJOR% "-DSDL%NR_SDL_MAJOR%_DIR=%NR_SDL_DIR%"
+cmake -S "%NR_ROOT%" -B "%NR_BUILD%" -A x64 -DNR_WERROR=ON -DNR_BUILD_SDL=ON -DNR_REQUIRE_SDL=ON -DNR_SDL_VERSION=%NR_SDL_MAJOR% "-DSDL%NR_SDL_MAJOR%_DIR=%NR_SDL_DIR%"
 goto build
 :mingw
 where gcc >nul 2>nul
@@ -47,7 +47,7 @@ if errorlevel 1 (
   exit /b 1
 )
 echo == configuring for MinGW x64
-cmake -S "%NR_ROOT%" -B "%NR_BUILD%" -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=%NR_TYPE% -DNR_BUILD_SDL=ON -DNR_REQUIRE_SDL=ON -DNR_SDL_VERSION=%NR_SDL_MAJOR% "-DSDL%NR_SDL_MAJOR%_DIR=%NR_SDL_DIR%"
+cmake -S "%NR_ROOT%" -B "%NR_BUILD%" -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=%NR_TYPE% -DNR_WERROR=ON -DNR_BUILD_SDL=ON -DNR_REQUIRE_SDL=ON -DNR_SDL_VERSION=%NR_SDL_MAJOR% "-DSDL%NR_SDL_MAJOR%_DIR=%NR_SDL_DIR%"
 :build
 if errorlevel 1 exit /b 1
 cmake --build "%NR_BUILD%" --config %NR_TYPE% --parallel

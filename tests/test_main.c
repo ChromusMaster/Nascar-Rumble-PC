@@ -433,10 +433,18 @@ static void test_disc(void)
     nr_write_file("nrtest.cue", "FILE \"missing.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n", 70);
     d = nr_disc_open("nrtest.cue", err, sizeof(err));
     CHECK(d == NULL && strstr(err, "BIN that does not exist") != NULL);
-    nr_write_file("nrtest2.cue", "FILE \"x.bin\" BINARY\n  TRACK 01 AUDIO\n", 38);
+    /* audio tracks are supported, but track 1 must hold the data */
+    {
+        static u8 audio[2352 * 32];
+        nr_write_file("x.bin", audio, sizeof(audio));
+    }
+    nr_write_file("nrtest2.cue", "FILE \"x.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n", 59);
+    d = nr_disc_open("nrtest2.cue", err, sizeof(err));
+    CHECK(d == NULL && strstr(err, "must be a data track") != NULL);
+    nr_write_file("nrtest2.cue", "FILE \"x.bin\" BINARY\n  TRACK 01 CDG\n    INDEX 01 00:00:00\n", 57);
     d = nr_disc_open("nrtest2.cue", err, sizeof(err));
     CHECK(d == NULL && strstr(err, "not supported") != NULL);
-    remove("nrtest.iso"); remove("nrtest.cue"); remove("nrtest2.cue");
+    remove("nrtest.iso"); remove("nrtest.cue"); remove("nrtest2.cue"); remove("x.bin");
 }
 
 /* ---------------------------------------------------------------- misc */

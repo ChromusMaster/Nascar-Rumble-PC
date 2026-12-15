@@ -10,9 +10,13 @@
 #include "../app/app.h"
 #include "../common/paths.h"
 #include "../common/proc.h"
+#include "../common/crash.h"
 #include "../disc/discsel.h"
 #include "../input/input.h"
 #include "../render/postfx.h"
+#include "../render/upscale.h"
+#include "../render/fsr1.h"
+#include "../render/cas.h"
 #include "../platform/sysinfo.h"
 
 #include "../platform/nr_sdl.h"
@@ -106,6 +110,8 @@ static void settings_load(settings *s)
 static const char *const k_scal[] = { "integer", "nearest", "bilinear", "sharp" };
 static const char *const k_ar[] = { "4:3", "stretch", "16:9" };
 
+static bool g_put_ok;   /* false once one setting could not be written */
+
 static void put(const settings *s, const char *key, const char *fmt, ...)
 {
     char b[1100];
@@ -113,13 +119,14 @@ static void put(const settings *s, const char *key, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(b, sizeof(b), fmt, ap);
     va_end(ap);
-    nr_config_update_file(s->ini, key, b);
+    if (!nr_config_update_file(s->ini, key, b)) g_put_ok = false;
 }
 
-static void settings_save(const settings *s)
+static bool settings_save(const settings *s)
 {
     const nr_options *o = &s->o;
     const nr_gfx_settings *g = &o->gfx;
+    g_put_ok = true;
     put(s, "game.disc", "%s", o->cfg_disc);
     put(s, "game.disc_image", "%s", o->cfg_disc_image);
     put(s, "game.language", "%s", o->language);
@@ -137,7 +144,8 @@ static void settings_save(const settings *s)
     put(s, "video.true_color", "%d", g->true_color ? 1 : 0);
     put(s, "video.dithering", "%d", g->dithering ? 1 : 0);
     put(s, "video.texture_filter", "%d", g->texture_filter);
-    put(s, "video.scaling", "%s", k_scal[g->scaling & 3]);
+    put(s, "video.scaling", "%s", g->fsr1 ? "fsr1" : k_scal[g->scaling & 3]);
+    put(s, "video.fsr1_sharpness", "%.2f", (double)g->fsr1_sharpness);
     put(s, "video.aspect", "%s", k_ar[g->aspect % 3]);
     put(s, "video.post_fx", "%s", nr_gfx_fx_name(g->post_fx));
     put(s, "video.post_fx_strength", "%.2f", (double)g->post_fx_strength);
@@ -148,6 +156,14 @@ static void settings_save(const settings *s)
     put(s, "video.gamma", "%.2f", (double)g->gamma);
     put(s, "video.pgxp", "%d", g->pgxp ? 1 : 0);
     put(s, "video.widescreen", "%d", g->widescreen ? 1 : 0);
+    put(s, "video.msaa", "%d", g->msaa);
+    put(s, "video.anisotropy", "%d", g->anisotropy);
+    put(s, "video.cas", "%d", g->cas ? 1 : 0);
+    put(s, "video.cas_sharpness", "%.2f", (double)g->cas_sharpness);
+    put(s, "video.upscaler", "%s", nr_upscaler_name(g->upscaler));
+    put(s, "video.upscale_mode", "%s", nr_upscale_mode_name(g->upscale_mode));
+    put(s, "video.dlss_model", "%s", nr_dlss_model_name(g->dlss_model));
+    put(s, "video.frame_gen", "%s", nr_frame_gen_name(g->frame_gen));
     put(s, "input.port2", "%d", o->pad2 ? 1 : 0);
     nr_port_config_save(&s->port[0], s->ini, 0);
     nr_port_config_save(&s->port[1], s->ini, 1);
@@ -158,6 +174,7 @@ static void settings_save(const settings *s)
     put(s, "engine.threads", "%d", o->threads);
     put(s, "debug.log_level", "%d", o->log_level);
     put(s, "launcher.language", "%s", l10n_get(l10n_current())->code);
+    return g_put_ok;
 }
 
 /* ------------------------------------------------------------ helpers */
@@ -436,11 +453,13 @@ static void tab_general(launcher *L)
     }
 }
 
+static void upscaler_rows(launcher *L);
+
 static void tab_graphics(launcher *L)
 {
     nr_options *o = &L->st.o;
     nr_gfx_settings *g = &o->gfx;
-    int i, c, limit;
+    int i, c, limit, next_row;
     {
 #ifdef _WIN32
         static const char *const ids[] = { "auto", "opengl", "d3d9", "d3d10", "d3d11", "d3d12", "software" };
@@ -489,20 +508,46 @@ static void tab_graphics(launcher *L)
         g->antialias = aa[combo_row(L, COL1, 3, T(S_AA), T(S_H_AA), items, naa, c)];
     }
     {
+        /* MSAA next to SSAA (they combine); GPU renderers only. Not drawn yet. */
+        static char help[640];
+        static const int ms[4] = { 1, 2, 4, 8 };
+        const char *items[4];
+        int n = 1, max = nr_gfx_msaa_max(o->renderer);
+        items[0] = T(S_OFF);
+        for (i = 1; i < 4; i++) if (ms[i] <= max) { items[n] = i == 1 ? "2x" : i == 2 ? "4x" : "8x"; n++; }
+        snprintf(help, sizeof(help), "%s %s", T(S_H_MSAA), max <= 1 ? T(S_MSAA_NEEDS_GPU) : nr_gfx_msaa_backend_available() ? "" : T(S_UP_NOT_ACTIVE));
+        c = 0;
+        for (i = 0; i < n; i++) if (ms[i] <= g->msaa) c = i;
+        g->msaa = ms[combo_row(L, COL1, 4, T(S_MSAA), help, items, n, c)];
+    }
+    {
         const char *items[2];
         items[0] = T(S_COLOR_15); items[1] = T(S_COLOR_24);
-        g->true_color = combo_row(L, COL1, 4, T(S_COLOR), T(S_H_COLOR), items, 2, g->true_color ? 1 : 0) == 1;
+        g->true_color = combo_row(L, COL1, 5, T(S_COLOR), T(S_H_COLOR), items, 2, g->true_color ? 1 : 0) == 1;
     }
-    g->dithering = toggle_row(L, COL1, 5, T(S_DITHER), T(S_H_DITHER), g->dithering);
+    g->dithering = toggle_row(L, COL1, 6, T(S_DITHER), T(S_H_DITHER), g->dithering);
     {
         const char *items[3];
         items[0] = T(S_FILTER_NEAREST); items[1] = T(S_FILTER_3D); items[2] = T(S_FILTER_ALL);
         g->texture_filter = combo_row(L, COL2, 0, T(S_TEXFILTER), T(S_H_TEXFILTER), items, 3, g->texture_filter);
     }
     {
-        const char *items[4];
+        /* AMD FSR 1.0 is offered as a fifth scaling filter on the renderers
+         * that can run it (any GPU); the bilinear filter is kept as its
+         * fallback while FSR is not implemented */
+        static char help[768];
+        const char *items[5];
+        bool fsr_ok = nr_fsr1_renderer_ok(o->renderer);
+        int n = 4, cur;
         items[0] = T(S_SCALE_INTEGER); items[1] = T(S_SCALE_NEAREST); items[2] = T(S_SCALE_BILINEAR); items[3] = T(S_SCALE_SHARP);
-        g->scaling = (nr_gfx_scaling)combo_row(L, COL2, 1, T(S_SCALING), T(S_H_SCALING), items, 4, (int)g->scaling);
+        if (fsr_ok) items[n++] = "AMD FSR 1.0";
+        if (!fsr_ok) g->fsr1 = false;
+        snprintf(help, sizeof(help), "%s%s%s%s%s", T(S_H_SCALING), fsr_ok ? " " : "", fsr_ok ? T(S_H_FSR) : "",
+                 g->fsr1 && !nr_fsr1_backend_available() ? " " : "", g->fsr1 && !nr_fsr1_backend_available() ? T(S_FSR_NOT_ACTIVE) : "");
+        cur = g->fsr1 ? 4 : (int)g->scaling;
+        cur = combo_row(L, COL2, 1, T(S_SCALING), help, items, n, cur);
+        g->fsr1 = cur == 4;
+        g->scaling = g->fsr1 ? GFX_SCALE_BILINEAR : (nr_gfx_scaling)cur;
     }
     {
         const char *items[3];
@@ -514,6 +559,105 @@ static void tab_graphics(launcher *L)
         bool w = toggle_row(L, COL2, 4, T(S_WIDESCREEN), T(S_H_WIDESCREEN), g->widescreen);
         if (w && !g->widescreen) g->aspect = GFX_AR_16_9;
         g->widescreen = w;
+    }
+    upscaler_rows(L);
+    {
+        /* anisotropic filtering: GPU renderers, 3D textures with bilinear filtering */
+        int amax = nr_gfx_aniso_max(o->renderer);
+        next_row = 7;
+        if (amax > 1 && g->texture_filter >= 1) {
+            static char help[640];
+            static const int an[5] = { 1, 2, 4, 8, 16 };
+            const char *items[5];
+            items[0] = T(S_OFF); items[1] = "2x"; items[2] = "4x"; items[3] = "8x"; items[4] = "16x";
+            c = 0;
+            for (i = 0; i < 5; i++) if (an[i] <= g->anisotropy) c = i;
+            snprintf(help, sizeof(help), "%s %s", T(S_H_ANISO), nr_gfx_aniso_backend_available() ? "" : T(S_UP_NOT_ACTIVE));
+            g->anisotropy = an[combo_row(L, COL1, 7, T(S_ANISO), help, items, 5, c)];
+            next_row = 8;
+        }
+    }
+    if (g->fsr1) {
+        /* RCAS stops, below the colour rows */
+        static const float stops[5] = { 0.0f, 0.2f, 0.5f, 1.0f, 2.0f };
+        static char help[640];
+        char lab[5][48];
+        const char *items[5];
+        int k;
+        c = 1;
+        snprintf(lab[0], sizeof(lab[0]), "0.0 (%s)", T(S_FSR_SHARPEST));
+        snprintf(lab[1], sizeof(lab[1]), "0.2 (%s)", T(S_FSR_DEFAULT));
+        snprintf(lab[2], sizeof(lab[2]), "0.5");
+        snprintf(lab[3], sizeof(lab[3]), "1.0");
+        snprintf(lab[4], sizeof(lab[4]), "2.0 (%s)", T(S_FSR_SOFTEST));
+        for (k = 0; k < 5; k++) { items[k] = lab[k]; if (g->fsr1_sharpness >= stops[k] - 0.01f) c = k; }
+        snprintf(help, sizeof(help), "%s %s", T(S_H_FSR_SHARPNESS), nr_fsr1_backend_available() ? "" : T(S_FSR_NOT_ACTIVE));
+        g->fsr1_sharpness = stops[combo_row(L, COL1, next_row, T(S_FSR_SHARPNESS), help, items, 5, c)];
+    }
+}
+
+/* Upscaler rows: one list with only the upscalers this GPU and the chosen
+ * renderer support (DLSS, FSR 2, FSR 3, FSR 4), then the mode, the frame
+ * generation (only when available) and the DLSS model (only for DLSS). No
+ * renderer runs them yet (see render/upscale.h). */
+static void upscaler_rows(launcher *L)
+{
+    nr_options *o = &L->st.o;
+    nr_gfx_settings *g = &o->gfx;
+    nr_gpu_caps gc;
+    static char help[4][1024];
+    char detected[200];
+    const char *active;
+    nr_gfx_upscaler list[GFX_UPSCALER_COUNT];
+    const char *items[GFX_UPSCALER_COUNT];
+    int n = 0, c = 0, i;
+    nr_gfx_frame_gen fmax;
+    nr_gpu_detect(L->si.gpu_vendor_id, L->si.gpu_name, &gc);
+    snprintf(detected, sizeof(detected), T(S_GPU_DETECTED), L->si.gpu_name[0] ? L->si.gpu_name : "?");
+    active = nr_upscaler_backend_available(g->upscaler) ? "" : T(S_UP_NOT_ACTIVE);
+    list[n] = GFX_UPSCALER_OFF; items[n++] = T(S_OFF);
+    for (i = GFX_UPSCALER_DLSS; i < GFX_UPSCALER_COUNT; i++) {
+        nr_gfx_upscaler u = (nr_gfx_upscaler)i;
+        if (nr_upscaler_gpu_ok(&gc, u) && nr_upscaler_renderer_ok(u, o->renderer)) { list[n] = u; items[n++] = nr_upscaler_label(u); }
+    }
+    for (i = 0; i < n; i++) if (list[i] == g->upscaler) c = i;
+    snprintf(help[0], sizeof(help[0]), "%s %s %s", T(S_H_UPSCALER), detected, g->upscaler != GFX_UPSCALER_OFF ? active : "");
+    g->upscaler = list[combo_row(L, COL2, 5, T(S_UPSCALER), help[0], items, n, c)];
+    if (g->upscaler == GFX_UPSCALER_OFF) { g->frame_gen = GFX_FG_OFF; return; }
+    {
+        nr_gfx_upscale_mode ml[GFX_UPSCALE_COUNT];
+        const char *mi[GFX_UPSCALE_COUNT];
+        int m = 0;
+        for (i = 0; i < GFX_UPSCALE_COUNT; i++) {
+            nr_gfx_upscale_mode md = (nr_gfx_upscale_mode)i;
+            if (!nr_upscale_mode_ok(g->upscaler, md)) continue;
+            ml[m] = md;
+            mi[m++] = md == GFX_UPSCALE_NATIVE ? T(S_UPSCALE_NATIVE) : md == GFX_UPSCALE_QUALITY ? T(S_DLSS_QUALITY) :
+                      md == GFX_UPSCALE_BALANCED ? T(S_DLSS_BALANCED) : md == GFX_UPSCALE_PERFORMANCE ? T(S_DLSS_PERFORMANCE) : T(S_DLSS_ULTRA);
+        }
+        c = 0;
+        for (i = 0; i < m; i++) if (ml[i] == g->upscale_mode) c = i;
+        snprintf(help[1], sizeof(help[1]), "%s %s", T(S_H_UPSCALE_MODE), active);
+        g->upscale_mode = ml[combo_row(L, COL2, 6, T(S_UPSCALE_MODE), help[1], mi, m, c)];
+    }
+    fmax = nr_frame_gen_max(&gc, g->upscaler, o->renderer);
+    if (fmax > GFX_FG_OFF) {
+        const char *fi[GFX_FG_COUNT];
+        int f = 0;
+        fi[f++] = T(S_OFF);
+        for (i = GFX_FG_2X; i <= (int)fmax; i++) fi[f++] = nr_frame_gen_name((nr_gfx_frame_gen)i);
+        c = (int)g->frame_gen < f ? (int)g->frame_gen : 0;
+        snprintf(help[2], sizeof(help[2]), "%s %s", T(S_H_FG), active);
+        g->frame_gen = (nr_gfx_frame_gen)combo_row(L, COL2, 7, T(S_DLSS_FG), help[2], fi, f, c);
+    } else {
+        g->frame_gen = GFX_FG_OFF;
+    }
+    if (g->upscaler == GFX_UPSCALER_DLSS) {
+        const char *mi[2];
+        mi[0] = "CNN (DLSS 2/3)"; mi[1] = "Transformer (DLSS 4)";
+        snprintf(help[3], sizeof(help[3]), "%s %s", T(S_H_DLSS_MODEL), active);
+        c = g->dlss_model == GFX_DLSS_MODEL_TRANSFORMER ? 1 : 0;
+        g->dlss_model = combo_row(L, COL2, fmax > GFX_FG_OFF ? 8 : 7, T(S_DLSS_MODEL), help[3], mi, 2, c) == 1 ? GFX_DLSS_MODEL_TRANSFORMER : GFX_DLSS_MODEL_CNN;
     }
 }
 
@@ -584,6 +728,21 @@ static void tab_effects(launcher *L)
         label(L, COL1, 6, T(S_GAMMA));
         lui_help(&L->u, T(S_H_ADJUST));
         g->gamma = lui_slider(&L->u, ctrl(L, COL1, 6), g->gamma, 0.5f, 2.0f, 0.05f, t);
+    }
+    if (nr_cas_renderer_ok(L->st.o.renderer)) {
+        /* AMD CAS: GPU renderers; after the post-processing effect */
+        static char help[768];
+        snprintf(help, sizeof(help), "%s %s %s", T(S_H_CAS), g->fsr1 ? T(S_CAS_FSR) : "", nr_cas_backend_available() ? "" : T(S_UP_NOT_ACTIVE));
+        label(L, COL1, 7, T(S_CAS));
+        lui_help(&L->u, help);
+        g->cas = lui_toggle(&L->u, ctrl(L, COL1, 7), g->cas, T(S_YES), T(S_NO));
+        if (g->cas) {
+            char t[16];
+            snprintf(t, sizeof(t), "%d%%", (int)(g->cas_sharpness * 100.0f + 0.5f));
+            label(L, COL1, 8, T(S_CAS_STRENGTH));
+            lui_help(&L->u, help);
+            g->cas_sharpness = lui_slider(&L->u, ctrl(L, COL1, 8), g->cas_sharpness, 0, 1, 0.05f, t);
+        }
     }
     /* preview: our own test picture through the same post-processing code */
     {
@@ -939,23 +1098,29 @@ static void frame(launcher *L)
     /* footer */
     lui_help(u, T(S_H_SAVE));
     if (lui_button(u, lui_r(u, 566, 590, 120, 38), T(S_BTN_SAVE), false)) {
-        settings_save(&L->st);
-        set_status(L, LUI_GREEN, "%s", T(S_STATUS_SAVED));
+        if (settings_save(&L->st)) set_status(L, LUI_GREEN, "%s", T(S_STATUS_SAVED));
+        else set_status(L, LUI_RED, "%s", T(S_STATUS_SAVE_FAILED));
     }
     lui_help(u, T(S_H_PLAY));
     if (lui_button(u, lui_r(u, 696, 590, 140, 38), T(S_BTN_PLAY), true) || L->autoplay == 1) {
         L->autoplay = 2;
         char exe[1100], err[256], token[33], logf[1100];
         const char *argv[8];
-        settings_save(&L->st);
         nr_sibling_exe(exe, sizeof(exe), "nrengine");
-        if (!nr_file_exists(exe)) set_status(L, LUI_RED, "%s", T(S_STATUS_ENGINE_MISSING));
+        /* the engine reads its settings from the file: do not start it with old ones */
+        if (!settings_save(&L->st)) set_status(L, LUI_RED, "%s", T(S_STATUS_SAVE_FAILED));
+        else if (!nr_file_exists(exe)) set_status(L, LUI_RED, "%s", T(S_STATUS_ENGINE_MISSING));
         else {
             nr_session_token(token);
             nr_path_join(logf, sizeof(logf), nr_user_dir(), "nrengine.log");
             argv[0] = exe; argv[1] = "--config"; argv[2] = L->st.ini; argv[3] = "--launcher-session"; argv[4] = token;
             argv[5] = "--log-file"; argv[6] = logf; argv[7] = NULL;
-            remove(logf);
+            {
+                /* keep the previous session's log as nrengine.log.1 */
+                char prev[1110];
+                snprintf(prev, sizeof(prev), "%s.1", logf);
+                if (nr_file_exists(logf)) { nr_remove(prev); nr_rename_noreplace(logf, prev); }
+            }
             L->engine = nr_proc_spawn(argv, NR_SESSION_ENV, token, err, sizeof(err));
             if (!L->engine) set_status(L, LUI_RED, "%s", err);
             else {
@@ -1054,6 +1219,7 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
     nr_utf8_args(&argc, &argv);
     nr_paths_init();
+    nr_crash_init("nrlauncher", nr_user_dir());
     nr_log_set_level(NR_LOG_WARN);
     if (!nr_sdl_init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -1191,6 +1357,8 @@ int main(int argc, char **argv)
             L->u.my = wh > 0 ? my * L->th / wh : my;
         }
         L->u.mdown = (mstate & SDL_BUTTON_LMASK) != 0;
+#ifdef NR_TEST_HOOKS
+        /* test hooks (builds with -DNR_TEST_HOOKS=ON only) */
         if (!L->autoplay && getenv("NRLAUNCHER_AUTOPLAY") && nr_sdl_ticks() > 1500) L->autoplay = 1;
         {   /* test hook: NRLAUNCHER_TEST_CLICKS="x,y;x,y;..." clicks at window pixel
              * positions, one every 8 frames (used to reproduce UI problems) */
@@ -1208,12 +1376,15 @@ int main(int argc, char **argv)
             }
             tframe++;
         }
+#endif
         frame(L);
+#ifdef NR_TEST_HOOKS
         {
             static int nframes;
             const char *shot = getenv("NRLAUNCHER_SCREENSHOT"), *sf = getenv("NRLAUNCHER_SCREENSHOT_FRAME");
             if (shot && ++nframes == (sf ? atoi(sf) : 10)) { nr_write_png(shot, L->u.s.px, L->u.s.w, L->u.s.h); quit = true; }
         }
+#endif
         SDL_UpdateTexture(L->tex, NULL, L->u.s.px, L->tw * 4);
         SDL_RenderClear(L->ren);
         nr_sdl_render_texture(L->ren, L->tex, NULL, NULL);

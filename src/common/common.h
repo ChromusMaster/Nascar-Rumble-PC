@@ -41,6 +41,11 @@ void nr_log_set_level(nr_log_level lvl);
 nr_log_level nr_log_get_level(void);
 void nr_log_set_file(const char *path); /* NULL = stderr only */
 void nr_log(nr_log_level lvl, const char *sys, const char *fmt, ...) NR_PRINTF(3, 4);
+/* errors logged so far; the last log lines (oldest first), for crash reports */
+#define NR_LOG_RING_LINE 256
+int nr_log_error_count(void);
+int nr_log_ring_count(void);
+void nr_log_ring_line(int i, char *out, size_t n);
 
 #define NR_ERR(sys, ...)   nr_log(NR_LOG_ERROR, sys, __VA_ARGS__)
 #define NR_WARN(sys, ...)  nr_log(NR_LOG_WARN, sys, __VA_ARGS__)
@@ -73,6 +78,13 @@ bool nr_is_dir(const char *path);
 /* Reads a whole file. Caller frees *out. Returns size or -1. */
 long nr_read_file(const char *path, u8 **out);
 long nr_read_file_limited(const char *path, u8 **out, size_t limit);
+/* Reads base/rel only if rel passes nr_safe_relative_path(base, rel), with no
+ * window between that check and the read (links swapped in are refused). */
+long nr_read_file_under(const char *base, const char *rel, u8 **out, size_t limit);
+long long nr_file_size(const char *path);            /* -1 if missing or unreadable */
+long long nr_file_size_fp(FILE *f);                  /* rewinds the stream */
+bool nr_rename_noreplace(const char *from, const char *to);
+bool nr_remove(const char *path);                    /* UTF-8 path */
 bool nr_write_file_atomic(const char *path, const void *data, size_t len);
 bool nr_write_file(const char *path, const void *data, size_t len);
 /* Calls fn for every entry (files and directories, without "." and "..") of

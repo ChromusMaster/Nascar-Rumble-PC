@@ -120,9 +120,13 @@ bool psx_override_try(psx *p, u32 pc)
         o->calls++;
         if (o->observe_only) { o->fn(p, &cyc); return false; }
         if (p->ovr_verify) return verify_call(p, o);
+        p->ovr_resume = 0;
         if (o->fn(p, &cyc)) {
             NR_DBG("ovr", "%s cycle=%llu cost=%llu", o->name, (unsigned long long)p->cycles, (unsigned long long)cyc);
-            cpu_set_pc(p, p->cpu.r[31]);
+            /* A bounded batch can resume inside its original loop. */
+            if (p->ovr_resume) o->resumed++;
+            cpu_set_pc(p, p->ovr_resume ? p->ovr_resume : p->cpu.r[31]);
+            p->ovr_resume = 0;
             p->stall = cyc;
             p->stall_pc = p->cpu.pc;
             return true;

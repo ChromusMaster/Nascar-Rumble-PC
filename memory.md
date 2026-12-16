@@ -128,9 +128,19 @@ seems to need one, stop and ask the user.
   still need depth and motion vectors, a decision that is the user's (see
   `docs/GRAPHICS.md`).
 
+## Native progress reports
+
+For the 5,600-frame race, use the local, ignored reference in
+`build/re_analysis/baseline_metrics.json` with `scripts/race_metrics.py`.
+Report cumulative MIPS reduction, remaining MIPS and the refusal rate.
+Keep the zero-override comparison separate from the golden stock comparison
+when their CRCs differ. Include the top 20 PCs and Ghidra coverage. These
+numbers describe this input script only. Keep profiles and maps out of Git.
+
 ## Update log
 
 Add one line per change to this file: date (YYYY-MM-DD), who, what.
 
 - 2026-12-15 — Claude (branch `claude-fixes`) — created with the user's seven rules.
 - 2026-12-15 — Claude (branch `claude-fixes`) — added the prepared graphics features and the SDK rule.
+- 2026-12-16 - Codex (GPT-Astra-Features) - recorded the local race profiling workflow.

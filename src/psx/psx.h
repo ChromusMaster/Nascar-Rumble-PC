@@ -6,6 +6,7 @@
 
 #include "../common/common.h"
 #include "../disc/disc.h"
+#include "../native/geometry_state.h"
 
 #define PSX_CPU_HZ        33868800u
 #define PSX_RAM_SIZE      (2u * 1024u * 1024u)
@@ -75,8 +76,8 @@ enum {
 
 /* ---------------------------------------------------------------- GTE --- */
 typedef struct {
-    u32 d[32];   /* data registers */
-    u32 c[32];   /* control registers */
+    nr_geometry_data data;
+    nr_geometry_control control;
     /* enhancements (off = 0/NULL): */
     struct nr_pgxp_s *pgxp;     /* sub-pixel vertex cache (render only) */
     s32 ws_num, ws_den;         /* widescreen: horizontal projection scale (changes game-visible results) */
@@ -286,13 +287,25 @@ typedef struct {
     u32 addr;
     psx_native_fn fn;
     const char *name;
-    u64 calls, declined;
+    u64 calls, declined, resumed;
     u64 verified_ok, verified_bad;
     u64 orig_cycles, native_cycles; /* totals measured in verify mode */
     bool observe_only;   /* runs before the original (e.g. captures a table) */
 } psx_override;
 
 /* --------------------------------------------------------------- Machine --- */
+/* Both profilers are transient. Keep a single pointer in the machine
+ * so saved states retain their layout. */
+typedef struct {
+    bool exact;
+    u8 *sector_hits;
+    u32 sector_limit;
+    union {
+        u32 samples[PSX_RAM_SIZE / 4];
+        u64 hits[PSX_RAM_SIZE / 4];
+    } pc;
+} psx_profile;
+
 struct psx {
     psx_cpu cpu;
     psx_gte gte;
@@ -327,13 +340,14 @@ struct psx {
     psx_override *ovr; int novr, ovr_cap;
     u8 *ovr_bitmap;       /* one bit per RAM word: override present */
     bool ovr_verify;      /* compare each native call against the original */
+    u32 ovr_resume;       /* optional continuation address for a native batch */
     bool ovr_busy;        /* re-entrancy guard */
 
     /* diagnostics */
     u64 instr_count;
     bool trace;
     u32 watch_pc;
-    u32 *pcprof;            /* diagnostic PC histogram (one counter per RAM word), sampled every GPU line */
+    psx_profile *pcprof;
     /* Time charged by a native routine. It is consumed while the CPU sits on
      * the routine's return address, so interrupts are still serviced during
      * it exactly as they would be during the original (interruptible) code. */
@@ -399,6 +413,8 @@ bool psx_ram_strcpy_out(psx *p, u32 addr, char *out, size_t n);
 
 /* cpu.c */
 void cpu_reset(psx *p);
+u64 cpu_native_block(psx *p, u32 first, u32 end);
+u32 cpu_native_mult_cost(u32 value);
 void cpu_run(psx *p, u64 until);
 void cpu_exception(psx *p, u32 code);
 void cpu_set_pc(psx *p, u32 pc);   /* jump (clears delay state) */
@@ -407,6 +423,16 @@ const char *cpu_reg_name(int r);
 void cpu_disasm(u32 pc, u32 instr, char *out, size_t n);
 
 /* gte.c */
+void gte_cross(psx_gte *g);
+void gte_cross_q12(psx_gte *g);
+void gte_scale_q12(psx_gte *g, bool accumulate);
+void gte_shade_vertex(psx_gte *g);
+void gte_shade_triple(psx_gte *g);
+void gte_triangle_area(psx_gte *g);
+void gte_rotate_vertex(psx_gte *g);
+void gte_transform_vertex(psx_gte *g);
+void gte_rotate_positive(psx_gte *g);
+void gte_project_vertex(psx_gte *g);
 void gte_reset(psx_gte *g);
 u32 gte_read_data(psx_gte *g, int r);
 void gte_write_data(psx_gte *g, int r, u32 v);

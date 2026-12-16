@@ -59,10 +59,10 @@ def coverage(folder, ref, current, native, original):
     functions = {}
     sites = defaultdict(set)
     owners = defaultdict(list)
-    with (folder / 'functions.tsv').open() as stream:
+    with (folder / 'functions.tsv').open(encoding='utf8') as stream:
         for addr, name, size in csv.reader(stream, delimiter='\t'):
             functions[addr.upper()] = name
-    with (folder / 'sites.tsv').open() as stream:
+    with (folder / 'sites.tsv').open(encoding='utf8') as stream:
         for addr, pc, *_ in csv.reader(stream, delimiter='\t'):
             sites[addr.upper()].add(pc.upper())
             owners[pc.upper()].append(addr.upper())
@@ -70,7 +70,7 @@ def coverage(folder, ref, current, native, original):
         raise ValueError('Inconsistent Ghidra maps')
     cold, partial, unknown, totals = [], [], [], {}
     cold_zero, native_only = [], []
-    with (OUT / 'coverage.tsv').open('w', newline='') as stream:
+    with (OUT / 'coverage.tsv').open('w', newline='', encoding='utf8') as stream:
         writer = csv.writer(stream, delimiter='\t')
         writer.writerow(['entry', 'name', 'static_sites', 'stock_sites', 'remaining_mips', 'native_entry', 'zero_sites'])
         for addr, name in functions.items():
@@ -181,12 +181,12 @@ def main():
     if args.init:
         dump(BASE, base)
     dump(OUT / 'progress.json', report)
-    with (OUT / 'hotspots.tsv').open('w', newline='') as stream:
+    with (OUT / 'hotspots.tsv').open('w', newline='', encoding='utf8') as stream:
         writer = csv.writer(stream, delimiter='\t')
         writer.writerow(['pc', 'instructions', 'function_entries'])
         for item in report['top20']:
             writer.writerow([item['pc'], item['hits'], ','.join(item['functions'])])
-    with (OUT / 'cold_code.tsv').open('w', newline='') as stream:
+    with (OUT / 'cold_code.tsv').open('w', newline='', encoding='utf8') as stream:
         writer = csv.writer(stream, delimiter='\t')
         writer.writerow(['kind', 'identifier', 'evidence'])
         for addr in report['cold']:

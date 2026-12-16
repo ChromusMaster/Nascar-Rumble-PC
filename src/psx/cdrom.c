@@ -633,6 +633,8 @@ void cdrom_read_event(psx *p)
     }
     memcpy(c->last_header, raw + 12, 4);
     memcpy(c->last_subheader, raw + 16, 4);
+    if (p->pcprof && c->cur_lba < p->pcprof->sector_limit)
+        p->pcprof->sector_hits[c->cur_lba] = 1;
     c->cur_lba++;
     c->sectors_read++;
     /* XA-ADPCM enabled: audio sectors (Form 2, real-time audio) go to the

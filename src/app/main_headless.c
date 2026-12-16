@@ -15,13 +15,18 @@ static int profile_race(nr_app *a, const char *path, bool stock)
     psx *p = a->p;
     u32 boot = 0, i;
     FILE *out;
-    if (!a->nscript || a->opt.prof_to || !a->report.exe_sha1_match || p->ovr_verify || (!a->opt.natives && p->novr)) return 2;
+    if (!a->nscript || a->opt.prof_to || !a->report.exe_sha1_match || p->ovr_verify || (!a->opt.natives && p->novr)) {
+        NR_ERR("profile", "the race profile needs --input-script, the original executable, "
+               "and neither --profile-pc nor --verify-natives");
+        return 2;
+    }
     if (a->opt.natives && !stock) nr_register_geometry_trials(p);
     psx_profile *profile = calloc(1, sizeof(*profile));
     if (!profile) return 1;
     profile->exact = true;
     profile->sector_limit = nr_disc_sector_count(a->disc);
-    profile->sector_hits = calloc(profile->sector_limit, 1);
+    /* calloc(0) may return NULL: keep at least one byte. */
+    profile->sector_hits = calloc(profile->sector_limit ? profile->sector_limit : 1, 1);
     if (!profile->sector_hits) { free(profile); return 1; }
     p->pcprof = profile;
     while (a->frame < 5600 && !p->halted) {
@@ -53,6 +58,7 @@ static int profile_race(nr_app *a, const char *path, bool stock)
         int failed = ferror(out);
         if (!fclose(out) && !failed) rc = 0;
     }
+    if (rc && !p->halted) NR_ERR("profile", "cannot write %s", path);
     free(profile->sector_hits);
     free(profile);
     p->pcprof = NULL;

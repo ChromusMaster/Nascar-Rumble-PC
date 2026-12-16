@@ -143,4 +143,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 
 - 2026-12-15 — Claude (branch `claude-fixes`) — created with the user's seven rules.
 - 2026-12-15 — Claude (branch `claude-fixes`) — added the prepared graphics features and the SDK rule.
-- 2026-12-16 - Codex (GPT-Astra-Features) - recorded the local race profiling workflow.
+- 2026-12-16 — Codex (branch `GPT-Astra-Features`) — recorded the local race profiling workflow.

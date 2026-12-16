@@ -108,6 +108,8 @@ static void usage(void)
         "  --peek ADDRESS        with --dump-hle: print the 32-bit word at ADDRESS (hex) on exit\n"
         "  --watch-pc ADDRESS    log every execution of ADDRESS (hex)\n"
         "  --watch-write ADDRESS log every write to ADDRESS (hex)\n"
+        "  --profile-race FILE   headless first option: exact 5600-frame TSV with trials or --no-native\n"
+        "  --profile-stock FILE  same measurement with standard overrides only\n"
         "  --profile-pc A,B      sample the CPU program counter between frames A and B\n");
 }
 
@@ -629,7 +631,7 @@ bool nr_app_screenshot(nr_app *a, const char *path)
 /* Prints the most sampled code addresses (diagnostic, --profile-pc). */
 static void profile_report(nr_app *a)
 {
-    u32 *h = a->p->pcprof, i, k, total = 0;
+    u32 *h = a->p->pcprof->pc.samples, i, k, total = 0;
     enum { TOP = 40 };
     u32 best[TOP], bi[TOP];
     memset(best, 0, sizeof(best)); memset(bi, 0, sizeof(bi));
@@ -656,7 +658,7 @@ void nr_app_frame(nr_app *a)
     if (a->rec) nr_rlist_clear(a->rec);
     if (a->mods) nr_mods_frame(a->mods, a->p);
     if (a->opt.prof_to > 0) {
-        if ((int)a->frame == a->opt.prof_from && !a->p->pcprof) a->p->pcprof = (u32 *)calloc(PSX_RAM_SIZE / 4, sizeof(u32));
+        if ((int)a->frame == a->opt.prof_from && !a->p->pcprof) a->p->pcprof = calloc(1, sizeof(psx_profile));
         if ((int)a->frame == a->opt.prof_to && a->p->pcprof) { profile_report(a); free(a->p->pcprof); a->p->pcprof = NULL; }
     }
     psx_run_frame(a->p);

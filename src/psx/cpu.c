@@ -170,6 +170,29 @@ static int mult_cycles(u32 rs_val, bool sign)
     return 13;
 }
 
+/* Charge a straight-line native path without fetching or decoding its code.
+ * An instruction-cache miss fills the rest of that 16-byte line. */
+u64 cpu_native_block(psx *p, u32 first, u32 end)
+{
+    u32 count = (end - first) / 4;
+    u64 cycles = 0;
+    u32 pc;
+    if (p->cpu_overclock > 1) {
+        count += p->oc_count;
+        p->oc_count = count % p->cpu_overclock;
+        count /= p->cpu_overclock;
+    }
+    cycles = (u64)count * (p->cycles_per_instr ? p->cycles_per_instr : 1);
+    for (pc = first; pc < end; pc = (pc & ~15u) + 16)
+        cycles += icache_cost(&p->cpu, pc);
+    return cycles;
+}
+
+u32 cpu_native_mult_cost(u32 value)
+{
+    return (u32)mult_cycles(value, true);
+}
+
 void cpu_run(psx *p, u64 until)
 {
     psx_cpu *c = &p->cpu;
@@ -230,6 +253,8 @@ void cpu_run(psx *p, u64 until)
             p->cycles += cpi;
         }
         p->instr_count++;
+        if (NR_UNLIKELY(p->pcprof && p->pcprof->exact && (c->cur_pc & 0x1fffffffu) < 0x800000u))
+            ++p->pcprof->pc.hits[(c->cur_pc & (PSX_RAM_SIZE - 1)) >> 2];
         if ((c->cur_pc & 0xE0000000u) == 0xA0000000u || (c->cur_pc & 0x1FFFFFFFu) >= 0x1FC00000u) p->cycles += 3;
         else if ((c->cur_pc & 0x1FFFFFFFu) < 0x00800000u) p->cycles += icache_cost(c, c->cur_pc);
 

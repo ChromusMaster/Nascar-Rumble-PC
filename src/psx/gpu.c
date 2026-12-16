@@ -948,7 +948,7 @@ void gpu_event(psx *p)
             hle_vblank(p);
         }
     }
-    if (p->pcprof) p->pcprof[(p->cpu.pc & 0x1FFFFFu) >> 2]++;
+    if (p->pcprof && !p->pcprof->exact) p->pcprof->pc.samples[(p->cpu.pc & 0x1FFFFFu) >> 2]++;
     schedule_line(p);
 }
 

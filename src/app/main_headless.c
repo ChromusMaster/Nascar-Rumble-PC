@@ -61,6 +61,8 @@ static int profile_race(nr_app *a, const char *path, bool stock, bool manual)
 #ifdef NR_AUDIT
     if (!audit_open()) {
         fprintf(stderr, "Cannot open audit reports.\n");
+        if (profile->capture) fclose(profile->capture);
+        free(profile->last_word);
         free(profile->sector_hits);
         free(profile);
         return 1;

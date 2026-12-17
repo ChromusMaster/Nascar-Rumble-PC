@@ -110,6 +110,7 @@ static void usage(void)
         "  --watch-write ADDRESS log every write to ADDRESS (hex)\n"
         "  --profile-race FILE   headless first option: exact 5600-frame TSV with trials or --no-native\n"
         "  --profile-stock FILE  same measurement with standard overrides only\n"
+        "  --strict-manual FILE  headless first option: like --profile-race, halts on any unconverted code\n"
         "  --profile-pc A,B      sample the CPU program counter between frames A and B\n");
 }
 

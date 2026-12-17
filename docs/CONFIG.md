@@ -215,6 +215,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--wav FILE` | write the SPU output (44.1 kHz stereo) |
 | `--save-state-at N:FILE`, `--load-state FILE` | machine snapshots for local analysis (they contain game memory: never share them) |
 | `--trace`, `--dump-hle`, `--peek ADDR`, `--watch-pc ADDR`, `--watch-write ADDR`, `--profile-pc A,B` | debugging |
+| `--profile-race FILE`, `--profile-stock FILE`, `--strict-manual FILE` | headless only, must be the first option, needs `--input-script`: exact 5,600-frame instruction profile (TSV). `--profile-race` adds the native trials, `--profile-stock` keeps the standard overrides, `--strict-manual` halts (exit 3) on the first instruction without a native implementation. See [FORMATS.md](FORMATS.md) and `memory.md` ("Native progress reports") |
 
 ### Scripted input
 

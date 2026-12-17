@@ -134,6 +134,9 @@ void bus_write8(psx *p, u32 addr, u8 v)
 
 static u32 io_read(psx *p, u32 ph, int width)
 {
+#ifdef NR_AUDIT
+    audit_io(ph, width, false);
+#endif
     u32 off = ph - 0x1F801000u; /* relative to 1F801000 */
     if (off < 0x24) return p->mem_ctrl[off >> 2];
     if (off >= 0x40 && off < 0x60) return sio_read(p, ph, width);
@@ -163,6 +166,9 @@ static u32 io_read(psx *p, u32 ph, int width)
 
 static void io_write(psx *p, u32 ph, u32 v, int width)
 {
+#ifdef NR_AUDIT
+    audit_io(ph, width, true);
+#endif
     u32 off = ph - 0x1F801000u;
     if (off < 0x24) { p->mem_ctrl[off >> 2] = v; return; }
     if (off >= 0x40 && off < 0x60) { sio_write(p, ph, v, width); return; }

@@ -96,7 +96,7 @@ done locally.
 ## Race regression procedure
 
 1. Run the normal suite with `NR_DISC` set to the local CUE and
-   `NR_TEST_GEOMETRY=1`. The Windows GCC checkpoint at `d404b28` passed
+   `NR_TEST_GEOMETRY=1`. The Windows GCC checkpoint at `8659652` passed
    12,384 checks with zero skipped groups and five additional CTest tests.
 2. Run the same single-player script with `--profile-stock` and
    `--profile-race`. Verify both checksums against

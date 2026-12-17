@@ -170,14 +170,45 @@ static int mult_cycles(u32 rs_val, bool sign)
     return 13;
 }
 
+/* Charge a straight-line native path without fetching or decoding its code.
+ * An instruction-cache miss fills the rest of that 16-byte line. */
+u64 cpu_native_block(psx *p, u32 first, u32 end)
+{
+    u32 count = (end - first) / 4;
+    u64 cycles = 0;
+    u32 pc;
+    if (p->cpu_overclock > 1) {
+        count += p->oc_count;
+        p->oc_count = count % p->cpu_overclock;
+        count /= p->cpu_overclock;
+    }
+    cycles = (u64)count * (p->cycles_per_instr ? p->cycles_per_instr : 1);
+    for (pc = first; pc < end; pc = (pc & ~15u) + 16)
+        cycles += icache_cost(&p->cpu, pc);
+    return cycles;
+}
+
+u32 cpu_native_mult_cost(u32 value)
+{
+    return (u32)mult_cycles(value, true);
+}
+
+#ifdef NR_RACE_AOT
+#include "aot_runtime.inc"
+#endif
+
 void cpu_run(psx *p, u64 until)
 {
     psx_cpu *c = &p->cpu;
+#ifndef NR_RACE_AOT
     u32 ld_now_reg, ld_now_val;
     const u32 cpi = p->cycles_per_instr ? p->cycles_per_instr : 1;
+#endif
 
     while (p->cycles < until && !p->stop) {
+#ifndef NR_RACE_AOT
         u32 instr, op;
+#endif
         /* Interrupt check (before executing the instruction at pc). */
         if ((c->cop0[C0_SR] & 1) && (c->cop0[C0_SR] & c->cop0[C0_CAUSE] & 0xFF00u)) {
             c->cur_pc = c->pc;
@@ -195,12 +226,25 @@ void cpu_run(psx *p, u64 until)
             p->stall -= n;
             continue;
         }
+#ifdef NR_AUDIT
+        audit_pc(p);
+#endif
         if (NR_UNLIKELY(p->ovr_bitmap != NULL)) {
             u32 phys = c->pc & 0x1FFFFFFFu;
             if (phys < PSX_RAM_SIZE && (p->ovr_bitmap[phys >> 5] & (1u << ((phys >> 2) & 7)))) {
-                if (!c->branch && psx_override_try(p, c->pc)) continue;
+                if (psx_override_try(p, c->pc, until)) continue;
             }
         }
+        if (p->pcprof && p->pcprof->strict_manual) {
+            psx_halt(p, "Strict manual frame=%llu PC=%08X caller_RA=%08X reason=%s",
+                     (unsigned long long)p->gpu.frame_count + 1, c->pc, c->r[31],
+                     c->branch ? "unconverted delay slot" : "no accepted manual implementation");
+            p->stop = true;
+            return;
+        }
+#ifdef NR_RACE_AOT
+        aot_dispatch(p, until);
+#else
         if (NR_UNLIKELY(!fetch(p, c->pc, &instr))) {
             c->cur_pc = c->pc;
             c->in_delay = c->branch;
@@ -230,6 +274,16 @@ void cpu_run(psx *p, u64 until)
             p->cycles += cpi;
         }
         p->instr_count++;
+        if (NR_UNLIKELY(p->pcprof && p->pcprof->exact && (c->cur_pc & 0x1fffffffu) < 0x800000u))
+        {
+            psx_profile *pr = p->pcprof;
+            u32 index = (c->cur_pc & (PSX_RAM_SIZE - 1)) >> 2;
+            if (pr->capture && (!pr->pc.hits[index] || pr->last_word[index] != instr)) {
+                fprintf(pr->capture, "%08X %08X\n", index * 4, instr);
+                pr->last_word[index] = instr;
+            }
+            ++pr->pc.hits[index];
+        }
         if ((c->cur_pc & 0xE0000000u) == 0xA0000000u || (c->cur_pc & 0x1FFFFFFFu) >= 0x1FC00000u) p->cycles += 3;
         else if ((c->cur_pc & 0x1FFFFFFFu) < 0x00800000u) p->cycles += icache_cost(c, c->cur_pc);
 
@@ -534,6 +588,7 @@ void cpu_run(psx *p, u64 until)
         }
         if (ld_now_reg) c->r[ld_now_reg] = ld_now_val;
         c->r[0] = 0;
+#endif
     }
 }
 

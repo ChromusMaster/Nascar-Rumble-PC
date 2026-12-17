@@ -128,9 +128,33 @@ seems to need one, stop and ask the user.
   still need depth and motion vectors, a decision that is the user's (see
   `docs/GRAPHICS.md`).
 
+## Native progress reports
+
+For the 5,600-frame race, use the local, ignored reference in
+`build/re_analysis/baseline_metrics.json` with `scripts/race_metrics.py`.
+Report cumulative MIPS reduction, remaining MIPS and the refusal rate.
+Keep the zero-override comparison separate from the golden stock comparison
+when their CRCs differ. Include the top 20 PCs and Ghidra coverage. These
+numbers describe this input script only. Keep profiles and maps out of Git.
+
+For private strict race builds, follow docs/FORMATS.md and pass the matching
+capture to race_metrics.py with --aot-reference. Report compiled operations
+separately from interpreted instructions. Never distribute translated blocks,
+maps or binaries containing them.
+
+For manual-conversion milestones, compare compiled steps plus interpreted
+instructions with the matched golden stock count. Keep the zero-override
+comparison separate. See docs/FORMATS.md for NR_AUDIT and --strict-manual.
+Keep both the original before_pad reports and the current reports local.
+
 ## Update log
 
 Add one line per change to this file: date (YYYY-MM-DD), who, what.
 
 - 2026-12-15 — Claude (branch `claude-fixes`) — created with the user's seven rules.
 - 2026-12-15 — Claude (branch `claude-fixes`) — added the prepared graphics features and the SDK rule.
+- 2026-12-16 — Codex (GPT-Astra-Features) — recorded the local race profiling workflow.
+- 2026-12-17 — Codex (GPT-Astra-Features) — documented private race translation and verification.
+- 2026-12-17 — Codex (GPT-Astra-Features) — added paired AOT audit and serial poll validation.
+- 2026-12-17 — Codex (GPT-Astra-Features) — recorded seven partial race paths and the unmapped-site audit. Keep C99 until a complete story-mode playthrough is validated.
+- 2026-12-17 — Codex (GPT-Astra-Features) — documented and tested bounded CD and serial dispatch during interrupted native calls.

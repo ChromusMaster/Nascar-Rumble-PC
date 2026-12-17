@@ -8,6 +8,8 @@
 #include "../src/disc/disc.h"
 #include "../src/disc/gameid.h"
 #include "../src/psx/psx.h"
+#include "../src/native/geometry.h"
+#include "../src/native/lighting.h"
 #include "../src/formats/formats.h"
 #include "../src/app/app.h"
 #include "../src/app/audio_sync.h"
@@ -163,6 +165,109 @@ static void test_cpu(void)
 
 /* ---------------------------------------------------------------- GTE */
 
+static void test_native_geometry(void)
+{
+    nr_point16 a = {-32768, -32768}, b = {32767, -32768}, c = {-32768, 32767};
+    nr_vector16 u = {-32768, 32767, 1}, v = {-32768, -32768, 2};
+    nr_vector32 w = nr_cross16(u, v);
+    CHECK_EQ(nr_orient2d(a, b, c), INT64_C(4294836225));
+    CHECK_EQ(nr_orient2d(a, c, b), -INT64_C(4294836225));
+    CHECK_EQ(nr_orient2d(a, b, b), 0);
+    CHECK_EQ(w.x, 98302);
+    CHECK_EQ(w.y, 32768);
+    CHECK_EQ(w.z, 2147450880);
+    {
+        s16 m[3][3] = {{0, -4096, 0}, {4096, 0, 0}, {0, 0, 4096}};
+        const s16 v3[3] = {2, -3, 4};
+        const s32 tr[3] = {-1, 5, 6};
+        nr_transform_result r = nr_transform_q12(m, v3, tr);
+        CHECK_EQ(r.axis[0], 2 * 4096);
+        CHECK_EQ(r.axis[1], 7 * 4096);
+        CHECK_EQ(r.axis[2], 10 * 4096);
+        CHECK_EQ(r.positive | r.negative, 0);
+    }
+    {
+        s16 m[3][3] = {{4096, -4096, 0}, {-4096, 4096, 0}, {0, 0, 0}};
+        const s16 v3[3] = {1, 1, 0};
+        const s32 tr[3] = {INT32_MAX, INT32_MIN, 0};
+        nr_transform_result r = nr_transform_q12(m, v3, tr);
+        CHECK_EQ(r.positive, 3);
+        CHECK_EQ(r.negative, 3);
+        CHECK_EQ(r.axis[0], (s64)INT32_MAX * 4096);
+        CHECK_EQ(r.axis[1], (s64)INT32_MIN * 4096);
+    }
+    {
+        nr_point16 xy = {-6, 10};
+        nr_projection p = nr_project_q16(xy, 512, 256, 160 * 65536, 120 * 65536);
+        CHECK_EQ(p.scale, 32768);
+        CHECK_EQ(p.x, 157 * 65536);
+        CHECK_EQ(p.y, 125 * 65536);
+        CHECK(!p.near_limit);
+        p = nr_project_q16(xy, 0, 0, 0, 0);
+        CHECK(p.near_limit);
+        CHECK_EQ(p.scale, 0x1ffff);
+        CHECK(nr_project_q16(xy, 128, 256, 0, 0).near_limit);
+        CHECK(!nr_project_q16(xy, 129, 256, 0, 0).near_limit);
+    }
+}
+
+static void test_native_lighting(void)
+{
+    psx_gte g;
+    nr_color_mix mix = nr_mix_channel(10 * 65536, 30 * 16, 2048, 12);
+    CHECK_EQ(mix.value, 20 * 65536);
+    CHECK(!mix.clipped);
+    CHECK_EQ(nr_mix_channel(1, 0, 1, 12).value, 0);
+    CHECK_EQ(nr_mix_channel(0, 8, 1, 0).value, 32767);
+    CHECK(nr_mix_channel(0, 8, 1, 0).clipped);
+    CHECK_EQ(nr_light_channel(255, 4096), 255 * 65536);
+    CHECK_EQ(nr_light_channel(1, -4096), -65536);
+    CHECK_EQ(nr_square16(INT16_MIN), 1073741824);
+    CHECK_EQ(nr_accumulate16(-10, -3, 4), -22);
+    gte_reset(&g);
+    gte_write_data(&g, 8, 2048);
+    gte_write_data(&g, 9, (u32)-64);
+    gte_write_data(&g, 10, 128);
+    gte_write_data(&g, 11, 256);
+    CHECK_EQ(gte_command(&g, 0x8003d), 5);
+    CHECK_EQ(gte_read_data(&g, 25), (u32)-32);
+    CHECK_EQ(gte_read_data(&g, 22), 0x080400);
+    CHECK_EQ(gte_command(&g, 0x8003e), 5);
+    CHECK_EQ(gte_read_data(&g, 25), (u32)-48);
+    CHECK_EQ(gte_read_data(&g, 22), 0x0c0600);
+    CHECK_EQ(gte_command(&g, 0x28), 5);
+    CHECK_EQ(gte_read_data(&g, 25), 2304);
+}
+
+static void test_geometry_transfers(void)
+{
+    psx_gte g;
+    nr_vector16 v;
+    s16 matrix[3][3];
+    int i;
+    gte_reset(&g);
+    gte_write_data(&g, 0, 0xfffe0003u);
+    gte_write_data(&g, 1, 0x1234fffcu);
+    v = nr_vertex_unpack(g.data.vertex[0]);
+    CHECK_EQ(v.x, 3);
+    CHECK_EQ(v.y, -2);
+    CHECK_EQ(v.z, -4);
+    for (i = 0; i < 5; ++i)
+        gte_write_ctrl(&g, 8 + i, (u32)(2 * i + 1) | ((u32)(2 * i + 2) << 16));
+    nr_matrix_unpack(&g.control.light, matrix);
+    for (i = 0; i < 9; ++i) CHECK_EQ(matrix[i / 3][i % 3], i + 1);
+    g.control.translation[2] = 1234;
+    CHECK_EQ(gte_read_ctrl(&g, 7), 1234);
+    nr_screen_push(&g.data, 10);
+    gte_write_data(&g, 15, 20);
+    nr_screen_push(&g.data, 30);
+    CHECK_EQ(gte_read_data(&g, 12), 10);
+    CHECK_EQ(gte_read_data(&g, 13), 20);
+    CHECK_EQ(gte_read_data(&g, 15), 30);
+    CHECK_EQ(nr_sign_count(0xffffffffu), 32);
+    CHECK_EQ(nr_sign_count(0x80000000u), 1);
+}
+
 static void test_gte(void)
 {
     psx_gte g;
@@ -193,6 +298,18 @@ static void test_gte(void)
     gte_write_data(&g, 12, 0); gte_write_data(&g, 13, 10); gte_write_data(&g, 14, 10u << 16);
     gte_command(&g, 0x01400006);
     CHECK_EQ(gte_read_data(&g, 24), 100);
+    /* OP with a negative component and a saturating positive component. */
+    gte_write_ctrl(&g, 0, 2);
+    gte_write_ctrl(&g, 2, 3);
+    gte_write_ctrl(&g, 4, 4);
+    gte_write_data(&g, 9, 32767);
+    gte_write_data(&g, 10, 1);
+    gte_write_data(&g, 11, 0);
+    gte_command(&g, 0x0c);
+    CHECK_EQ(gte_read_data(&g, 25), (u32)-4);
+    CHECK_EQ(gte_read_data(&g, 26), 131068);
+    CHECK_EQ(gte_read_data(&g, 27), (u32)-98299);
+    CHECK_EQ(gte_read_data(&g, 10), 32767);
     /* LZCS/LZCR */
     gte_write_data(&g, 30, 0x00F00000);
     CHECK_EQ(gte_read_data(&g, 31), 8);
@@ -831,6 +948,368 @@ static const char *k_race_script =
 static const nr_gfx_settings *g_test_gfx;   /* enhanced rendering for the next run (NULL = console) */
 static const char *g_test_memcard;          /* memory card for the next run (NULL = none) */
 
+enum { GEOMETRY_TRIAL_COUNT = 271 }; /* Includes native continuations. */
+
+static bool camera_case(u32 addr)
+{
+    return addr == 0x8001025cu || addr == 0x8001032cu || addr == 0x8001de5cu;
+}
+
+static bool geometry_case(u32 addr)
+{
+    if (camera_case(addr)) return true;
+    switch (addr) {
+    case 0x800382f0u:
+    case 0x800a4948u: case 0x800a4958u: case 0x800a49d0u: case 0x80018448u:
+    case 0x800151e4u: case 0x8003b7dcu: case 0x80063af4u: case 0x80018ef0u:
+    case 0x80063c08u: case 0x80015b74u: case 0x800395e4u: case 0x80038208u:
+    case 0x8003b8c4u: case 0x80039e80u: case 0x80062970u: case 0x80062de0u:
+        return true;
+    default: return false;
+    }
+}
+
+/* Replay a small input against the loaded disc code in isolated RAM. No
+ * executable bytes or disc data are persisted by this test. */
+static void prepare_geometry_case(psx *p, u32 address)
+{
+    u32 *r = p->cpu.r, base = 0x80100000u;
+    unsigned i;
+    p->next_event = UINT64_MAX;
+    p->cpu.cop0[C0_SR] = 1u << 30;
+    r[2] = r[4] = base;
+    r[5] = base + 512;
+    r[6] = base + 1024;
+    r[7] = 3;
+    r[28] = base;
+    r[29] = base + 2000;
+    r[31] = 0x80001000u;
+    for (i = 0; i < 3; ++i)
+        p->gte.control.rotation.packed[2 * i] = 4096;
+    p->gte.control.focal = 128;
+    psx_ram_w32(p, base, 0x00020001u);
+    psx_ram_w32(p, base + 4, 256);
+    psx_ram_w32(p, base + 8, 512);
+    psx_ram_w32(p, base + 2016, 1);
+    if (camera_case(address)) {
+        for (i = 0; i < 12; ++i)
+            psx_ram_w32(p, base + 4 * i, (i & 1 ? 0xffff0000u : 0x10000u) + i * 37);
+    }
+    switch (address) {
+    case 0x800a4948u: case 0x800a4958u:
+        p->cpu.cop0[C0_SR] = 0;
+        psx_ram_w32(p, 0x800adce0u, r[31]);
+        break;
+    case 0x800a49d0u:
+        r[4] = 256;
+        break;
+    case 0x80018448u:
+        r[4] = 16;
+        psx_ram_w32(p, base + 0x4c4, base + 64);
+        psx_ram_w16(p, base + 96, 0x1234);
+        break;
+    case 0x800151e4u:
+        r[6] = 3;
+        break;
+    case 0x8003b7dcu:
+        r[7] = base;
+        break;
+    case 0x80063af4u:
+        psx_ram_w32(p, 0x800af6d4u, base + 300);
+        psx_ram_w32(p, base + 4, base + 500);
+        psx_ram_w32(p, base + 0x824, base + 1000);
+        psx_ram_w8(p, base + 28, 3);
+        break;
+    case 0x80015b74u:
+        psx_ram_w32(p, base, base + 256);
+        psx_ram_w32(p, base + 292, base + 512);
+        break;
+    case 0x80062970u:
+        r[7] = base + 1536;
+        break;
+    case 0x800382f0u:
+        r[17] = base;
+        r[18] = base + 256;
+        break;
+    case 0x80062de0u: case 0x80038208u: case 0x80039e80u:
+        r[6] = r[7] = 0;
+        psx_ram_w32(p, base, 0);
+        break;
+    case 0x8001006cu: case 0x8001010cu: case 0x80016784u: case 0x80048490u:
+        r[6] = 2;
+        break;
+    case 0x80015928u: case 0x800485d4u:
+        r[5] = 4;
+        break;
+    case 0x8001520cu:
+        r[6] = 1;
+        r[8] = 0x00020001u;
+        r[10] = 3;
+        break;
+    case 0x80063b6cu:
+        r[11] = 1;
+        r[2] = 0x00020001u;
+        r[14] = 256;
+        r[15] = 0;
+        break;
+    case 0x8003b7fcu:
+        r[7] = base;
+        r[2] = 0x01c66000u;
+        break;
+    default: break;
+    }
+}
+
+static void prepare_batch(psx *p, u32 address, unsigned variant)
+{
+    u32 *r = p->cpu.r, base = 0x80100000u;
+    p->next_event = variant == 3 ? 7 : 512;
+    /* Warm the same instructions touched by one full iteration, then
+     * sweep every possible event position in the next one. */
+    if (variant >= 4) {
+        u32 pc = address & 0x1fffffu;
+        p->next_event = variant - 3;
+        if (address == 0x8001a3a8u) cpu_native_block(p, pc, pc + 20);
+        else {
+            cpu_native_block(p, pc, pc + 32);
+            cpu_native_block(p, 0xa0b78, 0xa0b90);
+        }
+    }
+    if (address == 0x8001a3a8u) {
+        psx_ram_w8(p, 0x800af720u, (u8)(variant != 0));
+    } else if (address == 0x800a0b30u) {
+        r[3] = UINT32_MAX;
+        r[4] = 42;
+        psx_ram_w32(p, 0x800adad0u, variant ? 10 : 42);
+        psx_ram_w32(p, r[29] + 16, variant == 2 ? 0 : 100);
+    } else {
+        unsigned i;
+        psx_ram_w32(p, 0x1f800018u, base + 2048);
+        psx_ram_w32(p, 0x1f800014u, base + (variant == 2 ? 2048 : 1024));
+        psx_ram_w32(p, 0x1f80000cu, variant ? 0x12348001u : 0x4567u);
+        for (i = 0; i < 4; ++i) {
+            u32 src = base + 32 * i;
+            r[4 + i] = src;
+            psx_ram_w16(p, src + 6, (u16)(11 + i));
+            psx_ram_w32(p, src + 8, 0x20000u + i);
+            psx_ram_w16(p, src + 12, (u16)(i * 10 - 20));
+            psx_ram_w32(p, src + 16, 0x7f00u + i);
+        }
+    }
+}
+
+static bool hot_case(u32 addr)
+{
+    return addr == 0x800a0990u || addr == 0x8001f560u || addr == 0x8009358cu || addr == 0x80090e1cu ||
+           addr == 0x8001a1b4u || addr == 0x8001a1c8u;
+}
+
+static void prepare_hot(psx *p, u32 addr, unsigned variant)
+{
+    u32 *r = p->cpu.r, base = 0x80100000u;
+    p->next_event = variant == 3 ? 1 : variant == 1 ? 260 : 512;
+    if (addr == 0x800a0990u) {
+        r[4] = variant == 1 ? 1 : variant == 2 ? 0 : UINT32_MAX;
+        if (variant == 1 || variant == 7) r[29] = 0x800ad940u;
+        if (variant == 7) p->stall = 8;
+        p->timers[1].mode = variant == 8 ? 0 : 0x100;
+        p->timers[1].counter = 17;
+        psx_ram_w32(p, 0x800ac9a0u, 65530);
+        psx_ram_w32(p, 0x800adad0u, 1234);
+        if (variant >= 4) {
+            cpu_native_block(p, 0xa0990, 0xa0b08);
+            p->next_event = variant == 4 ? 18 : variant == 5 ? 41 : 87;
+        }
+        return;
+    }
+    if (addr == 0x8001a1b4u || addr == 0x8001a1c8u) {
+        unsigned i;
+        r[4] = base;
+        if (variant == 4 || variant == 5) {
+            cpu_native_block(p, 0x1a1b4, 0x1a24c);
+            p->next_event = variant == 4 ? 35 : 15;
+        }
+        r[5] = base + 40;
+        r[6] = base + 512;
+        r[7] = base + 1024;
+        psx_ram_w16(p, r[7], 2);
+        psx_ram_w16(p, r[7] + 32, 1);
+        for (i = 0; i < 5; ++i)
+            psx_ram_w32(p, base + 8*i, 0x01000000u | (variant == 2 ? 0 : i*7 + 1));
+        r[2] = 0;
+        r[9] = psx_ram_r32(p, base);
+        r[10] = 0xffffffu;
+        r[11] = 0xff000000u;
+        return;
+    }
+    r[2] = 0;
+    r[17] = variant != 1;
+    r[18] = 0x800b7068u;
+    r[19] = variant == 2;
+    r[29] = base + 2000;
+    r[31] = 0x80001000u;
+    psx_ram_w32(p, 0x800aa598u, base);
+    psx_ram_w32(p, base + 0x900, 42);
+    psx_ram_w32(p, 0x800b8d1cu, variant == 2 && addr == 0x8009358cu ? 41 : 42);
+    psx_ram_w8(p, 0x800b8d25u, 0xf8);
+    psx_ram_w8(p, 0x800b8d26u, variant == 1 && addr == 0x8009358cu ? 2 : 0xf8);
+    psx_ram_w32(p, 0x800af714u, 0);
+}
+
+static void compare_geometry_variant(const psx *game, const psx_override *o, unsigned variant)
+{
+    psx *ref = psx_create(), *native = psx_create();
+    u32 end;
+    u64 cycles = 0;
+    bool accepted;
+    CHECK(ref && native);
+    if (!ref || !native) goto done;
+    memcpy(ref->ram + 0x10000, game->ram + 0x10000, 0xa0000);
+    memcpy(native->ram + 0x10000, ref->ram + 0x10000, 0xa0000);
+    prepare_geometry_case(ref, o->addr);
+    prepare_geometry_case(native, o->addr);
+    bool batch = o->addr == 0x8001a3a8u || o->addr == 0x800a0b30u || o->addr == 0x80062888u;
+    bool hot = hot_case(o->addr);
+    if (hot) {
+        prepare_hot(ref, o->addr, variant);
+        prepare_hot(native, o->addr, variant);
+    }
+    if (batch) {
+        prepare_batch(ref, o->addr, variant);
+        prepare_batch(native, o->addr, variant);
+    }
+    cpu_set_pc(ref, o->addr);
+    cpu_set_pc(native, o->addr);
+    accepted = o->fn(native, &cycles);
+    if ((batch || hot) && (variant == 3 || (hot && variant >= 7) || (variant >= 4 && o->addr == 0x800a0b30u &&
+                                    native->next_event < 6))) {
+        CHECK(!accepted);
+        CHECK(!memcmp(&ref->cpu, &native->cpu, sizeof(ref->cpu)));
+        CHECK(!memcmp(ref->ram, native->ram, PSX_RAM_SIZE));
+        CHECK(!memcmp(ref->scratch, native->scratch, sizeof(ref->scratch)));
+        goto done;
+    }
+    CHECK(accepted);
+    if (!accepted) goto done;
+    end = native->ovr_resume ? native->ovr_resume : native->cpu.r[31];
+    if (batch || hot) {
+        CHECK(cycles && cycles <= native->next_event);
+        if (cycles > native->next_event) goto done;
+        cpu_run(ref, cycles);
+        CHECK(!ref->cpu.branch);
+        CHECK_EQ(ref->cpu.next_pc, end + 4);
+    } else do {
+        cpu_run(ref, ref->cycles + 1);
+    } while ((ref->cpu.pc != end || ref->cpu.branch) && ref->cycles < 1600 && !ref->stop);
+    CHECK_EQ(ref->cpu.pc, end);
+    CHECK_EQ(ref->cycles, cycles);
+    CHECK_EQ(ref->cpu.r[2], native->cpu.r[2]);
+    if (hot) {
+        CHECK(!memcmp(ref->timers, native->timers, sizeof(ref->timers)));
+        CHECK(!memcmp(ref->cpu.ic_valid, native->cpu.ic_valid, sizeof(ref->cpu.ic_valid)));
+        CHECK(!memcmp(ref->cpu.ic_tag, native->cpu.ic_tag, sizeof(ref->cpu.ic_tag)));
+    }
+    if (batch || hot || native->ovr_resume || camera_case(o->addr))
+        CHECK(!memcmp(ref->cpu.r, native->cpu.r, sizeof(ref->cpu.r)));
+    CHECK_EQ(ref->cpu.pend_reg, native->cpu.pend_reg);
+    if (ref->cpu.pend_reg) CHECK_EQ(ref->cpu.pend_val, native->cpu.pend_val);
+    CHECK(!memcmp(&ref->gte.data, &native->gte.data, sizeof(ref->gte.data)));
+    CHECK(!memcmp(&ref->gte.control, &native->gte.control, sizeof(ref->gte.control)));
+    CHECK_EQ(ref->cpu.cop0[C0_SR], native->cpu.cop0[C0_SR]);
+    CHECK(!memcmp(ref->ram, native->ram, PSX_RAM_SIZE));
+    CHECK(!memcmp(ref->scratch, native->scratch, sizeof(ref->scratch)));
+done:
+    if (ref) psx_destroy(ref);
+    if (native) psx_destroy(native);
+}
+
+static void compare_geometry_case(const psx *game, const psx_override *o)
+{
+    compare_geometry_variant(game, o, 0);
+}
+
+static void test_geometry_block(const psx_override *o)
+{
+    psx *p = psx_create();
+    u64 cost = 0;
+    u32 vertex = 0x80100000u;
+    CHECK(p != NULL);
+    if (!p) return;
+    p->cpu.cop0[C0_SR] = 1u << 30;
+    p->next_event = UINT64_MAX;
+    if (o->addr == 0x800a4958u) {
+        CHECK(o->fn(p, &cost));
+        CHECK_EQ(p->gte.control.cue_offset, 0x01400000u);
+        CHECK_EQ(p->gte.control.cue_scale, 0xffffef9eu);
+        CHECK_EQ(p->gte.control.focal, 1000);
+    } else {
+        u32 offset = o->addr == 0x80038374u ? 0x70 : o->addr == 0x80039844u ? 0x48 : 0x88;
+        int i;
+        for (i = 0; i < 3; ++i) p->gte.control.rotation.packed[2 * i] = 4096;
+        p->gte.control.translation[0] = 4;
+        p->cpu.r[29] = 0x80100100u;
+        p->cpu.r[o->addr == 0x80039844u ? 20 : 6] = vertex;
+        psx_ram_w32(p, vertex, 0xfffe0003u);
+        psx_ram_w32(p, vertex + 4, 9);
+        psx_ram_w32(p, p->cpu.r[29] + offset, 0xffffffffu);
+        CHECK(o->fn(p, &cost));
+        CHECK_EQ(psx_ram_r32(p, vertex), 0xfffe0007u);
+        CHECK_EQ(psx_ram_r16(p, vertex + 4), 9);
+        CHECK_EQ(psx_ram_r32(p, p->cpu.r[29] + offset), 0);
+        CHECK_EQ(p->ovr_resume, o->addr + 60);
+    }
+    CHECK(cost > 0);
+    psx_destroy(p);
+}
+
+static void test_transform_depth(const psx_override *o)
+{
+    psx *p = psx_create();
+    u64 cost = 0;
+    int i;
+    CHECK(p != NULL);
+    if (!p) return;
+    p->cpu.cop0[C0_SR] = 1u << 30;
+    p->next_event = UINT64_MAX;
+    p->cpu.r[4] = 0x80100000u;
+    p->cpu.r[5] = 0x80100010u;
+    p->cpu.r[6] = 1;
+    p->cpu.r[7] = 4;
+    /* Identity rotation, input (6, 10, 12), shifted depth plus bias = 8. */
+    for (i = 0; i < 3; ++i) p->gte.control.rotation.packed[2 * i] = 4096;
+    psx_ram_w32(p, p->cpu.r[4], 0x000a0006u);
+    psx_ram_w32(p, p->cpu.r[4] + 4, 12);
+    CHECK(o->fn(p, &cost));
+    CHECK(cost > 0);
+    CHECK_EQ(psx_ram_r32(p, p->cpu.r[5]), 0xfffb0003u);
+    CHECK_EQ(psx_ram_r16(p, p->cpu.r[5] + 4), 6);
+    CHECK_EQ(p->gte.data.sign_input, 8);
+    CHECK_EQ(p->cpu.r[2], 28);
+    psx_destroy(p);
+}
+
+static void test_cross_wide(const psx_override *o)
+{
+    psx *p = psx_create();
+    u64 cost = 0;
+    CHECK(p != NULL);
+    if (!p) return;
+    p->cpu.cop0[C0_SR] = 1u << 30;
+    p->next_event = UINT64_MAX;
+    p->cpu.r[4] = 0x80100000u;
+    p->cpu.r[5] = 0x80100010u;
+    p->cpu.r[6] = 0x80100020u;
+    /* Q16 unit X crossed with negative unit Y. */
+    psx_ram_w32(p, p->cpu.r[4], 65536u);
+    psx_ram_w32(p, p->cpu.r[5] + 4, 0xffff0000u);
+    CHECK(o->fn(p, &cost));
+    CHECK(cost > 0);
+    CHECK_EQ(psx_ram_r32(p, p->cpu.r[6]), 0);
+    CHECK_EQ(psx_ram_r32(p, p->cpu.r[6] + 4), 0);
+    CHECK_EQ(psx_ram_r32(p, p->cpu.r[6] + 8), 0xffff0000u);
+    psx_destroy(p);
+}
+
 static bool start_game(nr_app *a, const char *path, const char *script, bool verify)
 {
     memset(a, 0, sizeof(*a));
@@ -844,7 +1323,13 @@ static bool start_game(nr_app *a, const char *path, const char *script, bool ver
     a->opt.verify_natives = verify;
     if (script) nr_strlcpy(a->opt.input_script, script, sizeof(a->opt.input_script));
     if (g_test_gfx) a->opt.gfx = *g_test_gfx;
-    return nr_app_start(a);
+    if (!nr_app_start(a)) return false;
+    if (!verify && a->report.exe_sha1_match && getenv("NR_TEST_GEOMETRY")) {
+        int before = a->p->novr;
+        nr_register_geometry_trials(a->p);
+        CHECK_EQ(a->p->novr - before, GEOMETRY_TRIAL_COUNT);
+    }
+    return true;
 }
 
 static u32 run_to(const char *path, const char *script, int frames, bool verify, nr_app *keep)
@@ -871,6 +1356,275 @@ static u32 golden_get(const char *key)
     if (k) v = (u32)strtoul(k + strlen(key), NULL, 16);
     free(txt);
     return v;
+}
+
+/* Compare one bounded native call with the same interval from the
+ * supplied executable, including delay slots and timer read side effects. */
+static u32 race_random(u32 *seed)
+{
+    *seed = *seed * 1664525u + 1013904223u;
+    return *seed;
+}
+
+static void test_race_paths(const psx *game, unsigned iterations)
+{
+    psx *a = psx_create(), *b = psx_create();
+    u32 seed = 0xc99u, base = 0x80100000u;
+    CHECK(a && b);
+    if (!a || !b) goto done;
+    memcpy(a->ram + 0x10000, game->ram + 0x10000, 0xa0000);
+    memcpy(b->ram, a->ram, PSX_RAM_SIZE);
+    enum { RACE_PATHS = 53 };
+    CHECK(game->novr >= RACE_PATHS);
+    if (game->novr < RACE_PATHS) goto done;
+    for (int k = game->novr - RACE_PATHS; k < game->novr; ++k) {
+        const psx_override *o = &game->ovr[k];
+        unsigned accepted = 0;
+        for (unsigned t = 0; t < iterations; ++t) {
+            u32 *r = a->cpu.r, pc = o->addr, gp = base + 4096;
+            u64 cost = 0;
+            cpu_reset(a);
+            a->cycles = b->cycles = 0;
+            a->stop = b->stop = false;
+            a->stall = b->stall = t == 0 ? 17 : 0;
+            a->next_event = b->next_event = t == 1 ? 1 : t == 2 ? 2500 : 10 + race_random(&seed) % 2100;
+            a->cpu.cop0[C0_SR] = 1u << 30;
+            for (int j = 1; j < 32; ++j) r[j] = race_random(&seed);
+            r[28] = gp; r[29] = base + 3904; r[31] = 0x80001000u;
+            for (unsigned j = 0; j < 512; j += 4) {
+                psx_ram_w32(a, base + j, race_random(&seed));
+                psx_ram_w32(a, 0x1f800000u + j, race_random(&seed));
+            }
+            a->i_stat = t % 3 ? 0 : 128;
+            a->dma.chcr[3] = 0;
+            a->dma.dpcr = 0x8000;
+            a->timers[2].counter = race_random(&seed) & 65535;
+            a->timers[2].last_update = 0;
+            a->timers[2].mode = t & 1 ? 0x200 : 0;
+            a->timers[2].target = t % 3 ? 0 : 50000;
+            if (pc == 0x8001ca10u) {
+                psx_ram_w8(a, gp + 0x530, t & 1);
+            } else if (pc == 0x800a3f64u || pc == 0x800a3f74u) {
+                psx_ram_w32(a, 0x800adcacu, t & 1 ? 0 : 100);
+                psx_ram_w32(a, 0x800adcb0u, t % 3 ? t : 0xf0001);
+                r[2] = 12;
+            } else if (pc == 0x8009e5e4u) {
+                r[3] = base + (t & 1 ? 1 : 64); r[4] = t & 7;
+                r[5] = base; r[6] = UINT32_MAX;
+            } else if (pc == 0x80098a80u) {
+                r[18] = base;
+                psx_ram_w32(a, gp + 0x8b4, base);
+                psx_ram_w32(a, base + 0x440, 2);
+                psx_ram_w32(a, base + 0x444, 12);
+                psx_ram_w32(a, base + 0x448, 3);
+                psx_ram_w32(a, base + 0x43c, t % 4 == 0);
+                psx_ram_w32(a, base + 0x414, t % 3);
+                psx_ram_w32(a, base + 0x424, t % 5);
+                r[16] = t & 1 ? 3 : 4000000;
+                if (t & 1) psx_ram_w32(a, base, 4096);
+            } else if (pc == 0x80065b84u) {
+                for (unsigned i = 15; i <= 25; ++i) r[i] &= t % 4 ? 8191 : 0;
+            } else if (pc == 0x8009e1f0u) {
+                psx_ram_w32(a, 0x800ac84cu, 0x1f801800);
+                psx_ram_w32(a, 0x800ac850u, 0x1f801803);
+                a->cd.irq_flags = t & 7;
+            } else if (pc == 0x80059510u) {
+                r[17] = base;
+                r[18] = 0;
+            } else if (pc == 0x800584d0u || pc == 0x800584d8u) {
+                r[23] = base;
+                r[17] = r[30] = base;
+                psx_ram_w16(a, base + 0x33a, 0);
+                psx_ram_w8(a, base + 0x63a, (u8)t);
+                psx_ram_w16(a, base + 0x2dc, (u16)race_random(&seed));
+                if (t & 1) r[29] = 0x1f800100;
+            } else if (pc == 0x80065b18u) {
+                r[2] = r[11] = base;
+                r[7] = 1; r[18] = base + 512;
+                psx_ram_w32(a, r[18], base);
+                if (t & 1) r[29] = 0x1f800100;
+            } else if (pc == 0x8009b7ccu) {
+                psx_ram_w32(a, 0x800b91b4u, race_random(&seed) & 65535);
+                psx_ram_w32(a, 0x800b91b8u, race_random(&seed) & 4095);
+            } else if (pc >= 0x8009eeb8u && pc <= 0x8009f020u) {
+                r[18] = base;
+                psx_ram_w32(a, 0x800bb650u, race_random(&seed));
+                psx_ram_w32(a, 0x800bb654u, t & 1 ? 0x3c0001 : t);
+                psx_ram_w8(a, base, (u8)(t & 1));
+            } else if (pc >= 0x80065a08u && pc <= 0x80065d94u) {
+                if (t & 1) r[29] = 0x1f800180;
+                r[14] = base; r[13] = t % 20; r[18] = base + 512;
+                r[19] &= 255; r[7] = 0; r[12] = 4; r[3] = 3;
+                psx_ram_w32(a, r[18] + 4, base + 1024);
+                psx_ram_w32(a, r[18] + 64, base + 256);
+                psx_ram_w32(a, r[29] + 72, race_random(&seed));
+            } else if (pc == 0x80076bc8u || pc == 0x80076d10u) {
+                if (t & 1) r[29] = 0x1f800100;
+                r[7] = base; r[18] = base + 16; r[8] = base + 512;
+                psx_ram_w32(a, 0x800af6d4u, base + 128);
+            } else if (pc == 0x80058ac0u || pc == 0x80058bc4u) {
+                if (t & 1) r[29] = 0x1f800100;
+                r[5] = r[17] = base + 512; r[6] = base; r[7] = base + 32;
+                r[8] = 4; r[9] = base + 32;
+                psx_ram_w32(a, r[5] + 0x290, race_random(&seed));
+                psx_ram_w32(a, r[5] + 0x400, race_random(&seed));
+                psx_ram_w32(a, r[5] + 0x410, race_random(&seed));
+            } else if (pc == 0x800161ccu) {
+                r[2] = 16 + t % 16; r[4] = base; r[5] = t & 1 ? base + 512 : 0x1f800040;
+                r[6] = 0x1f800000; r[7] = 1 + t % 23; r[12] = 0x01c66000;
+                gte_write_ctrl(&a->gte, 7, t % 3 ? 8192u : (u32)-8);
+            } else if (pc < 0x80050000u) {
+                r[2] = base; r[16] = base + 1024; r[17] &= 0x8007;
+                psx_ram_w32(a, gp + 0x20c, base);
+                psx_ram_w32(a, gp + 0x764, t % 64);
+                psx_ram_w32(a, 0x800af5f0u, base + 1024);
+                psx_ram_w32(a, 0x800af5e8u, base + (t & 1 ? 1024 : 0));
+                psx_ram_w32(a, 0x800af5e0u, base + 1536);
+            } else if (pc < 0x80092000u) {
+                static const char records[] = "12 alpha\0" "345 beta\0" "78 gamma";
+                memcpy(a->ram + 0x100000, records, sizeof(records));
+                psx_ram_w32(a, gp + 0x86c, base + 1024);
+                psx_ram_w32(a, base + 1024 + 0x1e0, base);
+                psx_ram_w16(a, base + 1024 + 0x1e8, sizeof(records));
+                r[3] = r[7] = r[9] = base + 1024;
+                r[4] = r[11] = t & 1 ? 78 : 99; r[5] = 0;
+                r[8] = r[10] = 32;
+                if (pc == 0x80090a48u) r[3] = base;
+                if (pc == 0x800909c8u) r[2] = r[4] = 0;
+            } else if (pc < 0x80095000u) {
+                r[4] = r[15] = base; r[13] = base + 44;
+                r[24] = t & 1 ? base + 512 : base;
+                r[5] = r[24] + 30; r[6] = base;
+                r[14] = t % 2 + 1;
+                r[12] = 0x1f800000; r[25] = r[12] + (t % 3 ? 256 : 16);
+                for (int j = 0; j < 16; ++j) a->scratch[j] &= 7;
+                psx_ram_w32(a, gp + 0x894, r[12]);
+                psx_ram_w32(a, gp + 0x898, 0x1f800100);
+                r[10] = r[11] = 0x1f800100;
+                if (pc == 0x80094534u && t > 2 && t % 3 == 0)
+                    a->next_event = b->next_event = 480;
+            } else if (pc < 0x8009fd20u) {
+                r[4] = r[16] = base;
+                psx_ram_w32(a, base + 60, base + 256);
+                r[3] = 0x1f801040;
+                r[18] = t % 2 ? 128 : 12;
+                psx_ram_w32(a, 0x800ac4bcu, t % 4);
+                if (pc == 0x8009ac2cu) {
+                    r[4] = race_random(&seed) & 65535; r[5] = t % 2 ? 400 : 65536;
+                    r[6] = 0x1f801128; r[7] = 0x1f801124; r[8] = 0x1f801070;
+                    r[9] = 0x1f801120; r[10] = 65536;
+                    if (t % 5 == 0) { a->cpu.pend_reg = 5; a->cpu.pend_val = 60; }
+                }
+            } else {
+                r[3] = pc == 0x8009fdacu ? 0x1f801800 : 0x1f8010b8;
+                r[4] = 0x1000000;
+                if (pc >= 0x8009fdd0u && t % 2) a->dma.chcr[3] = 0x1000000;
+            }
+            if (t & 1) cpu_native_block(a, pc & 0x1fffff, (pc & 0x1fffff) + 128);
+            cpu_set_pc(a, pc);
+            b->cpu = a->cpu; b->gte = a->gte; b->i_stat = a->i_stat;
+            b->dma = a->dma; b->sio = a->sio; b->cd = a->cd;
+            memcpy(b->timers, a->timers, sizeof(a->timers));
+            memcpy(b->scratch, a->scratch, sizeof(a->scratch));
+            memcpy(b->ram + 0x100000, a->ram + 0x100000, 8192);
+            memcpy(b->ram + 0xac000, a->ram + 0xac000, 0x4000);
+            memcpy(b->ram + 0xb9000, a->ram + 0xb9000, 0x3000);
+            b->ovr_resume = 0;
+            bool nested = o->slice_poll && t > 2 && t % 3 == 0;
+            if (nested) {
+                a->stall = b->stall = 91;
+                a->stall_pc = b->stall_pc = 0x80001000u;
+                a->next_event = b->next_event = 0;
+            }
+            u64 deadline = pc == 0x8009b7ccu ? 155 : pc == 0x8009eeb8u ? 62 :
+                           pc == 0x8009ef64u ? 51 : pc == 0x8009f020u ? 25 : 400;
+            if (nested && deadline != 400) {
+                /* One cycle short must leave the interrupted call intact. */
+                CHECK(!o->slice_poll(b, deadline - 1, &cost));
+                CHECK(!cost && !b->ovr_resume && !b->cycles && b->stall == 91);
+                CHECK(!memcmp(&a->cpu, &b->cpu, sizeof(a->cpu)));
+                CHECK(!memcmp(a->timers, b->timers, sizeof(a->timers)));
+                CHECK(!memcmp(a->ram, b->ram, PSX_RAM_SIZE));
+            }
+            bool ok = nested ? o->slice_poll(b, deadline, &cost) : o->fn(b, &cost);
+            if (nested) CHECK(ok && b->stall == 91 && b->stall_pc == a->stall_pc && b->next_event == 0);
+            if (t < 2) CHECK(!ok);
+            if (ok) {
+                ++accepted;
+                CHECK(cost && cost <= (nested ? deadline : b->next_event));
+                cpu_run(a, cost);
+            }
+            u32 end = ok ? (b->ovr_resume ? b->ovr_resume : b->cpu.r[31]) : pc;
+            bool same = a->cycles == (ok ? cost : 0) && a->cpu.pc == end &&
+                a->cpu.next_pc == end + 4 && !a->cpu.branch &&
+                !memcmp(a->cpu.r, b->cpu.r, sizeof(a->cpu.r)) &&
+                !memcmp(a->cpu.ic_tag, b->cpu.ic_tag, sizeof(a->cpu.ic_tag)) &&
+                !memcmp(a->cpu.ic_valid, b->cpu.ic_valid, sizeof(a->cpu.ic_valid)) &&
+                a->cpu.pend_reg == b->cpu.pend_reg &&
+                (!a->cpu.pend_reg || a->cpu.pend_val == b->cpu.pend_val) &&
+                !memcmp(&a->gte, &b->gte, sizeof(a->gte)) &&
+                !memcmp(a->timers, b->timers, sizeof(a->timers)) &&
+                !memcmp(&a->sio, &b->sio, sizeof(a->sio)) && a->i_stat == b->i_stat &&
+                !memcmp(&a->dma, &b->dma, sizeof(a->dma)) &&
+                !memcmp(&a->cd, &b->cd, sizeof(a->cd)) &&
+                !memcmp(a->mem_ctrl, b->mem_ctrl, sizeof(a->mem_ctrl)) &&
+                !memcmp(a->scratch, b->scratch, sizeof(a->scratch)) &&
+                !memcmp(a->ram, b->ram, PSX_RAM_SIZE);
+            CHECK(same);
+            if (!same) {
+                fprintf(stderr, "race path %08X case %u cost %llu end %08X ref %08X\n",
+                        pc, t, (unsigned long long)cost, end, a->cpu.pc);
+                break;
+            }
+        }
+        CHECK(accepted > 0);
+        if (o->resume_poll) {
+            /* Compare interrupted polls one observable boundary at a time.
+             * Cover cold and warm instruction caches, rollover and timeout. */
+            for (unsigned t = 0; t < 128; ++t) {
+                cpu_reset(a);
+                a->cycles = b->cycles = 0;
+                a->stop = b->stop = false;
+                a->stall = b->stall = 91;
+                a->stall_pc = b->stall_pc = 0x80001000u;
+                a->next_event = b->next_event = 0;
+                memset(a->timers, 0, sizeof(a->timers));
+                a->timers[2].counter = race_random(&seed) & 65535;
+                a->timers[2].mode = 0x1800;
+                memcpy(b->timers, a->timers, sizeof(a->timers));
+                a->i_stat = b->i_stat = (t & 2) ? 128 : 0;
+                u32 *r = a->cpu.r;
+                r[4] = (t & 4) ? 65535 : 0;
+                r[5] = (t & 8) ? 0 : 65536;
+                r[6] = 0x1f801128; r[7] = 0x1f801124; r[8] = 0x1f801070;
+                r[9] = 0x1f801120; r[10] = 65536;
+                if (t & 1) cpu_native_block(a, 0x9ac2c, 0x9acb4);
+                cpu_set_pc(a, o->addr);
+                b->cpu = a->cpu;
+                u64 charge = 0;
+                CHECK(o->slice_poll(b, 1 + t % 12, &charge));
+                b->cycles += charge;
+                cpu_set_pc(b, b->ovr_resume);
+                for (unsigned step = 0; step < 48; ++step) {
+                    cpu_run(a, b->cycles);
+                    bool match = a->cycles == b->cycles && a->cpu.pc == b->cpu.pc &&
+                        a->cpu.next_pc == b->cpu.next_pc && a->cpu.branch == b->cpu.branch &&
+                        a->cpu.pend_reg == b->cpu.pend_reg &&
+                        (!a->cpu.pend_reg || a->cpu.pend_val == b->cpu.pend_val) &&
+                        !memcmp(a->cpu.r, b->cpu.r, sizeof(a->cpu.r)) &&
+                        !memcmp(a->cpu.ic_tag, b->cpu.ic_tag, sizeof(a->cpu.ic_tag)) &&
+                        !memcmp(a->cpu.ic_valid, b->cpu.ic_valid, sizeof(a->cpu.ic_valid)) &&
+                        !memcmp(a->timers, b->timers, sizeof(a->timers)) && b->stall == 91;
+                    CHECK(match);
+                    if (!match || b->cpu.pc <= o->addr || b->cpu.pc >= o->resume_end) break;
+                    CHECK(o->resume_poll(b, b->cycles + 1));
+                }
+            }
+        }
+    }
+done:
+    if (a) psx_destroy(a);
+    if (b) psx_destroy(b);
 }
 
 static void test_data(bool update_golden)
@@ -961,6 +1715,45 @@ static void test_data(bool update_golden)
          * touched by the game or by the HLE kernel */
         for (k = 0x6000; k < 0xC000; k++) if (ra.p->ram[k]) nz++;
         CHECK_EQ(nz, 0);
+        if (getenv("NR_TEST_GEOMETRY")) {
+            int j;
+            test_race_paths(ra.p, 32);
+            for (j = ra.p->novr >= GEOMETRY_TRIAL_COUNT ? ra.p->novr - GEOMETRY_TRIAL_COUNT : 0; j < ra.p->novr; ++j) {
+                const psx_override *o = &ra.p->ovr[j];
+                if (o->addr == 0x800103e4u) test_cross_wide(o);
+                if (o->addr == 0x80016140u || o->addr == 0x80048604u)
+                    test_transform_depth(o);
+                bool local = o->addr == 0x80038374u || o->addr == 0x80039844u ||
+                             o->addr == 0x8003bac0u;
+                if (local || o->addr == 0x800a4958u) test_geometry_block(o);
+                bool object = o->addr == 0x80048490u || o->addr == 0x8004852cu ||
+                              o->addr == 0x800485d4u || o->addr == 0x80048654u;
+                int index = j - (ra.p->novr - GEOMETRY_TRIAL_COUNT);
+                if (hot_case(o->addr) || o->addr == 0x8001a3a8u || o->addr == 0x800a0b30u || o->addr == 0x80062888u) {
+                    unsigned variant;
+                    CHECK(o->calls > o->declined);
+                    unsigned count = o->addr == 0x8001a3a8u ? 14 : o->addr == 0x800a0b30u ? 33 :
+                                     o->addr == 0x800a0990u ? 9 :
+                                     o->addr == 0x8001a1c8u ? 6 : 4;
+                    for (variant = 0; variant < count; ++variant)
+                        compare_geometry_variant(ra.p, o, variant);
+                }
+                if ((index >= 36 && index < 65) || geometry_case(o->addr))
+                    compare_geometry_case(ra.p, o);
+                /* These paths have direct tests outside the scripted race. */
+                CHECK(o->declined <= o->calls);
+                /* Continuations may arrive only when the next event is too close. */
+                if (o->addr != 0x800382f0u && (o->calls ||
+                    ((index < 65 || geometry_case(o->addr)) && !local && !object &&
+                     o->addr != 0x800103e4u && o->addr != 0x80048604u))) {
+                    CHECK(o->calls > o->declined);
+                }
+                CHECK(o->resumed <= o->calls - o->declined);
+                fprintf(stderr, "  %s calls=%llu declined=%llu resumed=%llu\n", o->name,
+                        (unsigned long long)o->calls, (unsigned long long)o->declined,
+                        (unsigned long long)o->resumed);
+            }
+        }
         nr_app_shutdown(&ra);
     }
     /* enhanced rendering (4x, 16x SSAA, 24-bit, bilinear, PGXP) leaves the
@@ -1123,6 +1916,9 @@ int main(int argc, char **argv)
     bool update = argc > 1 && strcmp(argv[1], "--update-golden") == 0;
     nr_log_set_level(NR_LOG_ERROR);
     test_cpu();
+    test_native_geometry();
+    test_native_lighting();
+    test_geometry_transfers();
     test_gte();
     test_gpu();
     test_dma();

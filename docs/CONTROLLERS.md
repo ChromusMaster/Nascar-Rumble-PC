@@ -129,6 +129,11 @@ Player 2 has no keys by default. Engine keys: **Esc** pause and quit dialog,
 
 ## 7. Validation status
 
+Two [scripted tests](STATUS.md#two-player-observations) reached split
+screen. Connecting port 2 alone left the game in single-player mode, even
+when both ports sent input. Select two players in the menu and confirm
+that both vehicles respond. These tests bypass physical USB input.
+
 The HID descriptor parser and the report decoding are covered by unit tests
 with synthetic descriptors (a "PC Twin Shock"-style pad with 5 axes, a hat,
 12 buttons and vendor padding; a game pad using report IDs). The system-driver path is SDL2's own code. **No physical

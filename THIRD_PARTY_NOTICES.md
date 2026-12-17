@@ -103,6 +103,13 @@ none of them is distributed.
   the SDL forum report on DragonRise layouts were consulted for generic
   controller layouts (no data copied; SDL ships its own database).
 
+## Local analysis tools
+
+Ghidra supplied the function boundaries used for the [coverage
+analysis](docs/FORMATS.md#coverage-of-the-reference-script). The engine
+has no runtime dependency on Ghidra. Its local exports stay outside the
+distribution.
+
 ## Projects consulted (no code copied)
 
 Provided as references for how reimplementation projects are organised:

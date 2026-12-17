@@ -313,3 +313,19 @@ Tests compare each nested path against the supplied executable at the
 minimum accepted window. One cycle below the minimum, refusal must leave
 CPU, RAM, timer state and the outer stall intact. Count every attempt,
 including refusals, using the same registered entries as the paired run.
+
+### Coverage of the reference script
+
+The reference trace reached 1,199 of 1,594 mapped functions. The other
+395 remain unobserved on this route. An entry hit establishes reachability
+only. It cannot establish coverage of all branches or game modes.
+
+| Classification outside the exported function ranges | PCs | AOT operations |
+| --- | ---: | ---: |
+| Local kernel vectors, handlers and stubs | 154 | 5,695,588 |
+| Possible owners reached through 13 indirect targets | 303 | 1,626,255 |
+| Interior gap in `800A49D0` | 2 | 1,582 |
+| Total | 459 | 7,323,425 |
+
+Keep the candidate links in the local analysis. Counting them as new
+Ghidra functions would change the denominator between runs.

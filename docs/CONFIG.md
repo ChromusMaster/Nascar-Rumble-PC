@@ -217,6 +217,16 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--trace`, `--dump-hle`, `--peek ADDR`, `--watch-pc ADDR`, `--watch-write ADDR`, `--profile-pc A,B` | debugging |
 | `--profile-race FILE`, `--profile-stock FILE`, `--strict-manual FILE` | headless only, must be the first option, needs `--input-script`: exact 5,600-frame instruction profile (TSV). `--profile-race` adds the native trials, `--profile-stock` keeps the standard overrides, `--strict-manual` halts (exit 3) on the first instruction without a native implementation. See [FORMATS.md](FORMATS.md) and `memory.md` ("Native progress reports") |
 
+For a two-player profile, put the profiler first and connect port 2.
+
+```text
+nrengine_headless --profile-race build/re_analysis/pair2.tsv --pad2 --input-script two_players.txt DISC
+```
+
+Use a fresh output path and substitute your local script and disc paths.
+The script must select two players in the menu. Keep its results separate
+from the single-player baseline.
+
 ### Scripted input
 
 Text, one line per change: `frame buttons`, where buttons is `none` or a

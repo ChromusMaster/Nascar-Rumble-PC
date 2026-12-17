@@ -99,6 +99,13 @@ file is never written.
 Restrictions: the executable (`SLUS_010.68`) and `SYSTEM.CNF` cannot be
 replaced; files that do not exist on the disc are ignored with a warning.
 
+## Comparing a mod with the reference run
+
+Run the [single-player check](TESTS.md#race-regression-procedure) with
+the original content first. Record modded runs separately. A replacement
+screen can change the VRAM checksum even when the native routines behave
+correctly.
+
 ## Other mods
 
 `mods.load` in `nrengine.ini` (or `--mod` for `nrengine_headless`) loads other

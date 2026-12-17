@@ -156,6 +156,11 @@ unit tests.
 
 ## Validation status
 
+The [headless race checks](STATUS.md#native-race-checkpoint) compare
+console VRAM at two frames. They can catch changes in geometry, lighting
+or dithering that affect those frames. Window scaling, presentation,
+post-processing and renderer performance require separate tests.
+
 Current branch (2026-12-15): every renderer builds on Windows with GCC 16.2,
 SDL3 and warnings as errors; the CI builds them too (`windows-gui` job).
 Direct3D 9/10/11/12 now detect a lost or removed device when presenting and

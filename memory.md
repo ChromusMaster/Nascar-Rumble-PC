@@ -3,8 +3,8 @@
 This file is the single source of rules and context for any LLM (Claude,
 GPT/Codex, Gemini, Copilot, …) working on this repository. Read it **before**
 doing anything. Keep it current: when a fact here changes, update the file in
-the same change, and add a line to the log at the end. `AGENTS.md` and
-`CLAUDE.md` only point here.
+the same change, and add a line to the log at the end. `AGENTS.md`,
+`CLAUDE.md` and `CODEX.md` only point here.
 
 The user writes in Portuguese (Brazil); answer in the user's language. Code,
 comments, commit messages and documentation are written in **English**.
@@ -147,6 +147,16 @@ instructions with the matched golden stock count. Keep the zero-override
 comparison separate. See docs/FORMATS.md for NR_AUDIT and --strict-manual.
 Keep both the original before_pad reports and the current reports local.
 
+### Last measured checkpoint
+
+See [STATUS.md](docs/STATUS.md#native-race-checkpoint) for the 2026-12-17
+measurements at `d404b28`. The matched stock count was 1,391,407,679.
+The private run used 208,932,919 AOT operations and zero interpreted
+instructions (84.98% manual reduction, 9.66% refusals). Recheck after
+changes to the core. Preserve the original baseline and use fresh outputs.
+Two scripted split-screen runs have separate observations. Keep C99
+through validation of a complete story-mode playthrough.
+
 ## Update log
 
 Add one line per change to this file: date (YYYY-MM-DD), who, what.
@@ -158,3 +168,5 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-17 — Codex (GPT-Astra-Features) — added paired AOT audit and serial poll validation.
 - 2026-12-17 — Codex (GPT-Astra-Features) — recorded seven partial race paths and the unmapped-site audit. Keep C99 until a complete story-mode playthrough is validated.
 - 2026-12-17 — Codex (GPT-Astra-Features) — documented and tested bounded CD and serial dispatch during interrupted native calls.
+- 2026-12-17 — Codex (GPT-Astra-Features-v2) — linked the measured manual conversion, refusal and split-screen results.
+- 2026-12-17 — Codex (GPT-Astra-Features-v2) — added the Codex entry point for shared instructions.

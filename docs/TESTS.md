@@ -93,6 +93,21 @@ access costs were calibrated from the `cpu/access-time` hardware log of the
 same project. These files are not part of this repository; the comparison was
 done locally.
 
+## Race regression procedure
+
+1. Run the normal suite with `NR_DISC` set to the local CUE and
+   `NR_TEST_GEOMETRY=1`. The Windows GCC checkpoint at `d404b28` passed
+   12,384 checks with zero skipped groups and five additional CTest tests.
+2. Run the same single-player script with `--profile-stock` and
+   `--profile-race`. Verify both checksums against
+   [the golden file](../tests/golden_slus01068.txt).
+3. Pair the trial capture with the [private AOT run](FORMATS.md#private-strict-race-validation).
+   Compare per-PC counts, native attempts, declines and sector reads.
+   Equal final pictures alone can hide different execution paths.
+4. Run `--strict-manual` separately. Record the first missing path even
+   when the paired test passes. Track [two-player observations](STATUS.md#two-player-observations)
+   under separate scripts and output names.
+
 ## Diagnostics
 
 | Need | Command |

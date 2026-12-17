@@ -72,3 +72,11 @@ Images containing text need compatible user-supplied replacements, such as `file
 Use the engine log to distinguish malformed text, duplicate IDs, unsupported characters, excessive message length and missing overlays. If a pack fails, remove the offending entry or switch back to Original. Pack files and launcher catalogs are read with `nr_read_file_under`, which leaves no window between the path check and the read (a link swapped in meanwhile is refused). Aggregate overlay memory budgeting remains follow-up work.
 
 `[options]` apply only to the `text.txt` that contains them, wherever the section appears in the file. Translated menu texts are written to memory again after a save state is loaded.
+
+## Testing translated screens
+
+Use the same scripted menu inputs with the game catalog disabled and
+enabled. Check translated labels for clipping in both single-player
+and split-screen layouts. Keep any captures private. The [race
+checksums](STATUS.md#native-race-checkpoint) cover the original content
+and do not establish translation coverage.

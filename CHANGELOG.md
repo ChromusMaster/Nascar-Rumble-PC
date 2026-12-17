@@ -9,6 +9,17 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (9b3c400).
 b8586ed (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (native race diagnostics)
+
+- Added headless trials for geometry, lighting, terrain, video, timers,
+  controller transfers and CD commands. The playable defaults stay unchanged.
+- Added paired profiling, private ahead-of-time (AOT) validation and a
+  manual-only stop on the first uncovered instruction.
+- Preserved pending stalls across nested serial and CD calls. The
+  [reference run](docs/STATUS.md#native-race-checkpoint) passed both VRAM
+  checks and brought refusals below 10%.
+- Exercised split-screen racing with two scripted controllers.
+
 ## Unreleased (branch `claude-fixes`)
 
 Result of a full audit of the repository. Verified with GCC 16.2 + SDL3 on

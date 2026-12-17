@@ -89,6 +89,29 @@ DecodeBS (MDEC decoder) @ 8009905C calls=498 declined=0 verified_ok=498 mismatch
 The data test (`nrtests` with `NR_DISC`) repeats the verification over the
 first 1 500 frames and fails on any mismatch.
 
+## Headless race trials
+
+The table above covers the standard engine. On the reference executable,
+`--profile-race` enables additional C99 paths. The measured run registered
+273 entries including an observer. A single routine may have several
+entries. A successful partial path can resume inside the original function.
+
+| Mode | What happens at an uncovered instruction |
+| --- | --- |
+| Ordinary race profile | The interpreter executes it. |
+| Private AOT race profile | A locally generated block executes it. Missing or changed code stops the run. |
+| `--strict-manual` | Execution stops before either backend runs. Exit 3 reports the frame, PC, link register and reason. |
+
+The manual check first stopped at frame 1, PC `800A5440`, with link
+register `80001CA0`. A live link register alone cannot prove the caller.
+For the next conversion, check both the entry and the continuation, then
+compare the paired traces as described in [FORMATS.md](FORMATS.md).
+
+The controller wait now yields at device deadlines. The measured
+`PadWait` path declined zero of 148,224 attempts. CD and serial helpers
+also check the cycles available inside interrupted calls. A short window
+must leave the outer stall available to resume unchanged.
+
 ## Adding a routine
 
 1. Locate and understand the function (`nrtool disasm`, `--watch-pc`,

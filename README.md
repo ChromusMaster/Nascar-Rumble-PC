@@ -76,6 +76,12 @@ deliberately not part of the repository.
 
 ## Current status
 
+The playable engine still uses a MIPS interpreter. In a separate headless
+test, handwritten C99 reduced the instruction count by **84.98%** from
+boot through the start of a single-player race. The remaining work ran as
+locally compiled code in a private test build. See the [measurements and
+limits](docs/STATUS.md#native-race-checkpoint).
+
 | Milestone | Status |
 |---|:---:|
 | Boot without a BIOS (HLE kernel), legal screen, logos, intro video with audio in sync | ✅ |
@@ -92,7 +98,8 @@ deliberately not part of the repository.
 | MSAA 2x/4x/8x next to SSAA (GPU renderers): settings ready; renderer integration pending | 🔧 prepared |
 | Anisotropic filtering up to 16x and AMD FidelityFX CAS (GPU renderers): settings ready; shaders pending | 🔧 prepared |
 | AMD FSR 1.0 window scaling (any GPU, OpenGL/Direct3D 10–12): settings and launcher options ready; shaders pending | 🔧 prepared |
-| Full races to the results screen, championship, 2-player, every track and car | ⏳ not walked through systematically |
+| Two-player split screen | Two scripted runs reached racing. Full races remain open. |
+| Full races to the results screen, championship, every track and car | ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, MSVC, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (software renderer does) | ⏳ |
 

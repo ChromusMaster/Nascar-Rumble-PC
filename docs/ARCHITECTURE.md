@@ -109,6 +109,18 @@ replaced without touching the core.
 - Observers run C code at an address and then let the original instruction
   execute (used by the steady physics step and by the BS table capture).
 
+### Headless execution paths
+
+The race profiler can intercept an entry, execute a bounded C99 path and
+resume at a continuation PC. The next device deadline limits how much
+work fits. An interrupted call retains its return PC and outstanding cycles.
+Advancing a poll past DMA completion could expose a different status value.
+
+Private ahead-of-time builds replace instruction dispatch with compiled
+blocks while retaining the register file, delay slots, caches and device
+scheduler. [Manual auditing](NATIVE.md#headless-race-trials) stops before
+dispatch and exposes gaps that compiled execution would otherwise cover.
+
 ## Timing
 
 Pace fidelity (the race running at ~40 fps, the countdown at 60) depends on:

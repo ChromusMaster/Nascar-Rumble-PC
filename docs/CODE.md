@@ -335,3 +335,15 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 - Purpose: whether a renderer runs the FSR passes (false until implemented)
   and why not.
 
+## Native race diagnostics
+
+| Source | Where to look |
+| --- | --- |
+| `src/app/main_headless.c` | Profile selection, scripted runs and diagnostics |
+| `src/native/race.c` | Game-specific entries and bounded continuations |
+| `src/native/geometry.c`, `geometry_paths.c`, `game_geometry.c` | Geometry operations and game call paths |
+| `scripts/race_metrics.py` | Paired execution counts and coverage against the saved baseline |
+| `scripts/race_audit.py`, `scripts/race_unmapped.py` | Refusal analysis and candidate ownership of unmapped addresses |
+
+See [FORMATS.md](FORMATS.md) for register effects, stack offsets and
+the minimum accepted cycle windows.

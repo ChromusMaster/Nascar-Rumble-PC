@@ -398,3 +398,18 @@ licence, see `THIRD_PARTY_NOTICES.md`) together with the `.exe` files.
   values with `tests/golden_slus01068.txt` (see [TESTS.md](TESTS.md)).
 - Real time only affects the presentation pace in the window; the emulated
   machine always advances in whole video frames.
+
+## Private race diagnostics
+
+Start with a separate Release build using `-DNR_BUILD_SDL=OFF` and
+`-DNR_WERROR=ON`. Keep the normal test build available for comparison.
+The [capture and replay procedure](FORMATS.md#private-strict-race-validation)
+uses two additional build directories.
+
+| CMake setting | Purpose |
+| --- | --- |
+| `NR_CAPTURE_LOCAL_CODE=ON` | Enable capture. The environment variable of the same name supplies the private output path. |
+| `NR_RACE_AOT_MAP` | Select the local map for a strict build of `nrengine_headless`. |
+| `NR_AUDIT=ON` | Enable single-threaded instrumentation for the private validation build. |
+
+Keep generated source and linked executables out of packages.

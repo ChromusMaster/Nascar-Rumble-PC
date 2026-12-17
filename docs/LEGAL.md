@@ -62,6 +62,13 @@ The hardware tables (SPU Gaussian interpolation, GTE division, BS Huffman
 codes, MDEC tables) follow public technical documentation of the PlayStation
 (see `THIRD_PARTY_NOTICES.md`).
 
+### Private profiling output
+
+A local race map can contain executable words from the disc. Generated C
+and binaries linked with those blocks carry the same restriction. Keep
+them, traces and screenshots local. Share aggregate counts and checksums
+as in the [status report](STATUS.md#native-race-checkpoint).
+
 ## Package check
 
 `scripts/check_package.py` walks a folder (or a ZIP) and fails if it finds

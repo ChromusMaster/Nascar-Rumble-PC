@@ -13,6 +13,46 @@ Reference used for all validation: NASCAR Rumble (USA), SLUS-01068, CUE/BIN
 image of 111 075 sectors, executable SHA-1
 `2726ac3e6f3d756f78982f7c66e507fc3aaf7aff`.
 
+## Native race checkpoint
+
+Measured on 2026-12-17 with the work recorded in `d404b28`, before the
+subsequent main-branch fixes. The 5,600 frames include boot, menus and the
+start of racing. Both the stock and trial paths reproduced VRAM checksums
+`9B2E1255` at frame 400 and `50A0F62F` at frame 5,600.
+
+| Single-player comparison | Operations left after handwritten C99 | Refused calls |
+| --- | ---: | ---: |
+| Stock engine with the standard decoder | 1,391,407,679 | 0 |
+| After seven partial conversions | 212,573,282 | 1,152,554 |
+| After bounded serial and CD calls | 208,932,919 | 922,672 |
+
+Of 9,550,978 attempts, **9.66%** declined. The last change avoided 229,882
+declines and 3,640,363 operations. The cumulative **84.98%** reduction
+measures dynamic instructions on this script. It gives no estimate of
+frame rate or how much of the story is playable. Reaching 90% requires
+removing another 69,792,152 operations under the same checks.
+
+The paired private AOT build interpreted zero instructions and executed
+208,932,919 translated operations at 82,944 addresses. The [manual-only
+check](NATIVE.md#headless-race-trials) still stops during boot.
+Disabling all overrides yielded 1,619,062,958 instructions and a different
+final checksum (`B44C90EC`). Keep this timing discrepancy open and exclude
+that run from the matched comparison.
+
+### Two-player observations
+
+Both scripts reached split screen with two active vehicles using the
+interpreter-backed profiler. Both matched the boot checksum. The final
+checksums are observations for separate scripts, pending regression tests.
+
+| Input timing | Attempts | Refusals | Rate | Frame 5,600 |
+| --- | ---: | ---: | ---: | --- |
+| Earlier start | 9,834,179 | 936,555 | 9.52% | `9A4F5F9C` |
+| Later start | 9,672,284 | 923,930 | 9.55% | `18A8AAB2` |
+
+The lower percentages coexist with more refused calls than in single
+player. Neither script establishes full-race or multiplayer AOT coverage.
+
 ## 1. Validated in practice
 
 | Item | How it was validated |
@@ -30,7 +70,7 @@ image of 111 075 sectors, executable SHA-1
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
 Not validated in this release: **full races** (several laps up to the
-results), championship, 2-player modes (port 2 implemented, not exercised),
+results), championship, two-player races through results,
 every track and car, options, help screens and credits, saving/loading a
 championship. These paths use the same core and did not trigger missing
 features, but they were not walked through systematically.
@@ -134,7 +174,7 @@ Each item may produce behaviour different from the real hardware.
 | D7 | CD-ROM | estimated seek times; CD-DA and XA-ADPCM are implemented but NASCAR Rumble uses neither (one data track, no XA audio sector), so they are covered only by synthetic tests; XA is resampled linearly to 44100 Hz (the drive uses a 6x interpolation filter) | approximate loading times |
 | D8 | HLE kernel | reimplemented from documentation; the original BIOS `SysDeqIntRP` bug is not reproduced; minimal `DefInt`/threads semantics | only affects software relying on these details (not seen in this game) |
 | D9 | Memory card | served at sector level by the HLE kernel with the retail event sequence, one sector per video field; on the SIO bus the card answers "not connected". A card file of another size is kept as `<name>.bak` and replaced by a new card; an unreadable file leaves the slot empty (never overwritten) | card access is faster than on the console; games accessing the card directly would fail (this one uses the BIOS) |
-| D10 | Controller | digital pad only; no DualShock analog/vibration; the 2-player path was **not** validated | — |
+| D10 | Controller | digital pad only; no DualShock analog/vibration; scripted split screen reached racing, physical pads still unverified | — |
 | D11 | Natives | native BS decoder time modelled linearly (+0.3 % aggregate; individual calls vary) | slightly different video decoding pace |
 | D12 | MDEC/DMA | data transferred at once; completion delayed by a model | — |
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |

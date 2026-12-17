@@ -172,7 +172,7 @@ static bool terrain_face(psx *p, u64 *cycles)
     if (r[6] >= 8192 || r[7] >= 8192) {
         u32 end = (s32)r[6] < 0 ? 0x64800 : (s32)r[7] < 0 ? 0x64808 :
                   r[6] >= 8192 ? 0x64810 : 0x6481c;
-        *cycles = cpu_native_block(p, 0x647f4, end) + (end == 0x6481c ? 2 : 1) * load_time(ids);
+        *cycles = cpu_native_block(p, 0x647f4, end) + (u64)(end == 0x6481c ? 2 : 1) * load_time(ids);
         *cycles += cpu_native_block(p, 0x64990, 0x64998);
         r[2] = 0;
         return true;
@@ -639,7 +639,7 @@ static u32 grid_read(edge_query *q, u32 a, unsigned bytes)
 static void edge_time(edge_query *q, u32 begin, u32 end, unsigned loads, unsigned stack)
 {
     q->cost += cpu_native_block(q->p, 0x60000 + begin, 0x60000 + end) +
-               5u * loads + load_time(q->p->cpu.r[29] - 128) * stack;
+               (u64)5 * loads + (u64)load_time(q->p->cpu.r[29] - 128) * stack;
 }
 
 static bool straddles(edge_query *q, bool second)
@@ -955,7 +955,7 @@ static bool camera_matrix(psx *p, u64 *cycles, u32 pc, unsigned shift, bool tran
         p->cpu.r[13] = v[8] & 0xffffu;
         p->cpu.r[14] = 0;
     }
-    *cycles = cpu_native_block(p, pc, pc + (translate ? 208 : 184)) + count * load_time(a);
+    *cycles = cpu_native_block(p, pc, pc + (translate ? 208 : 184)) + (u64)count * load_time(a);
     return true;
 }
 
@@ -1497,7 +1497,7 @@ static bool rotate_list(psx *p, u64 *cycles, bool wide)
     x = psx_ram_r32(p, src);
     y = psx_ram_r32(p, src + 4);
     z = wide ? psx_ram_r32(p, src + 8) : 0;
-    *cycles = cpu_native_block(p, start, loop) + (count + 1) * (step / 4) * load_time(src);
+    *cycles = cpu_native_block(p, start, loop) + ((u64)count + 1) * (step / 4) * load_time(src);
     for (i = 0; i < count; ++i) {
         u32 j;
         if (wide) vector_input(&p->gte, ((x >> 4) & 65535) | ((y >> 4) << 16), z >> 4);
@@ -1597,7 +1597,7 @@ static bool project_list(psx *p, u64 *cycles, bool scaled, u32 offset)
 }
 
 static bool project_depth_list(psx *p, u64 *cycles) { return project_list(p, cycles, false, 0); }
-static bool project_scaled_list(psx *p, u64 *cycles) { return project_list(p, cycles, true, 0); }
+static bool project_scaled_list(psx *p, u64 *cycles) { return !p->stall && project_list(p, cycles, true, 0); }
 
 /* These axis loaders leave the current translation untouched. */
 static bool load_axes_only(psx *p, u64 *cycles, bool columns, u32 pc)
@@ -1739,7 +1739,7 @@ static bool rotate_vectors(psx *p, u64 *cycles, bool paired)
         !span(p, src, n ? (n + 1) * 12 : 4, 4) ||
         (n && (!span(p, dst, n * 12, 4) || (paired && !span(p, other, n * 12, 4)))))
         return false;
-    *cycles = cpu_native_block(p, pc, pc + (n ? 40 : 8)) + (n ? 3 : 1) * load_time(src);
+    *cycles = cpu_native_block(p, pc, pc + (n ? 40 : 8)) + (u64)(n ? 3 : 1) * load_time(src);
     if (n) for (j = 0; j < 3; ++j) v[j] = psx_ram_r32(p, src + j * 4) >> 4;
     for (i = 0; i < n; ++i) {
         g->data.vertex[0].xy = (v[0] & 0xffffu) | (v[1] << 16);
@@ -2652,7 +2652,7 @@ static bool mesh_face(psx *p, u64 *cycles, packet_backup *backup)
         *cycles += cpu_native_block(p, tri ? 0x15d34 : 0x15d38, !r[6] ? 0x15d74 : !overlay ? 0x15d84 : tri ? 0x15d8c : 0x15db4);
         r[2] = tail >> 16;
         if (overlay) {
-            *cycles += cpu_native_block(p, tri ? 0x15db4 : 0x15dbc, 0x15e28) + (tri ? 3 : 4) * load_time(r[21]);
+            *cycles += cpu_native_block(p, tri ? 0x15db4 : 0x15dbc, 0x15e28) + (u64)(tri ? 3 : 4) * load_time(r[21]);
             r[31] -= tri ? 32 : 40;
             out = r[31];
             psx_ram_w32(p, out, tag | (tri ? 0x07000000u : 0x09000000u));
@@ -2664,7 +2664,7 @@ static bool mesh_face(psx *p, u64 *cycles, packet_backup *backup)
                 else psx_ram_w16(p, dst + 4, (u16)tex[v]);
             }
         }
-        *cycles += cpu_native_block(p, 0x15e28, tri ? 0x15e78 : 0x15e88) + (tri ? 3 : 4) * load_time(r[20]);
+        *cycles += cpu_native_block(p, 0x15e28, tri ? 0x15e78 : 0x15e88) + (u64)(tri ? 3 : 4) * load_time(r[20]);
     } else {
         *cycles += cpu_native_block(p, 0x15e88, tri ? 0x15e90 : 0x15ea0);
         *cycles += cpu_native_block(p, tri ? 0x15ea0 : 0x15ea4, indexed ? 0x15ee0 : 0x15ed0);
@@ -3736,4 +3736,5 @@ void nr_register_geometry_trials(psx *p)
     }
     if (nr_crc32(0, psx_ram_ptr(p, 0x800a0990u), 376) == 0x4e18ae94u)
         psx_override_add(p, 0x800a0990u, video_timer, "VideoTimer", false);
+    nr_register_race_paths(p);
 }

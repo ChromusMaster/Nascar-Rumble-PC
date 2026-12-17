@@ -119,7 +119,7 @@ set(NR_CORE_SOURCES
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c src/native/geometry.c src/native/game_geometry.c src/native/geometry_paths.c
+  src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c src/native/geometry.c src/native/race.c src/native/game_geometry.c src/native/geometry_paths.c
   src/render/rlist.c src/render/gfx.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
@@ -160,8 +160,48 @@ message(STATUS "Problem reports go to: ${NR_ISSUES_URL_FINAL} (commit ${NR_GIT_C
 set_source_files_properties(src/common/crash.c PROPERTIES COMPILE_DEFINITIONS
   "NR_ISSUES_URL=\"${NR_ISSUES_URL_FINAL}\";NR_GIT_COMMIT=\"${NR_GIT_COMMIT}\"")
 
+option(NR_AUDIT "Instrument single-threaded headless AOT validation" OFF)
+if(NR_AUDIT)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  foreach(unit race game_geometry geometry_paths pace native)
+    set(input "${CMAKE_CURRENT_SOURCE_DIR}/src/native/${unit}.c")
+    set(tool "${CMAKE_CURRENT_SOURCE_DIR}/scripts/audit_guards.py")
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/audit/${unit}.c")
+    list(REMOVE_ITEM NR_CORE_SOURCES "src/native/${unit}.c")
+    add_custom_command(OUTPUT "${output}" COMMAND "${Python3_EXECUTABLE}" "${tool}" "${input}" "${output}"
+                       DEPENDS "${input}" "${tool}" VERBATIM)
+    list(APPEND NR_CORE_SOURCES "${output}")
+  endforeach()
+  list(APPEND NR_CORE_SOURCES src/psx/audit.c)
+endif()
 add_library(nrcore STATIC ${NR_CORE_SOURCES})
+if(NR_AUDIT)
+  target_include_directories(nrcore PRIVATE src/native)
+  target_compile_definitions(nrcore PUBLIC NR_AUDIT)
+endif()
 target_include_directories(nrcore PUBLIC src)
+set(NR_RACE_AOT_MAP "" CACHE FILEPATH "Private race code map, local validation only")
+option(NR_CAPTURE_LOCAL_CODE "Enable private code capture during profiling" OFF)
+if(NR_CAPTURE_LOCAL_CODE)
+  target_compile_definitions(nrcore PUBLIC NR_CAPTURE_LOCAL_CODE)
+endif()
+if(NR_RACE_AOT_MAP)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(generator "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compile_race.py")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${generator}" "${NR_RACE_AOT_MAP}")
+  file(SHA256 "${NR_RACE_AOT_MAP}" map_hash)
+  set(local_dir "${CMAKE_CURRENT_BINARY_DIR}/race_local/${map_hash}")
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${generator}" "${NR_RACE_AOT_MAP}" "${local_dir}" RESULT_VARIABLE result)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Cannot compile private race map")
+  endif()
+  file(GLOB blocks "${local_dir}/*.c")
+  target_sources(nrcore PRIVATE ${blocks})
+  target_compile_definitions(nrcore PUBLIC NR_RACE_AOT)
+  if(NOT MSVC)
+    set_source_files_properties(${blocks} PROPERTIES COMPILE_OPTIONS "-O0")
+  endif()
+endif()
 target_compile_definitions(nrcore PUBLIC NR_VERSION_STRING="${NR_VERSION_FULL}")
 if(WIN32)
   target_link_libraries(nrcore PUBLIC shell32 bcrypt)
@@ -323,7 +363,7 @@ endif()
 # icon in the XDG locations, udev rule for direct USB controller access.
 # No game file is ever installed or packaged: the user supplies the disc.
 # ---------------------------------------------------------------------------
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT NR_RACE_AOT_MAP)
   include(GNUInstallDirs)
   set(NR_INSTALL_TARGETS nrengine_headless nrtool)
   if(TARGET nrengine)

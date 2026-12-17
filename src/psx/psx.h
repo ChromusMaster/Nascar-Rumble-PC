@@ -4,6 +4,7 @@
 #ifndef NR_PSX_H
 #define NR_PSX_H
 
+#include <stdio.h>
 #include "../common/common.h"
 #include "../disc/disc.h"
 #include "../native/geometry_state.h"
@@ -286,12 +287,27 @@ typedef bool (*psx_native_fn)(psx *p, u64 *cycles);
 typedef struct {
     u32 addr;
     psx_native_fn fn;
+    /* Pure polls may consume time up to the current dispatch boundary. */
+    bool (*slice_poll)(psx *p, u64 until, u64 *cost);
+    bool (*resume_poll)(psx *p, u64 until);
+    u32 resume_end;
     const char *name;
     u64 calls, declined, resumed;
     u64 verified_ok, verified_bad;
     u64 orig_cycles, native_cycles; /* totals measured in verify mode */
     bool observe_only;   /* runs before the original (e.g. captures a table) */
 } psx_override;
+#ifdef NR_AUDIT
+bool nr_reject(const char *);
+bool audit_open(void);
+void audit_frame(u64);
+void audit_reset(void);
+void audit_decline(psx *, const psx_override *, u64);
+void audit_pc(psx *);
+void audit_transition(const psx_cpu *);
+void audit_io(u32, int, bool);
+bool audit_close(u64);
+#endif
 
 /* --------------------------------------------------------------- Machine --- */
 /* Both profilers are transient. Keep a single pointer in the machine
@@ -304,6 +320,11 @@ typedef struct {
         u32 samples[PSX_RAM_SIZE / 4];
         u64 hits[PSX_RAM_SIZE / 4];
     } pc;
+    /* Optional local translation input. Never included in profile reports. */
+    bool strict_manual;
+    u64 aot_steps;
+    FILE *capture;
+    u32 *last_word;
 } psx_profile;
 
 struct psx {
@@ -533,7 +554,7 @@ void hle_call_capture(psx *p, u32 func, psx_cpu *after);
 
 /* overrides.c */
 void psx_override_add(psx *p, u32 addr, psx_native_fn fn, const char *name, bool observe_only);
-bool psx_override_try(psx *p, u32 pc);
+bool psx_override_try(psx *p, u32 pc, u64 until);
 void psx_override_report(psx *p);
 
 #endif

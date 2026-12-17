@@ -30,11 +30,16 @@ def load(path):
         rows = csv.reader(stream, delimiter='\t')
         kind, count, boot, race, hooks = next(rows)
         hits, tracks, calls, denied, resumed = {}, {}, 0, 0, 0
+        compiled, steps = {}, None
         native = []
         entries = 0
         for row in rows:
             if row[0] == 'pc':
                 hits[row[1]] = int(row[2])
+            elif row[0] == 'aot_total' and steps is None:
+                steps = int(row[1])
+            elif row[0] == 'aot' and row[1] not in compiled and int(row[2]) > 0:
+                compiled[row[1]] = int(row[2])
             elif row[0] == 'track':
                 tracks[row[1]] = int(row[2])
             elif row[0] in ('hook', 'observe'):
@@ -49,7 +54,13 @@ def load(path):
                 raise ValueError(row)
     if kind != 'race' or sum(hits.values()) != int(count) or int(hooks) != entries:
         raise ValueError(f'Incomplete profile: {path}')
-    return dict(instructions=int(count), crc=[boot, race], registrations=entries,
+    extra = {}
+    if compiled or steps is not None:
+        if not compiled or sum(compiled.values()) != steps or hits:
+            raise ValueError(f'Invalid AOT profile: {path}')
+        extra = dict(compiled_steps=steps, compiled_sites=len(compiled),
+                     compiled_top20=sorted(compiled.items(), key=lambda item: -item[1])[:20])
+    return dict(**extra, instructions=int(count), crc=[boot, race], registrations=entries,
                 calls=calls, declined=denied, resumed=resumed,
                 refusal_pct=100 * denied / calls if calls else None,
                 track_sectors_read=tracks, native_entries=native), hits
@@ -59,10 +70,10 @@ def coverage(folder, ref, current, native, original):
     functions = {}
     sites = defaultdict(set)
     owners = defaultdict(list)
-    with (folder / 'functions.tsv').open() as stream:
+    with (folder / 'functions.tsv').open(encoding='utf-8') as stream:
         for addr, name, size in csv.reader(stream, delimiter='\t'):
             functions[addr.upper()] = name
-    with (folder / 'sites.tsv').open() as stream:
+    with (folder / 'sites.tsv').open(encoding='utf-8') as stream:
         for addr, pc, *_ in csv.reader(stream, delimiter='\t'):
             sites[addr.upper()].add(pc.upper())
             owners[pc.upper()].append(addr.upper())
@@ -70,7 +81,7 @@ def coverage(folder, ref, current, native, original):
         raise ValueError('Inconsistent Ghidra maps')
     cold, partial, unknown, totals = [], [], [], {}
     cold_zero, native_only = [], []
-    with (OUT / 'coverage.tsv').open('w', newline='') as stream:
+    with (OUT / 'coverage.tsv').open('w', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream, delimiter='\t')
         writer.writerow(['entry', 'name', 'static_sites', 'stock_sites', 'remaining_mips', 'native_entry', 'zero_sites'])
         for addr, name in functions.items():
@@ -99,7 +110,7 @@ def coverage(folder, ref, current, native, original):
                 observed_sites=len(owners.keys() & ref.keys()),
                 unmapped_dynamic_pcs=len(ref.keys()-owners.keys()),
                 top20=[dict(pc=pc, hits=current[pc], functions=owners.get(pc, [])) for pc in top],
-                top20_functions=sorted(totals.items(), key=lambda x: -x[1])[:20])
+                top20_functions=sorted((item for item in totals.items() if item[1]), key=lambda x: -x[1])[:20])
 
 
 def main():
@@ -108,6 +119,7 @@ def main():
     parser.add_argument('current', type=Path)
     parser.add_argument('--init', nargs=3, type=Path, metavar=('ZERO', 'STOCK', 'INPUT'))
     parser.add_argument('--run', nargs=2, type=Path, metavar=('HEADLESS', 'DISC'))
+    parser.add_argument('--aot-reference', type=Path, help='Matching interpreter capture for strict builds')
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if args.run:
@@ -117,12 +129,24 @@ def main():
         if args.current.name.lower() in ('zero.tsv', 'matched.tsv', 'coverage.tsv'):
             parser.error('Reserved output filename')
         script = OUT / 'race.txt'
-        if digest(script) != json.loads(BASE.read_text())['input_sha256']:
+        if digest(script) != json.loads(BASE.read_text(encoding='utf-8'))['input_sha256']:
             raise ValueError('Input script changed')
         subprocess.run([str(exe.resolve()), '--profile-race', str(args.current.resolve()),
                         '--input-script', str(script.resolve()), str(disc.resolve())],
                        cwd=OUT, check=True)
     current, hits = load(args.current)
+    if 'compiled_steps' in current:
+        if not args.aot_reference:
+            parser.error('Strict AOT requires --aot-reference')
+        reference, _ = load(args.aot_reference)
+        expected = args.aot_reference.read_text(encoding='utf-8').splitlines()
+        actual = args.current.read_text(encoding='utf-8').splitlines()
+        if (reference['instructions'] != current['compiled_steps']
+                or expected[0].split()[2:] != actual[0].split()[2:]
+                or expected[1:] != [line.replace('aot\t', 'pc\t', 1) for line in actual[2:]]):
+            raise ValueError('Compiled profile differs from the interpreter capture')
+        current['reference_sha256'] = digest(args.aot_reference)
+        print(f"Verified {current['compiled_steps']} compiled operations at {current['compiled_sites']} sites")
     if not current['calls'] or current['registrations'] <= 2:
         raise ValueError('Expected trial overrides in the current profile')
     if current['crc'] != GOLD:
@@ -145,7 +169,7 @@ def main():
                     zero_sha256=digest(zero_file))
         (OUT / 'race.txt').write_bytes(script.read_bytes())
     else:
-        base = json.loads(BASE.read_text())
+        base = json.loads(BASE.read_text(encoding='utf-8'))
         stock_file = OUT / base['stock_file']
         if digest(stock_file) != base['stock_sha256'] or maps != base['maps']:
             raise ValueError('Reference or function map changed')
@@ -177,16 +201,22 @@ def main():
                                       zero=original.get(pc, 0), current=hits.get(pc, 0))
                            for label, pc in probes.items()}
     report['unverified_modes'] = ['championship', 'two-player', 'individual power-ups']
+    if 'compiled_steps' in current:
+        report['execution_mode'] = 'strict_aot'
+        report['pre_translation_steps'] = current['compiled_steps'] + current['instructions']
+        report['reduction_before_aot_pct'] = 100 - 100 * report['pre_translation_steps'] / stock['instructions']
+        report['manual_90_remaining_steps'] = max(0, report['pre_translation_steps'] - stock['instructions'] // 10)
+        report['raw_reduction_before_aot_pct'] = 100 - 100 * report['pre_translation_steps'] / base['zero_native']['instructions']
     report['top20_hits'] = sum(item['hits'] for item in report['top20'])
     if args.init:
         dump(BASE, base)
     dump(OUT / 'progress.json', report)
-    with (OUT / 'hotspots.tsv').open('w', newline='') as stream:
+    with (OUT / 'hotspots.tsv').open('w', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream, delimiter='\t')
         writer.writerow(['pc', 'instructions', 'function_entries'])
         for item in report['top20']:
             writer.writerow([item['pc'], item['hits'], ','.join(item['functions'])])
-    with (OUT / 'cold_code.tsv').open('w', newline='') as stream:
+    with (OUT / 'cold_code.tsv').open('w', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream, delimiter='\t')
         writer.writerow(['kind', 'identifier', 'evidence'])
         for addr in report['cold']:

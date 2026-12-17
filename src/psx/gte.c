@@ -433,7 +433,7 @@ static void scale_vector(ctx *c, bool accumulate)
     int i;
     for (i = 1; i <= 3; ++i) {
         /* A signed 32-bit base scaled by at most 4096 always fits 44 bits. */
-        s64 base = accumulate ? (s64)(s32)g->data.mac[i] * (1 << c->sf) : 0;
+        s64 base = accumulate ? (s64)(s32)g->data.mac[i] * ((s64)1 << c->sf) : 0;
         s64 value = nr_accumulate16(base, lo16(g->data.ir[i]), lo16(g->data.ir[0]));
         set_mac_ir(c, i, value, c->lm);
     }

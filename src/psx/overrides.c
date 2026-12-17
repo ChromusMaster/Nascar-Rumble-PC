@@ -108,7 +108,7 @@ static bool verify_call(psx *p, psx_override *o)
     return true;
 }
 
-bool psx_override_try(psx *p, u32 pc)
+bool psx_override_try(psx *p, u32 pc, u64 until)
 {
     int i;
     u32 phys = pc & 0x1FFFFFFFu;
@@ -116,17 +116,43 @@ bool psx_override_try(psx *p, u32 pc)
     for (i = 0; i < p->novr; i++) {
         psx_override *o = &p->ovr[i];
         u64 cyc = 0;
-        if ((o->addr & 0x1FFFFFFFu) != phys) continue;
+        if (o->resume_poll && pc > o->addr && pc < o->resume_end && !p->ovr_verify)
+            return o->resume_poll(p, until);
+        if (p->cpu.branch || (o->addr & 0x1FFFFFFFu) != phys) continue;
         o->calls++;
+#ifdef NR_AUDIT
+        audit_reset();
+#endif
         if (o->observe_only) { o->fn(p, &cyc); return false; }
         if (p->ovr_verify) return verify_call(p, o);
+        p->ovr_resume = 0;
+        if (o->slice_poll) {
+            if (!o->slice_poll(p, until, &cyc)) {
+#ifdef NR_AUDIT
+                audit_decline(p, o, until);
+#endif
+                o->declined++;
+                return false;
+            }
+            p->cycles += cyc;
+            o->resumed++;
+            cpu_set_pc(p, p->ovr_resume);
+            p->ovr_resume = 0;
+            return true;
+        }
         if (o->fn(p, &cyc)) {
             NR_DBG("ovr", "%s cycle=%llu cost=%llu", o->name, (unsigned long long)p->cycles, (unsigned long long)cyc);
-            cpu_set_pc(p, p->cpu.r[31]);
+            /* A bounded batch can resume inside its original loop. */
+            if (p->ovr_resume) o->resumed++;
+            cpu_set_pc(p, p->ovr_resume ? p->ovr_resume : p->cpu.r[31]);
+            p->ovr_resume = 0;
             p->stall = cyc;
             p->stall_pc = p->cpu.pc;
             return true;
         }
+#ifdef NR_AUDIT
+        audit_decline(p, o, until);
+#endif
         o->declined++;
         return false; /* native code declined: run the original */
     }

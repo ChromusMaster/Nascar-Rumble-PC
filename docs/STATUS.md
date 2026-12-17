@@ -15,7 +15,7 @@ image of 111 075 sectors, executable SHA-1
 
 ## Native race checkpoint
 
-Measured on 2026-12-17 with the work recorded in `d404b28`, before the
+Measured on 2026-12-17 with the work recorded in `8659652`, before the
 subsequent main-branch fixes. The 5,600 frames include boot, menus and the
 start of racing. Both the stock and trial paths reproduced VRAM checksums
 `9B2E1255` at frame 400 and `50A0F62F` at frame 5,600.

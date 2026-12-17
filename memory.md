@@ -56,6 +56,15 @@ golden VRAM CRCs) is allowed; it cannot rebuild content. Details:
 - When you find a problem in another LLM's work, report it to the user; do
   not fix it on that branch on your own.
 
+### Commit and push privacy
+
+Use a neutral agent identity or the project owner's GitHub noreply address.
+Check author, committer, tagger, trailers and file changes before pushing.
+Keep personal addresses, machine names and local profile paths private.
+The local pre-push check is shared by this repository's worktrees. A new
+clone needs its own protection. After a history rewrite, start from the
+updated remote refs to avoid restoring the old identities.
+
 ## 4. The user has the final word
 
 An LLM may analyse, explain and **suggest**. It must not take decisions that
@@ -150,7 +159,7 @@ Keep both the original before_pad reports and the current reports local.
 ### Last measured checkpoint
 
 See [STATUS.md](docs/STATUS.md#native-race-checkpoint) for the 2026-12-17
-measurements at `d404b28`. The matched stock count was 1,391,407,679.
+measurements at `8659652`. The matched stock count was 1,391,407,679.
 The private run used 208,932,919 AOT operations and zero interpreted
 instructions (84.98% manual reduction, 9.66% refusals). Recheck after
 changes to the core. Preserve the original baseline and use fresh outputs.
@@ -170,3 +179,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-17 — Codex (GPT-Astra-Features) — documented and tested bounded CD and serial dispatch during interrupted native calls.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — linked the measured manual conversion, refusal and split-screen results.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — added the Codex entry point for shared instructions.
+- 2026-12-17 — Codex (GPT-Astra-Features-v2) — recorded identity safeguards and refreshed commit references.

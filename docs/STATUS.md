@@ -308,3 +308,15 @@ exit). None of these was triggered by the game in the tests.
    with MSVC.
 7. Mask bit in the GPU renderers; widescreen without edge culling.
 8. Document the CTRL/SHOC resource types and car/track formats for mods.
+
+### After the first beta: improvements over the original
+
+Start these only after the first beta is available. Each one changes what
+the original game does, so keep it optional (off by default) and outside
+the golden regression values.
+
+- **Minimap alignment**: the dots follow the car positions, but the outline
+  picture does not match their `(3 × position) >> 16` scale everywhere (see
+  [the original behaviour](#original-behaviour-reproduced-on-purpose)).
+  Draw the dots so that they sit on the outline, for example by projecting
+  each position onto the track path first.

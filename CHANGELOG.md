@@ -19,6 +19,10 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   ceilings (the 2026-12-18 checkpoint).
 - The memory card test reads the card from the engine's data folder, so it
   also passes when the tests run outside the build folder.
+- Explained the final checksum `B44C90EC` of runs without overrides: the
+  native BS decoder output is identical, but its per-call time model
+  shifts interrupts (measurements in docs/NATIVE.md). Golden values
+  unchanged.
 
 ## Unreleased (native race diagnostics)
 

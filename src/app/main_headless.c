@@ -151,6 +151,7 @@ int main(int argc, char **argv)
     if (profile) {
         a.opt.physics_step = 0;
         a.opt.memcard_path[0][0] = a.opt.memcard_path[1][0] = 0;
+        a.opt.native_trials = false;   /* the profiler chooses the routines itself */
     }
     if (!nr_app_start(&a)) { nr_app_shutdown(&a); return 1; }
     if (profile) rc = profile_race(&a, profile, stock, manual);

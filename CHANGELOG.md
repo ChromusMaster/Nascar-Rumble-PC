@@ -23,6 +23,9 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   native BS decoder output is identical, but its per-call time model
   shifts interrupts (measurements in docs/NATIVE.md). Golden values
   unchanged.
+- Added `--native-trials` and `engine.native_trials` (off by default) to run
+  the experimental native race routines outside the profiler, including in
+  the windowed engine started by the launcher. Alpha: problems are expected.
 
 ## Unreleased (native race diagnostics)
 

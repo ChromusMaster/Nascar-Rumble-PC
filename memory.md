@@ -169,6 +169,14 @@ changes to the core. Preserve the original baseline and use fresh outputs.
 Two scripted split-screen runs have separate observations. Keep C99
 through validation of a complete story-mode playthrough.
 
+Since 2026-12-19 the game data tests hold both split-screen checksums, and
+`NR_TEST_GEOMETRY=1` fails when interpreted instructions or refused native
+calls exceed the ceilings in `tests/test_main.c`. Lower those ceilings in
+the same change as a validated conversion. A one-lap race to the results
+ran with 76.3% fewer interpreted instructions and identical frames. The
+native routines need the CPU at x1: at x4 they declined 97.8% of calls.
+For player tests, build with `NR_NATIVE_TEST_BUILD=ON` (docs/BUILD.md).
+
 ## Update log
 
 Add one line per change to this file: date (YYYY-MM-DD), who, what.
@@ -183,3 +191,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — linked the measured manual conversion, refusal and split-screen results.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — added the Codex entry point for shared instructions.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — recorded identity safeguards and refreshed commit references.
+- 2026-12-19 — Claude (claude-fixes-5) — recorded the regression ceilings, the x1 CPU rule for native routines and the player test build.

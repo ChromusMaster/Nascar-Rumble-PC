@@ -114,7 +114,13 @@ first 1 500 frames and fails on any mismatch.
 ## Headless race trials
 
 The table above covers the standard engine. On the reference executable,
-`--profile-race` enables additional C99 paths. The measured run registered
+`--profile-race` enables additional C99 paths. Outside the profiler,
+`--native-trials` or `engine.native_trials = 1` enables the same paths in
+normal play (alpha), and a build configured with `NR_NATIVE_TEST_BUILD=ON`
+always enables them. They are timed for the console CPU speed: with
+`engine.cpu_overclock = 4` they declined 97.8% of calls, against 9.5% at
+x1. The test build therefore fixes the CPU at x1, the original fps and GPU
+timing. The measured run registered
 273 entries including an observer. A single routine may have several
 entries. A successful partial path can resume inside the original function.
 

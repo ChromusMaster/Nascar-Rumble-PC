@@ -87,6 +87,7 @@ static void usage(void)
         "  --physics-step S      auto (default) | original | 30 | 60: steady game step in Hz\n"
         "  --no-native           disable the native reimplementations (original code only)\n"
         "  --verify-natives      compare every native call with the original routine\n"
+        "  --native-trials       also run the experimental native race routines (alpha; reports calls on exit)\n"
         "  --gpu-instant         disable the GPU drawing-time model\n"
         "  --threads N           software renderer threads (0 = automatic)\n"
         "\nDiagnostics:\n"
@@ -213,6 +214,7 @@ static void apply_config(nr_options *o, const nr_config *c)
     o->fullscreen = nr_config_get_int(c, "video.fullscreen", o->fullscreen) != 0;
     o->log_level = nr_config_get_int(c, "debug.log_level", o->log_level);
     o->natives = nr_config_get_int(c, "engine.native_overrides", o->natives) != 0;
+    o->native_trials = nr_config_get_int(c, "engine.native_trials", o->native_trials) != 0;
     o->gpu_instant = nr_config_get_int(c, "engine.gpu_timing_model", !o->gpu_instant) == 0;
     o->pad2 = nr_config_get_int(c, "input.port2", o->pad2) != 0;
     if ((v = nr_config_get(c, "video.fps", NULL))) o->fps_mode = nr_strcasecmp(v, "original") == 0 ? 0 : atoi(v);
@@ -273,6 +275,7 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--allow-modified") == 0) o->allow_modified = true;
         else if (strcmp(s, "--no-native") == 0) o->natives = false;
         else if (strcmp(s, "--verify-natives") == 0) o->verify_natives = true;
+        else if (strcmp(s, "--native-trials") == 0) o->native_trials = true;
         else if (strcmp(s, "--gpu-instant") == 0) o->gpu_instant = true;
         else if (strcmp(s, "--log-level") == 0) { char *v = NEXT(); if (!v) return false; o->log_level = atoi(v); }
         else if (strcmp(s, "--log-file") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->log_file, v, sizeof(o->log_file)); }
@@ -401,8 +404,21 @@ bool nr_app_start(nr_app *a)
 {
     char err[512];
     nr_game_status st;
+#ifdef NR_NATIVE_TEST_BUILD
+    /* Test build: console CPU speed and pace with every native routine,
+     * whatever the configuration file or the command line say. */
+    a->opt.natives = true;
+    a->opt.native_trials = true;
+    a->opt.verify_natives = false;
+    a->opt.cpu_overclock = 1;
+    a->opt.fps_mode = 0;
+    a->opt.gpu_instant = false;
+#endif
     nr_log_set_level((nr_log_level)a->opt.log_level);
     if (a->opt.log_file[0]) nr_log_set_file(a->opt.log_file);
+#ifdef NR_NATIVE_TEST_BUILD
+    NR_WARN("app", "native test build: CPU x1, original fps and GPU timing are fixed; native race routines are on");
+#endif
 
     {
         nr_disc_list *dl = (nr_disc_list *)calloc(1, sizeof(nr_disc_list));
@@ -472,7 +488,13 @@ bool nr_app_start(nr_app *a)
     psx_reset(a->p);
     if (!hle_boot_disc(a->p, err, sizeof(err))) { NR_ERR("app", "%s", err); return false; }
     if (a->opt.natives) {
-        if (a->report.exe_sha1_match) nr_native_register_all(a->p);
+        if (a->report.exe_sha1_match) {
+            nr_native_register_all(a->p);
+            if (a->opt.native_trials) {
+                NR_WARN("app", "experimental native race routines are on (alpha): problems are expected");
+                nr_register_geometry_trials(a->p);
+            }
+        }
         else NR_WARN("app", "executable differs from the reference: native reimplementations disabled");
         a->p->ovr_verify = a->opt.verify_natives;
     }
@@ -524,6 +546,9 @@ int nr_physics_step_parse(const char *v)
 void nr_app_set_fps_mode(nr_app *a, int mode)
 {
     if (mode != 0 && mode != 20 && mode != 30 && mode != 60) mode = 0;
+#ifdef NR_NATIVE_TEST_BUILD
+    mode = 0;   /* the test build keeps the console pace */
+#endif
     a->opt.fps_mode = mode;
     a->p->gpu.timing = !a->opt.gpu_instant && mode != 60;
     a->p->cpu_overclock = a->opt.cpu_overclock > 0 ? (u32)a->opt.cpu_overclock : (mode == 60 ? (a->opt.physics_step != 0 ? 4u : 3u) : 1u);
@@ -738,7 +763,7 @@ void nr_app_shutdown(nr_app *a)
             }
         }
         if (a->opt.dump_hle_at_exit) hle_dump_state(a->p);
-        if (a->opt.dump_hle_at_exit || a->opt.verify_natives) psx_override_report(a->p);
+        if (a->opt.dump_hle_at_exit || a->opt.verify_natives || a->opt.native_trials) psx_override_report(a->p);
         hle_flush_memcards(a->p);
         a->p->gpu.rec = NULL;
         psx_destroy(a->p);

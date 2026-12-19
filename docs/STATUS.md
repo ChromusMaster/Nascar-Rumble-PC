@@ -42,8 +42,10 @@ that run from the matched comparison.
 ### Two-player observations
 
 Both scripts reached split screen with two active vehicles using the
-interpreter-backed profiler. Both matched the boot checksum. The final
-checksums are observations for separate scripts, pending regression tests.
+interpreter-backed profiler. Both matched the boot checksum. Since
+2026-12-18 the game data tests run both scripts and hold their final
+checksums as golden values. The stock and trial paths give the same
+checksum for each script.
 
 | Input timing | Attempts | Refusals | Rate | Frame 5,600 |
 | --- | ---: | ---: | ---: | --- |

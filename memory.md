@@ -121,7 +121,10 @@ seems to need one, stop and ask the user.
   Linux: `scripts/build.sh Debug`. Details: `docs/BUILD.md`.
 - **Game tests:** set `NR_DISC` to the user's `.cue`; the `[game data]` group
   must reproduce the golden VRAM CRCs in `tests/golden_slus01068.txt`
-  (`boot400=9B2E1255`, `race5600=50A0F62F`). It takes about 10 minutes.
+  (`boot400=9B2E1255`, `race5600=50A0F62F`, `race2p_early5600=9A4F5F9C`,
+  `race2p_late5600=18A8AAB2`). It takes about 16 minutes. With
+  `NR_TEST_GEOMETRY=1` it also enforces the native progress ceilings in
+  `tests/test_main.c`; lower them when a validated conversion improves them.
 - **CI:** `.github/workflows/security.yml` — unit (Linux/Windows), windows-gui
   (MSYS2 SDL3 + D3D), sanitizers (ASan/UBSan), CodeQL `security-and-quality`
   (not uploaded: the repository's CodeQL default setup owns the Security tab).

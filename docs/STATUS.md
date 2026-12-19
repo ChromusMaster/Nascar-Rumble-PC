@@ -36,8 +36,12 @@ The paired private AOT build interpreted zero instructions and executed
 208,932,919 translated operations at 82,944 addresses. The [manual-only
 check](NATIVE.md#headless-race-trials) still stops during boot.
 Disabling all overrides yielded 1,619,062,958 instructions and a different
-final checksum (`B44C90EC`). Keep this timing discrepancy open and exclude
-that run from the matched comparison.
+final checksum (`B44C90EC`). The cause is identified: the native BS decoder
+output is bit-identical, but its time model differs per call from the
+original routine (D11, see [the BS decoder timing audit](FORMATS.md#bs-decoder-timing-audit)
+and [NATIVE.md](NATIVE.md#verification-result-race-2026-12-18)).
+It is a documented approximation, not a defect. Keep excluding that run
+from the matched comparison.
 
 ### Two-player observations
 
@@ -177,7 +181,7 @@ Each item may produce behaviour different from the real hardware.
 | D8 | HLE kernel | reimplemented from documentation; the original BIOS `SysDeqIntRP` bug is not reproduced; minimal `DefInt`/threads semantics | only affects software relying on these details (not seen in this game) |
 | D9 | Memory card | served at sector level by the HLE kernel with the retail event sequence, one sector per video field; on the SIO bus the card answers "not connected". A card file of another size is kept as `<name>.bak` and replaced by a new card; an unreadable file leaves the slot empty (never overwritten) | card access is faster than on the console; games accessing the card directly would fail (this one uses the BIOS) |
 | D10 | Controller | digital pad only; no DualShock analog/vibration; scripted split screen reached racing, physical pads still unverified | — |
-| D11 | Natives | native BS decoder time modelled linearly (+0.3 % aggregate; individual calls vary) | slightly different video decoding pace |
+| D11 | Natives | native BS decoder time modelled linearly (+0.2 % aggregate over the 5 600-frame race; individual calls −7.7 % to +16 %, mean error 0.75 %) | slightly different video decoding pace; runs without overrides diverge (`B44C90EC`) |
 | D12 | MDEC/DMA | data transferred at once; completion delayed by a model | — |
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |
 | D14 | Enhanced renderers | mask bit not honoured by the GPU renderers; PGXP and widescreen experimental (widescreen changes what the game computes); 60 fps mode changes the pace | only with enhancements on |

@@ -190,7 +190,7 @@ screen, F12 = screenshot (local, personal use). Controllers:
 `sudo apt install ./dist/nrengine_*.deb` and run `nrlauncher`.
 
 **Game tests:** `NR_DISC=<your .cue> build/nrtests` adds the regression tests
-with your disc (about 10 minutes). Everything else, including the CMake
+with your disc (about 16 minutes). Everything else, including the CMake
 options, is in [docs/BUILD.md](docs/BUILD.md) and [docs/TESTS.md](docs/TESTS.md).
 
 ## How it works

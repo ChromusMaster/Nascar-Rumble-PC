@@ -82,8 +82,10 @@ ceilings in the same change.
 Typical time: about 2 s without data; about 16 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
-`NR_TEST_GEOMETRY=1`. Last result: 880 ok with the reference disc, golden values
-unchanged (see [STATUS.md](STATUS.md)).
+`NR_TEST_GEOMETRY=1`. Last result at `daf7a15` (2026-12-19): 920 ok without
+the disc, 949 ok with the reference disc and 12,398 ok with
+`NR_TEST_GEOMETRY=1`, zero failures, golden values unchanged (see
+[STATUS.md](STATUS.md)).
 
 The CI (`.github/workflows/security.yml`) runs the tests without game data on
 Linux and Windows, a Windows build with SDL3 and every renderer
@@ -104,8 +106,9 @@ done locally.
 ## Race regression procedure
 
 1. Run the normal suite with `NR_DISC` set to the local CUE and
-   `NR_TEST_GEOMETRY=1`. The Windows GCC checkpoint at `8659652` passed
-   12,384 checks with zero skipped groups and five additional CTest tests.
+   `NR_TEST_GEOMETRY=1`. The Windows GCC checkpoint at `daf7a15` passed
+   12,398 checks with zero skipped groups, including the two-player
+   checksums and the native progress ceilings.
 2. Run the same single-player script with `--profile-stock` and
    `--profile-race`. Verify both checksums against
    [the golden file](../tests/golden_slus01068.txt).

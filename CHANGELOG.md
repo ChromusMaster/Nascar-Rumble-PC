@@ -9,7 +9,13 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (branch `claude-fixes-4`)
+## Unreleased (branch `claude-fixes-5`)
+
+- Documentation refreshed after the `claude-fixes-4` merge: test results at
+  `daf7a15`, the one-lap race and player test build validation, the x1 CPU
+  rule for the native race routines and the game test duration.
+
+## Merged (branch `claude-fixes-4`, `daf7a15`)
 
 - Game data tests now run the two split-screen scripts and check their
   frame 5,600 VRAM CRCs against new golden values

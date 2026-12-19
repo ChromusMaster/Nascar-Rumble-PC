@@ -75,11 +75,23 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
-Not validated in this release: **full races** (several laps up to the
-results), championship, two-player races through results,
+Not validated in this release: **full races of several laps** (a one-lap
+race to the results was validated on 2026-12-19, see below), championship, two-player races through results,
 every track and car, options, help screens and credits, saving/loading a
 championship. These paths use the same core and did not trigger missing
 features, but they were not walked through systematically.
+
+### Validated on the branch `claude-fixes-4` (2026-12-19, merged as `daf7a15`)
+
+| Item | How it was validated |
+|---|---|
+| Tests | GCC 16.2 (default, test hooks, NR_AUDIT) and MSVC with warnings as errors; CTest 7/7 and 6/6; `nrtests` 920 ok without the disc, 949 ok with it, 12,398 ok with `NR_TEST_GEOMETRY=1`; GitHub CI green on `main` |
+| One-lap race to the results | Race Options > Laps = 1 (the game allows 1 to 8), Single Race on Copper Canyon, scripted accelerator with periodic vehicle resets: the race ends on the results screen (14,500 frames from boot) and Exit Race is confirmed. With and without the native race routines the frames are identical (5,200 to 14,450) and both read 35,034 CD sectors |
+| Native routines over that race | 950,290,828 interpreted instructions against 4,014,625,536 for the standard engine (76.3% fewer) over boot, menus, race and results |
+| Player test build | `NR_NATIVE_TEST_BUILD=ON`, Release, Direct3D 12 on an RTX 3060: a full race played by hand to a win, 24,020 frames, 9.54% refused native calls, no audio samples dropped. The user reported no input lag and no audible crackles |
+| CPU overclock with native routines | x4 declined 97.8% of the calls (x1: 9.5%) and slowed the session to about 8 fps in a Debug build with debug logging; the test build fixes x1 |
+| Memory card made in play | image checked frame by frame (header, directory checksums, `BASLUS-01068NASCRMBL`, one block, `SC` header, title "NASCAR RUMBLE"); the game reports "Save Found" and "Loaded Successfully" |
+| Minimap | dot placement traced to `8004274C`; see [original behaviour](#original-behaviour-reproduced-on-purpose) |
 
 ### Validated on the branch `claude-fixes` (2026-12-15)
 

@@ -52,6 +52,7 @@ typedef struct {
     bool fullscreen;
     bool natives;                  /* enable native overrides */
     bool verify_natives;           /* compare natives against the original code */
+    bool native_trials;            /* also run the experimental native race routines (alpha) */
     bool gpu_instant;              /* disable the GPU drawing-time model */
     bool pad2;                     /* controller connected to port 2 */
     int fps_mode;                  /* 0 = original, 20/30 = presentation cap, 60 = unlocked */

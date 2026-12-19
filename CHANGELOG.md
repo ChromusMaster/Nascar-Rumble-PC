@@ -9,6 +9,27 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (branch `claude-fixes-4`)
+
+- Game data tests now run the two split-screen scripts and check their
+  frame 5,600 VRAM CRCs against new golden values
+  (`race2p_early5600=9A4F5F9C`, `race2p_late5600=18A8AAB2`).
+- With `NR_TEST_GEOMETRY=1`, the single-player and both two-player races fail
+  if interpreted instructions or refused native calls exceed the recorded
+  ceilings (the 2026-12-18 checkpoint).
+- The memory card test reads the card from the engine's data folder, so it
+  also passes when the tests run outside the build folder.
+- Explained the final checksum `B44C90EC` of runs without overrides: the
+  native BS decoder output is identical, but its per-call time model
+  shifts interrupts (measurements in docs/NATIVE.md). Golden values
+  unchanged.
+- Added `--native-trials` and `engine.native_trials` (off by default) to run
+  the experimental native race routines outside the profiler, including in
+  the windowed engine started by the launcher. Alpha: problems are expected.
+- Added the CMake option `NR_NATIVE_TEST_BUILD` for player tests. It fixes
+  the CPU at x1, the original fps and GPU timing, and keeps those routines
+  on. With a 4x CPU they declined 97.8% of calls (9.5% at x1).
+
 ## Unreleased (native race diagnostics)
 
 - Added headless trials for geometry, lighting, terrain, video, timers,

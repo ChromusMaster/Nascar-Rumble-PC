@@ -86,6 +86,28 @@ DecodeBS (MDEC decoder) @ 8009905C calls=498 declined=0 verified_ok=498 mismatch
 - With the native routine the intro video plays at 14.8 decoded frames per
   second (median 4.0 fields between frames; the stream is 15 fps).
 
+### Verification result (race, 2026-12-18)
+
+Run at `dc12d5a` with `--verify-natives`, the original physics step and the
+single-player race script for 5 600 frames. A temporary local print, not
+kept in the code, logged each call:
+
+- **551 of 551 calls identical** in RAM, scratchpad and `v0`.
+- Aggregate time: original 325 202 412 cycles, model 325 949 527 (1.002).
+- Per call, model/original: minimum 0.923, median 1.004, maximum 1.161.
+  Mean absolute error 4 397 cycles; largest 73 653 cycles, about 13 % of
+  a 60 Hz field.
+- A least-squares fit on the output size (`−5 972 + 33.27 ×` half-words)
+  leaves the same error (mean 4 109 cycles). The cost follows the
+  bitstream content, so no linear model on the output size removes it.
+
+These per-call shifts move CD, timer and VBlank interrupts relative to the
+game. This explains why the run without overrides ends with `B44C90EC`
+instead of the golden `50A0F62F`
+([BS decoder timing audit](FORMATS.md#bs-decoder-timing-audit)). Matching
+it would need a cycle-exact decoder cost, including the instruction cache
+state after the call. Neither run is a hardware capture.
+
 The data test (`nrtests` with `NR_DISC`) repeats the verification over the
 first 1 500 frames and fails on any mismatch.
 

@@ -20,6 +20,7 @@
 #include "../src/mods/mods.h"
 #include "../src/input/hidparse.h"
 #include "../src/common/proc.h"
+#include "../src/common/paths.h"
 #include "../src/launcher/ltext.h"
 #include "../src/launcher/l10n.h"
 
@@ -947,6 +948,55 @@ static const char *k_race_script =
 
 static const nr_gfx_settings *g_test_gfx;   /* enhanced rendering for the next run (NULL = console) */
 static const char *g_test_memcard;          /* memory card for the next run (NULL = none) */
+static bool g_test_pad2;                    /* controller in port 2 for the next run */
+
+/* Two-player scripts: "2 Players" in the menu, then both controllers drive
+ * through split screen. They differ only in when the input starts. */
+static const char *k_race2p_early_script =
+    "3530 down | none\n3538 none | none\n3610 cross | cross\n3618 none | none\n3730 cross | cross\n"
+    "3738 none | none\n3850 cross | cross\n3858 none | none\n3970 cross | cross\n3978 none | none\n"
+    "4090 cross | cross\n4098 none | none\n4210 cross | cross\n4218 none | none\n4330 cross | cross\n"
+    "4338 none | none\n4450 cross | cross\n4458 none | none\n4700 cross | cross\n"
+    "4950 cross | cross right\n4970 cross | cross\n5150 cross | cross left\n5170 cross | cross\n";
+static const char *k_race2p_late_script =
+    "3600 down | none\n3608 none | none\n3660 cross | cross\n3668 none | none\n3780 cross | cross\n"
+    "3788 none | none\n3900 cross | cross\n3908 none | none\n4020 cross | cross\n4028 none | none\n"
+    "4140 cross | cross\n4148 none | none\n4260 cross | cross\n4268 none | none\n4380 cross | cross\n"
+    "4388 none | none\n4500 cross | cross\n4508 none | none\n4700 cross | cross\n"
+    "4950 cross | cross right\n4970 cross | cross\n5150 cross | cross left\n5170 cross | cross\n";
+
+/* Native race progress on the scripted 5,600-frame runs with every trial
+ * registered (NR_TEST_GEOMETRY=1, the same set as --profile-race).
+ * Interpreted instructions and refused native calls must not grow. Lower
+ * these ceilings when a validated conversion improves them. Measured on
+ * 2026-12-18 at dc12d5a; they match docs/STATUS.md. */
+typedef struct {
+    const char *name;
+    u64 max_instructions;
+    u64 max_declined;
+} native_progress;
+
+static const native_progress k_progress_race = { "race", 208932919u, 922672u };
+static const native_progress k_progress_2p_early = { "2P early", 210169468u, 936555u };
+static const native_progress k_progress_2p_late = { "2P late", 208292081u, 923930u };
+
+static void check_native_progress(const psx *p, const native_progress *limit)
+{
+    u64 calls = 0, declined = 0;
+    int j;
+    for (j = 0; j < p->novr; ++j) {
+        if (p->ovr[j].observe_only) continue;
+        calls += p->ovr[j].calls;
+        declined += p->ovr[j].declined;
+    }
+    fprintf(stderr, "  %s native progress: instructions=%llu calls=%llu declined=%llu\n", limit->name,
+            (unsigned long long)p->instr_count, (unsigned long long)calls, (unsigned long long)declined);
+    CHECK(p->instr_count <= limit->max_instructions);
+    CHECK(declined <= limit->max_declined);
+    if (p->instr_count > limit->max_instructions || declined > limit->max_declined)
+        fprintf(stderr, "  %s: more interpreted instructions or refused native calls than the recorded ceiling\n",
+                limit->name);
+}
 
 enum { GEOMETRY_TRIAL_COUNT = 271 }; /* Includes native continuations. */
 
@@ -1320,6 +1370,7 @@ static bool start_game(nr_app *a, const char *path, const char *script, bool ver
     a->opt.log_level = NR_LOG_ERROR;
     a->opt.memcard_path[0][0] = 0;   /* no memory card: deterministic */
     if (g_test_memcard) nr_strlcpy(a->opt.memcard_path[0], g_test_memcard, sizeof(a->opt.memcard_path[0]));
+    a->opt.pad2 = g_test_pad2;
     a->opt.verify_natives = verify;
     if (script) nr_strlcpy(a->opt.input_script, script, sizeof(a->opt.input_script));
     if (g_test_gfx) a->opt.gfx = *g_test_gfx;
@@ -1631,7 +1682,7 @@ static void test_data(bool update_golden)
 {
     const char *path = getenv("NR_DISC");
     nr_app a;
-    u32 boot1, boot2, race;
+    u32 boot1, boot2, race, race2p[2];
     int i, ok = 0, total = 0;
     fprintf(stderr, "[game data]\n");
     if (!path || !*path) { fprintf(stderr, "  SKIPPED (set NR_DISC to the path of your disc image to run)\n"); g_skip++; return; }
@@ -1686,12 +1737,16 @@ static void test_data(bool update_golden)
             "3975 cross\n3983 none\n";
         u8 *mc = NULL;
         long n;
-        remove("nrtest_card.mcd");
+        char card[1024];
+        /* the engine keeps relative card names in its data folder, which is
+         * not the working directory when the tests run from elsewhere */
+        nr_data_path(card, sizeof(card), "nrtest_card.mcd");
+        remove(card);
         nr_write_file("nrtest_save.txt", k_save_script, strlen(k_save_script));
         g_test_memcard = "nrtest_card.mcd";
         run_to(path, "nrtest_save.txt", 4300, false, NULL);
         g_test_memcard = NULL;
-        n = nr_read_file("nrtest_card.mcd", &mc);
+        n = nr_read_file(card, &mc);
         CHECK_EQ(n, 128 * 1024);
         if (n == 128 * 1024) {
             CHECK(mc[0] == 'M' && mc[1] == 'C');
@@ -1699,7 +1754,7 @@ static void test_data(bool update_golden)
             CHECK(memcmp(mc + 128 + 10, "BASLUS-01068", 12) == 0);     /* the game's save file */
         }
         free(mc);
-        remove("nrtest_card.mcd");
+        remove(card);
         remove("nrtest_save.txt");
     }
 
@@ -1717,6 +1772,7 @@ static void test_data(bool update_golden)
         CHECK_EQ(nz, 0);
         if (getenv("NR_TEST_GEOMETRY")) {
             int j;
+            check_native_progress(ra.p, &k_progress_race);   /* before the direct path tests run more code */
             test_race_paths(ra.p, 32);
             for (j = ra.p->novr >= GEOMETRY_TRIAL_COUNT ? ra.p->novr - GEOMETRY_TRIAL_COUNT : 0; j < ra.p->novr; ++j) {
                 const psx_override *o = &ra.p->ovr[j];
@@ -1771,19 +1827,43 @@ static void test_data(bool update_golden)
     }
     remove("nrtest_race.txt");
 
-    fprintf(stderr, "  VRAM CRC: boot400=%08X race5600=%08X\n", boot1, race);
+    /* two players: split screen reached with both vehicles driven. With
+     * NR_TEST_GEOMETRY the trials run too and must give the same picture. */
+    {
+        int r;
+        for (r = 0; r < 2; ++r) {
+            const char *script = r ? k_race2p_late_script : k_race2p_early_script;
+            const native_progress *limit = r ? &k_progress_2p_late : &k_progress_2p_early;
+            nr_app pa;
+            nr_write_file("nrtest_race2p.txt", script, strlen(script));
+            g_test_pad2 = true;
+            race2p[r] = run_to(path, "nrtest_race2p.txt", 5600, false, &pa);
+            g_test_pad2 = false;
+            CHECK(pa.p->gpu.prims > 100000);
+            if (getenv("NR_TEST_GEOMETRY")) check_native_progress(pa.p, limit);
+            nr_app_shutdown(&pa);
+        }
+        remove("nrtest_race2p.txt");
+    }
+
+    fprintf(stderr, "  VRAM CRC: boot400=%08X race5600=%08X race2p_early5600=%08X race2p_late5600=%08X\n",
+            boot1, race, race2p[0], race2p[1]);
     if (update_golden) {
-        char txt[256];
-        snprintf(txt, sizeof(txt), "# VRAM CRC32 (regression) - SLUS-01068 SHA-1 %s\nboot400 %08X\nrace5600 %08X\n", NR_EXPECTED_EXE_SHA1, boot1, race);
+        char txt[320];
+        snprintf(txt, sizeof(txt), "# VRAM CRC32 (regression) - SLUS-01068 SHA-1 %s\nboot400 %08X\nrace5600 %08X\n"
+                 "race2p_early5600 %08X\nrace2p_late5600 %08X\n", NR_EXPECTED_EXE_SHA1, boot1, race, race2p[0], race2p[1]);
         CHECK(nr_write_file(NR_GOLDEN_FILE, txt, strlen(txt)));
         fprintf(stderr, "  reference values updated in %s\n", NR_GOLDEN_FILE);
     } else {
         u32 g1 = golden_get("boot400 "), g2 = golden_get("race5600 ");
-        if (!g1 || !g2) { fprintf(stderr, "  warning: %s missing; run 'nrtests --update-golden'\n", NR_GOLDEN_FILE); g_skip++; }
+        u32 g3 = golden_get("race2p_early5600 "), g4 = golden_get("race2p_late5600 ");
+        if (!g1 || !g2 || !g3 || !g4) { fprintf(stderr, "  warning: %s incomplete; run 'nrtests --update-golden'\n", NR_GOLDEN_FILE); g_skip++; }
         else {
             CHECK_EQ(boot1, g1);
             CHECK_EQ(race, g2);
-            if (boot1 != g1 || race != g2)
+            CHECK_EQ(race2p[0], g3);
+            CHECK_EQ(race2p[1], g4);
+            if (boot1 != g1 || race != g2 || race2p[0] != g3 || race2p[1] != g4)
                 fprintf(stderr, "  The output changed compared with the reference. If the change is intended and validated,\n"
                                 "  update it with: nrtests --update-golden\n");
         }

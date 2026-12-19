@@ -61,6 +61,8 @@ packaging.
 | native routines | 1 500 frames with `--verify-natives`: zero mismatches and at least one check per replaced routine |
 | regression (boot) | VRAM CRC32 at frame 400 = reference |
 | regression (race) | scripted input through the menus into the race with the accelerator pressed; VRAM CRC32 at frame 5 600 = reference; more than 100 000 primitives drawn |
+| regression (2 players) | two scripts choose "2 Players" and drive both controllers into split screen; they differ only in when the input starts; VRAM CRC32 at frame 5 600 = reference for each; more than 100 000 primitives drawn |
+| native progress | only with `NR_TEST_GEOMETRY=1`: in the single-player race and both two-player races, interpreted instructions and refused native calls stay at or below the ceilings recorded in `tests/test_main.c` |
 | memory card | Game Options > Load and Save > Save on a new card image: the image holds the `MC` header and the directory entry `BASLUS-01068` in use (0x51) |
 | RAM reserved for mods | 0x6000–0xBFFF stays zero up to the race without mods (neither the game nor the HLE kernel uses it) |
 | picture enhancements | the same race with 2× + AA 16x + 24-bit + bilinear + PGXP + CRT + ACES produces the same console VRAM |
@@ -72,9 +74,15 @@ intended, validated change alters the output, update them with
 `build/nrtests --update-golden` (with `NR_DISC` set) and record the reason in
 `docs/STATUS.md`.
 
-Typical time: about 2 s without data; about 10 minutes with data (two
-5 600-frame races, one with enhanced rendering) on the 2026-12-15 Windows
-build machine. Last result: 880 ok with the reference disc, golden values
+The native progress ceilings were measured on 2026-12-18 and match
+[the native race checkpoint](STATUS.md#native-race-checkpoint). A change that
+raises either count fails. When a validated conversion lowers them, lower the
+ceilings in the same change.
+
+Typical time: about 2 s without data; about 16 minutes with data (four
+5 600-frame races: one single-player, two two-player, one with enhanced
+rendering) on the 2026-12-18 Windows build machine, a little longer with
+`NR_TEST_GEOMETRY=1`. Last result: 880 ok with the reference disc, golden values
 unchanged (see [STATUS.md](STATUS.md)).
 
 The CI (`.github/workflows/security.yml`) runs the tests without game data on
@@ -105,8 +113,9 @@ done locally.
    Compare per-PC counts, native attempts, declines and sector reads.
    Equal final pictures alone can hide different execution paths.
 4. Run `--strict-manual` separately. Record the first missing path even
-   when the paired test passes. Track [two-player observations](STATUS.md#two-player-observations)
-   under separate scripts and output names.
+   when the paired test passes. The suite covers both
+   [two-player scripts](STATUS.md#two-player-observations); profile them
+   under separate output names.
 
 ## Diagnostics
 

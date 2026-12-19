@@ -130,6 +130,7 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `pad1.<button>`, `pad2.<button>` | — | controller bindings (empty = default) |
 | `pad1.left_stick_dpad` | 1 | left stick also moves the D-pad |
 | `engine.native_overrides` | 1 | 0 = run only the original code |
+| `engine.native_trials` | 0 | 1 = also run the experimental native race routines (alpha: problems are expected); the call and decline counts are logged on exit. Needs `engine.native_overrides = 1`. The race profiler ignores it |
 | `engine.gpu_timing_model` | 1 | 0 = instant GPU (diagnostics; changes the game's pace) |
 | `engine.cpu_overclock` | 0 | emulated CPU multiplier (0 = automatic: 1, or 3–4 in the 60 fps mode) |
 | `engine.physics_step` | `auto` | `auto`, `original`, `30`, `60` — see section 5 |
@@ -206,7 +207,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--fps MODE` | `original`, `20`, `30`, `60` |
 | `--overclock N`, `--physics-step S`, `--threads N` | emulated CPU, physics step, renderer threads |
 | `--verify`, `--allow-modified` | disc checks |
-| `--no-native`, `--verify-natives`, `--gpu-instant` | engine internals ([NATIVE.md](NATIVE.md)) |
+| `--no-native`, `--verify-natives`, `--native-trials`, `--gpu-instant` | engine internals ([NATIVE.md](NATIVE.md)) |
 | `--log-level N`, `--log-file FILE` | logging |
 | `--frames N` | stop after N video frames |
 | `--screenshot-every N`, `--screenshot-at A,B`, `--screenshot-dir DIR` | PNG captures |

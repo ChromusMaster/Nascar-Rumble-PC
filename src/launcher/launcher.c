@@ -168,6 +168,7 @@ static bool settings_save(const settings *s)
     nr_port_config_save(&s->port[0], s->ini, 0);
     nr_port_config_save(&s->port[1], s->ini, 1);
     put(s, "engine.native_overrides", "%d", o->natives ? 1 : 0);
+    put(s, "engine.native_trials", "%d", o->native_trials ? 1 : 0);
     put(s, "engine.gpu_timing_model", "%d", o->gpu_instant ? 0 : 1);
     put(s, "engine.cpu_overclock", "%d", o->cpu_overclock);
     put(s, "engine.physics_step", "%s", o->physics_step == 60 ? "60" : o->physics_step == 30 ? "30" : o->physics_step == 0 ? "original" : "auto");

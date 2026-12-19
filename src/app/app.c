@@ -404,8 +404,21 @@ bool nr_app_start(nr_app *a)
 {
     char err[512];
     nr_game_status st;
+#ifdef NR_NATIVE_TEST_BUILD
+    /* Test build: console CPU speed and pace with every native routine,
+     * whatever the configuration file or the command line say. */
+    a->opt.natives = true;
+    a->opt.native_trials = true;
+    a->opt.verify_natives = false;
+    a->opt.cpu_overclock = 1;
+    a->opt.fps_mode = 0;
+    a->opt.gpu_instant = false;
+#endif
     nr_log_set_level((nr_log_level)a->opt.log_level);
     if (a->opt.log_file[0]) nr_log_set_file(a->opt.log_file);
+#ifdef NR_NATIVE_TEST_BUILD
+    NR_WARN("app", "native test build: CPU x1, original fps and GPU timing are fixed; native race routines are on");
+#endif
 
     {
         nr_disc_list *dl = (nr_disc_list *)calloc(1, sizeof(nr_disc_list));
@@ -533,6 +546,9 @@ int nr_physics_step_parse(const char *v)
 void nr_app_set_fps_mode(nr_app *a, int mode)
 {
     if (mode != 0 && mode != 20 && mode != 30 && mode != 60) mode = 0;
+#ifdef NR_NATIVE_TEST_BUILD
+    mode = 0;   /* the test build keeps the console pace */
+#endif
     a->opt.fps_mode = mode;
     a->p->gpu.timing = !a->opt.gpu_instant && mode != 60;
     a->p->cpu_overclock = a->opt.cpu_overclock > 0 ? (u32)a->opt.cpu_overclock : (mode == 60 ? (a->opt.physics_step != 0 ? 4u : 3u) : 1u);

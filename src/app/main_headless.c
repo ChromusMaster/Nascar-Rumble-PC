@@ -30,7 +30,8 @@ static int profile_race(nr_app *a, const char *path, bool stock, bool manual)
         fprintf(stderr, "Race profiler: disc reports zero sectors.\n");
         return 1;
     }
-    if (a->opt.natives && !stock) nr_register_geometry_trials(p);
+    /* A native test build has registered them already at start. */
+    if (a->opt.natives && !stock && !a->opt.native_trials) nr_register_geometry_trials(p);
     psx_profile *profile = calloc(1, sizeof(*profile));
     if (!profile) {
         fprintf(stderr, "Race profiler: cannot allocate instruction counters.\n");

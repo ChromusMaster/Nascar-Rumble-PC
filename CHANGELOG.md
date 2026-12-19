@@ -26,6 +26,9 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - Added `--native-trials` and `engine.native_trials` (off by default) to run
   the experimental native race routines outside the profiler, including in
   the windowed engine started by the launcher. Alpha: problems are expected.
+- Added the CMake option `NR_NATIVE_TEST_BUILD` for player tests. It fixes
+  the CPU at x1, the original fps and GPU timing, and keeps those routines
+  on. With a 4x CPU they declined 97.8% of calls (9.5% at x1).
 
 ## Unreleased (native race diagnostics)
 

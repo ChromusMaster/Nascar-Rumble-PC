@@ -411,5 +411,6 @@ uses two additional build directories.
 | `NR_CAPTURE_LOCAL_CODE=ON` | Enable capture. The environment variable of the same name supplies the private output path. |
 | `NR_RACE_AOT_MAP` | Select the local map for a strict build of `nrengine_headless`. |
 | `NR_AUDIT=ON` | Enable single-threaded instrumentation for the private validation build. |
+| `NR_NATIVE_TEST_BUILD=ON` | Player test build: CPU x1, original fps and GPU timing are fixed whatever the settings say, and the experimental native race routines are always on. Not for release packages. |
 
 Keep generated source and linked executables out of packages.

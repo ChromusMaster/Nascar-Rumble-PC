@@ -195,6 +195,14 @@ Each item may produce behaviour different from the real hardware.
   warning. It is the original code's behaviour, not an engine defect.
 - The native BS decoder reproduces the original's quirks (see
   [NATIVE.md](NATIVE.md)).
+- **Minimap dots ahead of or behind the outline**: the routine at
+  `8004274C` draws the track outline as a fixed picture, then places each
+  car's 4×4 dot at `(3 × position) >> 16` from the car's own X/Z fields
+  (+0x58, +0x60) through the rectangle helper at `8001AB58`. Only integer
+  CPU operations are involved, recomputed every frame. Where the outline
+  art does not follow that scale exactly, the dot drifts from it as in the
+  original. With and without the native race routines the frames are
+  identical (checked 2026-12-19 on a one-lap race).
 
 ### Emulation fixes recorded
 

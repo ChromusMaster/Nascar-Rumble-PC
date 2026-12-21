@@ -108,6 +108,56 @@ static bool verify_call(psx *p, psx_override *o)
     return true;
 }
 
+/* Runs a native routine and charges its modelled time.
+ *
+ * Routines may run across the events that psx_native_horizon allows, up to
+ * the first event that changes device state they read (watch).
+ *
+ * The time is normally a stall at the continuation address, consumed with
+ * interrupts serviced. It is charged at once instead when the routine ends
+ * on the instruction that crosses its bound (the event is then dispatched
+ * after it, as for the original code), for slice polls, and while an
+ * interrupted routine owns the pending stall. */
+static bool try_native(psx *p, psx_override *o, u64 until, u64 *cyc)
+{
+    bool nested = p->stall != 0, ok;
+    u64 real = p->next_event > until ? p->next_event : until, bound = real;
+    if (!nested && o->watch != PSX_EV_ALL) {
+        u64 h = psx_native_horizon(p);
+        int e;
+        for (e = 0; e < EV_COUNT; e++)
+            if ((o->watch & (1u << e)) && p->ev_time[e] < h) h = p->ev_time[e];
+        if (h > bound) bound = h;
+    }
+    p->ovr_resume = 0;
+    p->next_event = bound;
+    ok = o->slice_poll ? o->slice_poll(p, bound, cyc) : o->fn(p, cyc);
+    psx_update_next_event(p);
+    if (!ok) return false;
+    NR_DBG("ovr", "%s cycle=%llu cost=%llu", o->name, (unsigned long long)p->cycles, (unsigned long long)*cyc);
+    /* A bounded batch can resume inside its original loop. */
+    if (p->ovr_resume) o->resumed++;
+    cpu_set_pc(p, p->ovr_resume ? p->ovr_resume : p->cpu.r[31]);
+    p->ovr_resume = 0;
+    if (!o->interruptible &&
+        (o->slice_poll || *cyc >= bound - p->cycles || (nested && *cyc <= real - p->cycles))) {
+        p->cycles += *cyc;
+        return true;
+    }
+    p->stall = *cyc;
+    p->stall_pc = p->cpu.pc;
+    return true;
+}
+
+/* Whether an instruction may read or write a general register (a superset:
+ * every register field counts, whatever the format). */
+static bool may_use_register(u32 instr, u32 reg)
+{
+    u32 op = instr >> 26;
+    if (((instr >> 21) & 31) == reg || ((instr >> 16) & 31) == reg || ((instr >> 11) & 31) == reg) return true;
+    return reg == 31 && (op == 3 || (op == 1 && (instr & 0x00100000u)));
+}
+
 bool psx_override_try(psx *p, u32 pc, u64 until)
 {
     int i;
@@ -125,31 +175,14 @@ bool psx_override_try(psx *p, u32 pc, u64 until)
 #endif
         if (o->observe_only) { o->fn(p, &cyc); return false; }
         if (p->ovr_verify) return verify_call(p, o);
-        p->ovr_resume = 0;
-        if (o->slice_poll) {
-            if (!o->slice_poll(p, until, &cyc)) {
-#ifdef NR_AUDIT
-                audit_decline(p, o, until);
-#endif
-                o->declined++;
-                return false;
-            }
-            p->cycles += cyc;
-            o->resumed++;
-            cpu_set_pc(p, p->ovr_resume);
-            p->ovr_resume = 0;
-            return true;
+        /* A load still in its delay slot can complete now when the first
+         * instruction of the routine does not use its register: that
+         * instruction is the only one that would see the old value. */
+        if (p->cpu.pend_reg && !may_use_register(psx_ram_r32(p, pc), p->cpu.pend_reg)) {
+            p->cpu.r[p->cpu.pend_reg] = p->cpu.pend_val;
+            p->cpu.pend_reg = 0;
         }
-        if (o->fn(p, &cyc)) {
-            NR_DBG("ovr", "%s cycle=%llu cost=%llu", o->name, (unsigned long long)p->cycles, (unsigned long long)cyc);
-            /* A bounded batch can resume inside its original loop. */
-            if (p->ovr_resume) o->resumed++;
-            cpu_set_pc(p, p->ovr_resume ? p->ovr_resume : p->cpu.r[31]);
-            p->ovr_resume = 0;
-            p->stall = cyc;
-            p->stall_pc = p->cpu.pc;
-            return true;
-        }
+        if (try_native(p, o, until, &cyc)) return true;
 #ifdef NR_AUDIT
         audit_decline(p, o, until);
 #endif

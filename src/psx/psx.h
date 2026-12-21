@@ -40,6 +40,7 @@ enum {
     EV_SIO,            /* SIO0 transfer completion */
     EV_COUNT
 };
+#define PSX_EV_ALL ((1u << EV_COUNT) - 1u)
 
 /* ---------------------------------------------------------------- CPU --- */
 typedef struct {
@@ -296,6 +297,13 @@ typedef struct {
     u64 verified_ok, verified_bad;
     u64 orig_cycles, native_cycles; /* totals measured in verify mode */
     bool observe_only;   /* runs before the original (e.g. captures a table) */
+    /* Routines may run across the events that psx_native_horizon allows.
+     * One that reads device state also stops at the events that change
+     * it: one bit per EV_* (PSX_EV_ALL: every event). */
+    u32 watch;
+    /* Ignores events and may run across interrupts (DecodeBS): its time
+     * is always a stall, so interrupts are serviced during it. */
+    bool interruptible;
 } psx_override;
 #ifdef NR_AUDIT
 bool nr_reject(const char *);
@@ -410,6 +418,9 @@ void psx_unschedule(psx *p, int ev);
 void psx_schedule_periodic(psx *p, int ev, u64 delta);
 void psx_update_next_event(psx *p);
 void psx_dispatch(psx *p);   /* process all due scheduler events */
+/* Lower bound of the first event a RAM-only native routine must not run
+ * across (never before next_event). See psx.c. */
+u64 psx_native_horizon(const psx *p);
 
 /* interrupts */
 void psx_irq(psx *p, int line);
@@ -484,6 +495,8 @@ u32 gpu_read(psx *p, u32 reg);
 void gpu_write_gp0(psx *p, u32 v);
 void gpu_write_gp1(psx *p, u32 v);
 void gpu_event(psx *p);
+/* Lower bound of the cycle at which a line event enters or leaves vblank. */
+u64 gpu_vblank_change_bound(const psx *p);
 bool gpu_busy(psx *p);
 u64 gpu_busy_remaining(psx *p);
 u32 gpu_dma_read(psx *p);

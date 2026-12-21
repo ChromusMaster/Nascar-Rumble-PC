@@ -15,6 +15,29 @@ image of 111 075 sectors, executable SHA-1
 
 ## Native race checkpoint
 
+### Event horizon (2026-12-21, branch `claude-fixes-5`)
+
+Same scripts, measured after the [event horizon](NATIVE.md#event-horizon-2026-12-21):
+events are dispatched right after the instruction that reaches them, and
+native routines that touch only memory run across events that cannot be
+observed. Stock and trial paths give the same checksum for each script.
+
+| Script (5,600 frames) | Stock instructions | Trial instructions | Calls | Refused | Rate | Frame 5,600 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Single player | 1,388,687,332 | 173,260,906 | 7,447,141 | 91,161 | 1.22% | `6FA475B2` |
+| Two players, earlier start | 1,383,200,750 | 177,042,226 | 7,799,948 | 94,563 | 1.21% | `EB4EC43C` |
+| Two players, later start | 1,382,487,033 | 174,540,979 | 7,689,214 | 92,240 | 1.20% | `B35925F2` |
+
+Single player: 87.5% fewer interpreted instructions than the stock engine,
+refusals down from 9.66% to 1.22%. The run without overrides also ends on
+`6FA475B2`. Over the one-lap race to the results (14,460 frames) the frames
+and RAM stay identical at six points; trials interpret 902,612,660
+instructions instead of 3,897,377,486 and refuse 1.06% of calls. The
+remaining refusals sit at interrupts and CD-ROM events, which need the
+machine state inside a routine ([details](NATIVE.md#why-the-rate-does-not-reach-zero)).
+
+### Before the event horizon
+
 Measured on 2026-12-17 with the work recorded in `8659652`, before the
 subsequent main-branch fixes. The 5,600 frames include boot, menus and the
 start of racing. Both the stock and trial paths reproduced VRAM checksums
@@ -74,6 +97,14 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Determinism | two identical runs produce the same VRAM (automated test) |
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
+
+### Validated on the branch `claude-fixes-5` (2026-12-21, not merged)
+
+| Item | How it was validated |
+|---|---|
+| Tests | GCC 16.2 Debug with warnings as errors: `nrtests` 920 ok without the disc and 12,461 ok with `NR_TEST_GEOMETRY=1`, zero failures; MSVC Debug builds without warnings |
+| Golden values | changed by the exact event dispatch: `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2` (`boot400` unchanged). Stock, trial and no-override runs agree on the single-player value |
+| One-lap race to the results | frames and RAM identical with and without the native routines at frames 5,200 to 14,450 |
 
 Not validated in this release: **full races of several laps** (a one-lap
 race to the results was validated on 2026-12-19, see below), championship, two-player races through results,

@@ -11,6 +11,25 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 
 ## Unreleased (branch `claude-fixes-5`)
 
+- Exact event dispatch: an event scheduled during a CPU slice now ends the
+  slice, so every event is dispatched right after the instruction that
+  reaches it, whatever the slicing. Golden values updated:
+  `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
+  `race2p_late5600=B35925F2` (`boot400` unchanged). The run without
+  overrides now also ends on `6FA475B2`.
+- Native race routines that touch only memory run across events that
+  cannot be observed (`psx_native_horizon`); routines that read devices
+  stop at the events that change them (`psx_override.watch`). Calls inside
+  an interrupt handler no longer refuse while the interrupted routine owns
+  the stall. Refused calls: 9.66% -> 1.22% (single player), 9.52% -> 1.21%
+  and 9.55% -> 1.20% (two players), 9.79% -> 1.06% over the one-lap race,
+  with identical frames. Ceilings in `tests/test_main.c` lowered.
+- A load in its delay slot completes before a native routine whose first
+  instruction does not use its register. `SpritePacket` accepts a stack in
+  the scratchpad, `TerrainSides` checks the actual SUB overflow,
+  `ShadeTriples` accepts counts of zero or less, `PollStatus` covers the
+  idle state-1 wait and `WaitForCounter` models the load that crosses an
+  event.
 - Documentation refreshed after the `claude-fixes-4` merge: test results at
   `daf7a15`, the one-lap race and player test build validation, the x1 CPU
   rule for the native race routines and the game test duration.

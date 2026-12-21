@@ -1597,7 +1597,7 @@ static bool project_list(psx *p, u64 *cycles, bool scaled, u32 offset)
 }
 
 static bool project_depth_list(psx *p, u64 *cycles) { return project_list(p, cycles, false, 0); }
-static bool project_scaled_list(psx *p, u64 *cycles) { return !p->stall && project_list(p, cycles, true, 0); }
+static bool project_scaled_list(psx *p, u64 *cycles) { return project_list(p, cycles, true, 0); }
 
 /* These axis loaders leave the current translation untouched. */
 static bool load_axes_only(psx *p, u64 *cycles, bool columns, u32 pc)
@@ -1892,9 +1892,11 @@ static bool shade_triples(psx *p, u64 *cycles)
 {
     u32 *r = p->cpu.r, src = r[4], dst = r[5], count = r[6], i;
     bool resume = p->cpu.pc == 0x80015a2cu;
-    if (!fits_before_event(p, resume ? 150 : 210) || !count || count > 65535 ||
-        !span(p, src, ((count + 2) / 3 + 1) * 24, 4) ||
-        !span(p, dst, ((count + 2) / 3) * 12, 4)) return false;
+    /* The loop tests the count after each triple, so it runs at least once. */
+    u32 iterations = (s32)count > 0 ? (count + 2) / 3 : 1;
+    if (!fits_before_event(p, resume ? 150 : 210) || (s32)count > 65535 || (s32)count < -65535 ||
+        !span(p, src, (iterations + 1) * 24, 4) ||
+        !span(p, dst, iterations * 12, 4)) return false;
     *cycles = 0;
     if (!resume) {
         *cycles = cpu_native_block(p, 0x15a14, 0x15a2c) + 6 * load_time(src);
@@ -3173,7 +3175,8 @@ static bool wait_for_counter(psx *p, u64 *cycles)
     if (!poll_window(p) || r[3] != UINT32_MAX || !span(p, slot, 4, 4) ||
         psx_ram_ptr(p, slot) == psx_ram_ptr(p, tick)) return false;
     room = p->next_event - p->cycles;
-    if (room < 1 + load_time(slot)) return false;
+    /* A load that crosses the event completes before it is dispatched. */
+    if (room < 1 + load_time(slot)) room = 1 + load_time(slot);
     remaining = psx_ram_r32(p, slot);
     before = p->cpu;
     first = cpu_native_block(p, 0xa0b30, 0xa0b50) + 2 * load_time(slot);
@@ -3203,9 +3206,10 @@ static bool wait_for_counter(psx *p, u64 *cycles)
     p->ovr_resume = repeat ? 0x800a0b30u : 0x800a0b90u;
     /* Consume the warm partial iteration here, without redispatching.
      * Leave the timeout branch to the separate zero-count path. */
-    if (repeat && remaining > extra + 1 && room - *cycles >= 1 + load_time(slot)) {
-        u64 tail;
-        finish_counter_poll(p, slot, remaining - 1 - (u32)extra, room - *cycles, &tail);
+    if (repeat && remaining > extra + 1 && room > *cycles) {
+        u64 tail, left = room - *cycles;
+        if (left < 1 + load_time(slot)) left = 1 + load_time(slot);
+        finish_counter_poll(p, slot, remaining - 1 - (u32)extra, left, &tail);
         *cycles += tail;
     }
     return true;
@@ -3274,10 +3278,9 @@ static bool video_timer(psx *p, u64 *cycles)
     psx_cpu before;
     bool ticks = (s32)r[4] < 0, elapsed = r[4] == 1;
     bool partial, prologue_only = false;
-    /* A low-stack interrupt handler can run while the interrupted
-     * routine still owns the dispatcher's single pending stall. */
+    /* The interrupt handler uses the low stack. */
     bool stack = (frame >= 0x800c0000u && frame <= 0x801fffd8u) ||
-                 (!p->stall && frame >= 0x800ac9a8u && frame <= 0x800adad0u - 40);
+                 (frame >= 0x800ac9a8u && frame <= 0x800adad0u - 40);
     if (!poll_window(p) || !(p->timers[1].mode & 0x100) ||
         psx_ram_r32(p, 0x800ac998u) != 0x1f801814u ||
         psx_ram_r32(p, 0x800ac99cu) != 0x1f801110u ||
@@ -3435,16 +3438,25 @@ static bool poll_status(psx *p, u64 *cycles)
 {
     u32 *r = p->cpu.r, addr;
     u64 first, cost, room;
-    bool repeat;
+    bool repeat, pending;
+    s32 command;
     psx_cpu before;
-    if (!poll_window(p) || r[2] || r[18] != 0x800b7068u ||
-        psx_ram_r8(p, 0x800b8d24u) == 1 || !status_address(p, &addr) ||
+    if (!poll_window(p) || r[2] || r[18] != 0x800b7068u || !status_address(p, &addr) ||
         psx_ram_r32(p, addr) != psx_ram_r32(p, 0x800b8d1cu) ||
         psx_ram_r8(p, 0x800b8d25u) != psx_ram_r8(p, 0x800b8d26u)) return false;
+    /* State 1 also tests the pending command byte; only its idle value
+     * (neither -6 nor -1) keeps the plain wait. */
+    pending = psx_ram_r8(p, 0x800b8d24u) == 1;
+    command = (s8)psx_ram_r8(p, 0x800b8d25u);
+    if (pending && (command == -6 || command == -1)) return false;
     room = p->next_event - p->cycles;
     before = p->cpu;
     first = cpu_native_block(p, 0x90e1c, 0x90e2c);
     first += cpu_native_block(p, 0x90e2c, 0x90e3c) + 5;
+    if (pending) {
+        first += cpu_native_block(p, 0x90e3c, 0x90e4c) + 5;
+        first += cpu_native_block(p, 0x90e5c, 0x90e64);
+    }
     first += cpu_native_block(p, 0x90e9c, 0x90eb4) + 5;
     /* Caller and callee occupy disjoint cache lines. */
     if (!sync_status_cost(p, &cost, first)) {
@@ -3459,12 +3471,13 @@ static bool poll_status(psx *p, u64 *cycles)
     first += cost;
     r[31] = 0x80090e2cu;
     psx_ram_w32(p, r[29] - 4, r[31]);
-    r[3] = (u32)(s32)(s8)psx_ram_r8(p, 0x800b8d24u);
+    r[3] = (u32)(s32)(s8)psx_ram_r8(p, pending ? 0x800b8d25u : 0x800b8d24u);
     r[2] = r[19] & 255;
     repeat = (s32)psx_ram_r32(p, 0x800af714u) < (s32)r[17];
     *cycles = first;
     if (repeat && !r[2] && first < room) {
-        u32 stride = 14 + 10 + 29 + 40 + load_time(addr);
+        /* Warm iterations: six more instructions and one load in state 1. */
+        u32 stride = 14 + 10 + 29 + 40 + load_time(addr) + (pending ? 11 : 0);
         *cycles += ((room - first - 1) / stride) * stride;
     }
     p->ovr_resume = repeat ? 0x80090e1cu : 0x80090eb4u;
@@ -3734,7 +3747,10 @@ void nr_register_geometry_trials(psx *p)
         psx_override_add(p, 0x8001a1b4u, order_packets, "OrderPackets", false);
         psx_override_add(p, 0x8001a1c8u, order_packets, "OrderPacketsLoop", false);
     }
-    if (nr_crc32(0, psx_ram_ptr(p, 0x800a0990u), 376) == 0x4e18ae94u)
+    if (nr_crc32(0, psx_ram_ptr(p, 0x800a0990u), 376) == 0x4e18ae94u) {
+        int before = p->novr;
         psx_override_add(p, 0x800a0990u, video_timer, "VideoTimer", false);
+        if (p->novr > before) p->ovr[before].watch = PSX_EV_ALL; /* GPU status and line-clocked timer 1 */
+    }
     nr_register_race_paths(p);
 }

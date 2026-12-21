@@ -74,7 +74,7 @@ intended, validated change alters the output, update them with
 `build/nrtests --update-golden` (with `NR_DISC` set) and record the reason in
 `docs/STATUS.md`.
 
-The native progress ceilings were measured on 2026-12-18 and match
+The native progress ceilings were measured on 2026-12-21 and match
 [the native race checkpoint](STATUS.md#native-race-checkpoint). A change that
 raises either count fails. When a validated conversion lowers them, lower the
 ceilings in the same change.
@@ -82,10 +82,10 @@ ceilings in the same change.
 Typical time: about 2 s without data; about 16 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
-`NR_TEST_GEOMETRY=1`. Last result at `daf7a15` (2026-12-19): 920 ok without
-the disc, 949 ok with the reference disc and 12,398 ok with
-`NR_TEST_GEOMETRY=1`, zero failures, golden values unchanged (see
-[STATUS.md](STATUS.md)).
+`NR_TEST_GEOMETRY=1`. Last result on `claude-fixes-5` (2026-12-21): 920 ok
+without the disc and 12,461 ok with `NR_TEST_GEOMETRY=1`, zero failures.
+The exact event dispatch of that branch changed `race5600` and both
+two-player golden values (see [STATUS.md](STATUS.md#event-horizon-2026-12-21-branch-claude-fixes-5)).
 
 The CI (`.github/workflows/security.yml`) runs the tests without game data on
 Linux and Windows, a Windows build with SDL3 and every renderer

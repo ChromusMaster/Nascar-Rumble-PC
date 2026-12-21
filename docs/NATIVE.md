@@ -14,11 +14,14 @@ goes through a phase where "almost everything works".
 - When the CPU reaches the address (outside a delay slot), the C function gets
   the whole machine, reads arguments from `a0..a3`/stack, writes results to
   RAM and `v0`, reports its modelled execution time and returns like `jr ra`.
-- The modelled time is not added in one block: it is **consumed as stall
-  cycles** at the return address, and interrupts (CD sectors, timers, VBlank)
-  keep being serviced during it, as if the original code were running. Before
-  0.3.0 the time was added at once, which delayed CD interrupts by up to
-  600 000 cycles and made the intro video play slowly.
+- The modelled time is normally **consumed as stall cycles** at the return
+  address, and interrupts (CD sectors, timers, VBlank) keep being serviced
+  during it, as if the original code were running. Before 0.3.0 the time was
+  added at once, which delayed CD interrupts by up to 600 000 cycles and made
+  the intro video play slowly. Bounded routines that end on the instruction
+  crossing their bound, polls that model that instruction, and calls made
+  inside an interrupt handler while an interrupted routine owns the stall
+  are charged at once instead (see [Event horizon](#event-horizon-2026-12-21)).
 - A native function may **decline** a call (return `false`); the original
   code then runs — used for cases not covered yet.
 - **Observers** only look at or adjust state and let the original
@@ -102,8 +105,9 @@ kept in the code, logged each call:
   bitstream content, so no linear model on the output size removes it.
 
 These per-call shifts move CD, timer and VBlank interrupts relative to the
-game. This explains why the run without overrides ends with `B44C90EC`
-instead of the golden `50A0F62F`
+game. This explained why the run without overrides ended with `B44C90EC`
+instead of the golden `50A0F62F` (until the exact event dispatch of
+2026-12-21; both runs now end on `6FA475B2`)
 ([BS decoder timing audit](FORMATS.md#bs-decoder-timing-audit)). Matching
 it would need a cycle-exact decoder cost, including the instruction cache
 state after the call. Neither run is a hardware capture.
@@ -119,7 +123,8 @@ The table above covers the standard engine. On the reference executable,
 normal play (alpha), and a build configured with `NR_NATIVE_TEST_BUILD=ON`
 always enables them. They are timed for the console CPU speed: with
 `engine.cpu_overclock = 4` they declined 97.8% of calls, against 9.5% at
-x1. The test build therefore fixes the CPU at x1, the original fps and GPU
+x1 before the [event horizon](#event-horizon-2026-12-21) (1.22% after it).
+The test build therefore fixes the CPU at x1, the original fps and GPU
 timing. The measured run registered
 273 entries including an observer. A single routine may have several
 entries. A successful partial path can resume inside the original function.
@@ -139,6 +144,77 @@ The controller wait now yields at device deadlines. The measured
 `PadWait` path declined zero of 148,224 attempts. CD and serial helpers
 also check the cycles available inside interrupted calls. A short window
 must leave the outer stall available to resume unchanged.
+
+## Event horizon (2026-12-21)
+
+Most refused calls were not missing cases: a routine declined whenever any
+scheduler event (a scanline, an SPU batch) fell inside its modelled time,
+because its outputs are committed before the event is dispatched. Two
+changes remove that limit without changing any result.
+
+1. **Exact event dispatch** (`cpu_run`). An event scheduled by the code
+   during a slice now ends the slice as well, so every event is dispatched
+   right after the instruction that reaches it. Before, such an event waited
+   for the end of the slice (up to 2 048 cycles), and the lateness depended
+   on how earlier work had been sliced. Native stalls changed that slicing,
+   so any native routine running across an event changed the game. This
+   timing change alters the golden checksums (`race5600` `50A0F62F` ->
+   `6FA475B2`, `race2p_early5600` `9A4F5F9C` -> `EB4EC43C`,
+   `race2p_late5600` `18A8AAB2` -> `B35925F2`; `boot400` unchanged).
+2. **Horizon** (`psx_native_horizon`). A routine that touches only RAM,
+   scratchpad and the GTE may run across an event when dispatching it later
+   changes nothing observable: no accepted interrupt, and nothing scheduled
+   from the dispatch cycle. Line events, SPU batches, timer events without
+   an accepted interrupt, DMA completions and SIO acknowledgements qualify;
+   CD-ROM events always bound the routine. A routine that reads device state
+   also stops at the events that change it (`psx_override.watch`): DMA for
+   `DiscTransfer`, SIO for the controller paths, every event for
+   `VideoTimer`.
+
+Smaller changes: a load still in its delay slot completes before the native
+routine when the routine's first instruction does not use its register;
+`SpritePacket` accepts a stack frame in the scratchpad; `TerrainSides` checks
+the actual SUB overflow instead of a coordinate range; `ShadeTriples`
+accepts the counts that still run one triple; `PollStatus` covers the idle
+wait of state 1; `WaitForCounter` models the load that crosses the event.
+
+Validation, same scripts as the golden values (5 600 frames each):
+
+| Script | Stock instructions | Trial instructions | Calls | Refused | Rate | Stock = trial |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Single player | 1,388,687,332 | 173,260,906 | 7,447,141 | 91,161 | 1.22% | `6FA475B2` |
+| Two players, earlier start | 1,383,200,750 | 177,042,226 | 7,799,948 | 94,563 | 1.21% | `EB4EC43C` |
+| Two players, later start | 1,382,487,033 | 174,540,979 | 7,689,214 | 92,240 | 1.20% | `B35925F2` |
+
+With every override disabled (`--no-native`) the single-player run now ends
+on the same `6FA475B2` (1,616,109,915 instructions): with events dispatched
+right after the instruction that reaches them, the BS decoder's per-call
+time model no longer changes the final frame of this script.
+
+A one-lap race to the results screen (14 460 frames) gave identical frames
+and RAM at six points with and without the trials: 902,612,660 instead of
+3,897,377,486 interpreted instructions (76.8% fewer) and 1.06% refused
+calls (9.79% before).
+
+### Why the rate does not reach zero
+
+The remaining refusals sit at events that a native call cannot cross
+exactly:
+
+- an accepted interrupt (VBlank, CD-ROM, DMA, SIO): the original code takes
+  it in the middle of the routine, with the routine's registers saved and
+  its instruction cache lines partly evicted;
+- a CD-ROM event, which schedules its follow-up from the dispatch cycle:
+  the original dispatches it after an instruction boundary that only the
+  original instruction stream defines;
+- polls that wait for exactly that event (`DiscTransfer`, `CdCommand`,
+  `CdStatusCheck`, `VideoTimer`), which reach it in almost every call;
+- a few data shapes not modelled (`TerrainSegment` grids with several
+  headers, `DitherGroup` with overlapping buffers).
+
+Closing these needs the machine state at any instruction of a routine:
+instruction-level models of each loop body, as `WaitForCounter` and the
+controller wait already have, or translated code (the private AOT build).
 
 ## Adding a routine
 

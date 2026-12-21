@@ -137,6 +137,49 @@ void psx_dispatch(psx *p)
     psx_update_next_event(p);
 }
 
+/* A routine that touches only RAM, scratchpad and the GTE may keep running
+ * across an event when dispatching that event later changes nothing the
+ * routine or the code after it can observe. The original code has the
+ * event dispatched after the instruction that reaches it; a native call
+ * has it dispatched on time (stall) or after the call (charged at once).
+ * Every due event is dispatched before the next instruction (cpu_run), so
+ * this is equivalent for events that raise no accepted interrupt and do
+ * not schedule from the dispatch cycle:
+ *  - timers count exactly whenever they are brought up to date, and their
+ *    next event follows from the counter, unless timer 0 is synchronised
+ *    to hblank or timer 1 is gated by vblank;
+ *  - line events are periodic; SPU batches are caught up on register
+ *    access; DMA completions and SIO acknowledgements only set flags.
+ * CD-ROM events schedule their follow-ups from the dispatch cycle and
+ * always bound the routine. */
+#define NR_HORIZON_CAP (1ull << 24)
+
+u64 psx_native_horizon(const psx *p)
+{
+    const psx_timer *t0 = &p->timers[0], *t1 = &p->timers[1];
+    u64 h = UINT64_MAX, v;
+    u32 m = p->i_mask, sr = p->cpu.cop0[C0_SR];
+    bool irq = (sr & 1) && (sr & 0x400);
+    int t;
+#define NR_BOUND(ev) do { if (p->ev_time[ev] < h) h = p->ev_time[ev]; } while (0)
+    NR_BOUND(EV_CDROM);
+    NR_BOUND(EV_CDROM_READ);
+    for (t = 0; t < 3; t++)
+        if (irq && (p->timers[t].mode & 0x30) && (m & (1u << (IRQ_TMR0 + t)))) NR_BOUND(EV_TIMER0 + t);
+    if ((t0->mode & 1) || ((t1->mode & 0x100) && (t1->mode & 0x30) && irq && (m & (1u << IRQ_TMR1))))
+        NR_BOUND(EV_GPU_LINE);
+    else if ((irq && (m & (1u << IRQ_VBLANK))) || ((t1->mode & 1) && !(t1->mode & 0x100)) ||
+             (irq && (t1->mode & 0x30) && (m & (1u << IRQ_TMR1)))) {
+        if ((v = gpu_vblank_change_bound(p)) < h) h = v;
+    }
+    if (irq && (m & (1u << IRQ_DMA))) NR_BOUND(EV_DMA);
+    if (irq && (m & (1u << IRQ_SIO0))) NR_BOUND(EV_SIO);
+    if (irq && (m & (1u << IRQ_SPU)) && (p->spu.ctrl & 0x8040u) == 0x8040u) NR_BOUND(EV_SPU);
+#undef NR_BOUND
+    if (h > p->cycles && h - p->cycles > NR_HORIZON_CAP) h = p->cycles + NR_HORIZON_CAP;
+    return h < p->next_event ? p->next_event : h;
+}
+
 /* ------------------------------------------------------------ interrupts */
 
 void psx_update_irq(psx *p)

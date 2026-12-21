@@ -194,6 +194,14 @@ also demonstrates timing sensitivity. The stock golden CRC is a regression
 target for the current decoder model, not a hardware capture. Do not
 retime the interpreter or rewrite the goldens to force these runs to agree.
 
+On 2026-12-21 the scheduler changed for another reason: an event scheduled
+during a CPU slice now ends the slice, so it is dispatched right after the
+instruction that reaches it instead of at the end of the slice (needed for
+native routines to run across events, see
+[NATIVE.md](NATIVE.md#event-horizon-2026-12-21)). The goldens were updated
+for that change, and the run without overrides then also ended on the new
+`race5600` value.
+
 ### Private strict race validation
 
 Use two separate local build directories outside the checkout. Do not

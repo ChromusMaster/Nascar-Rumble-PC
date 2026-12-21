@@ -969,16 +969,16 @@ static const char *k_race2p_late_script =
  * registered (NR_TEST_GEOMETRY=1, the same set as --profile-race).
  * Interpreted instructions and refused native calls must not grow. Lower
  * these ceilings when a validated conversion improves them. Measured on
- * 2026-12-18 at dc12d5a; they match docs/STATUS.md. */
+ * 2026-12-21 with the event horizon; they match docs/STATUS.md. */
 typedef struct {
     const char *name;
     u64 max_instructions;
     u64 max_declined;
 } native_progress;
 
-static const native_progress k_progress_race = { "race", 208932919u, 922672u };
-static const native_progress k_progress_2p_early = { "2P early", 210169468u, 936555u };
-static const native_progress k_progress_2p_late = { "2P late", 208292081u, 923930u };
+static const native_progress k_progress_race = { "race", 173260906u, 91161u };
+static const native_progress k_progress_2p_early = { "2P early", 177042226u, 94563u };
+static const native_progress k_progress_2p_late = { "2P late", 174540979u, 92240u };
 
 static void check_native_progress(const psx *p, const native_progress *limit)
 {
@@ -1231,8 +1231,10 @@ static void compare_geometry_variant(const psx *game, const psx_override *o, uns
     cpu_set_pc(ref, o->addr);
     cpu_set_pc(native, o->addr);
     accepted = o->fn(native, &cycles);
-    if ((batch || hot) && (variant == 3 || (hot && variant >= 7) || (variant >= 4 && o->addr == 0x800a0b30u &&
-                                    native->next_event < 6))) {
+    /* Refusals: a cold poll that cannot fit, and VideoTimer without its
+     * line-clocked timer. An interrupted caller's stall no longer refuses:
+     * the dispatcher bounds and charges nested calls. */
+    if ((batch || hot) && (variant == 3 || (hot && variant >= 8))) {
         CHECK(!accepted);
         CHECK(!memcmp(&ref->cpu, &native->cpu, sizeof(ref->cpu)));
         CHECK(!memcmp(ref->ram, native->ram, PSX_RAM_SIZE));
@@ -1243,8 +1245,10 @@ static void compare_geometry_variant(const psx *game, const psx_override *o, uns
     if (!accepted) goto done;
     end = native->ovr_resume ? native->ovr_resume : native->cpu.r[31];
     if (batch || hot) {
-        CHECK(cycles && cycles <= native->next_event);
-        if (cycles > native->next_event) goto done;
+        /* WaitForCounter may end on the load that crosses the event. */
+        bool crossing = o->addr == 0x800a0b30u && native->next_event < 6 && cycles == 6;
+        CHECK(cycles && (cycles <= native->next_event || crossing));
+        if (cycles > native->next_event && !crossing) goto done;
         cpu_run(ref, cycles);
         CHECK(!ref->cpu.branch);
         CHECK_EQ(ref->cpu.next_pc, end + 4);
@@ -1599,7 +1603,8 @@ static void test_race_paths(const psx *game, unsigned iterations)
             }
             bool ok = nested ? o->slice_poll(b, deadline, &cost) : o->fn(b, &cost);
             if (nested) CHECK(ok && b->stall == 91 && b->stall_pc == a->stall_pc && b->next_event == 0);
-            if (t < 2) CHECK(!ok);
+            /* t == 0 has an outer stall, which the dispatcher handles. */
+            if (t == 1) CHECK(!ok);
             if (ok) {
                 ++accepted;
                 CHECK(cost && cost <= (nested ? deadline : b->next_event));
@@ -1801,7 +1806,8 @@ static void test_data(bool update_golden)
                 /* Continuations may arrive only when the next event is too close. */
                 if (o->addr != 0x800382f0u && (o->calls ||
                     ((index < 65 || geometry_case(o->addr)) && !local && !object &&
-                     o->addr != 0x800103e4u && o->addr != 0x80048604u))) {
+                     o->addr != 0x800103e4u && o->addr != 0x80048604u &&
+                    o->addr != 0x80018f2cu /* inside Ribbon, which now runs through it */))) {
                     CHECK(o->calls > o->declined);
                 }
                 CHECK(o->resumed <= o->calls - o->declined);

@@ -121,8 +121,8 @@ seems to need one, stop and ask the user.
   Linux: `scripts/build.sh Debug`. Details: `docs/BUILD.md`.
 - **Game tests:** set `NR_DISC` to the user's `.cue`; the `[game data]` group
   must reproduce the golden VRAM CRCs in `tests/golden_slus01068.txt`
-  (`boot400=9B2E1255`, `race5600=50A0F62F`, `race2p_early5600=9A4F5F9C`,
-  `race2p_late5600=18A8AAB2`). It takes about 16 minutes. With
+  (`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
+  `race2p_late5600=B35925F2`). It takes about 16 minutes. With
   `NR_TEST_GEOMETRY=1` it also enforces the native progress ceilings in
   `tests/test_main.c`; lower them when a validated conversion improves them.
 - **CI:** `.github/workflows/security.yml` — unit (Linux/Windows), windows-gui
@@ -177,6 +177,13 @@ ran with 76.3% fewer interpreted instructions and identical frames. The
 native routines need the CPU at x1: at x4 they declined 97.8% of calls.
 For player tests, build with `NR_NATIVE_TEST_BUILD=ON` (docs/BUILD.md).
 
+Since 2026-12-21 (`claude-fixes-5`, not merged) `cpu_run` ends a slice at an
+event scheduled during it, and native routines that touch only memory run
+across events that `psx_native_horizon` allows; device readers list their
+events in `psx_override.watch`. Refusals: 1.22% (single player), stock and
+trials still agree. The remaining refusals need instruction-level state
+(docs/NATIVE.md, "Why the rate does not reach zero").
+
 ## Update log
 
 Add one line per change to this file: date (YYYY-MM-DD), who, what.
@@ -192,3 +199,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — added the Codex entry point for shared instructions.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — recorded identity safeguards and refreshed commit references.
 - 2026-12-19 — Claude (claude-fixes-5) — recorded the regression ceilings, the x1 CPU rule for native routines and the player test build.
+- 2026-12-21 — Claude (claude-fixes-5) — recorded the exact event dispatch, the new golden values and the event horizon for native routines.

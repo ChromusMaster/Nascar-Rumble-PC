@@ -788,9 +788,12 @@ void nr_app_shutdown(nr_app *a)
                 (unsigned long long)a->pgxp->hits, (unsigned long long)a->pgxp->misses,
                 (unsigned long long)a->pgxp->expired, (unsigned long long)a->pgxp->conflicts,
                 (unsigned long long)a->pgxp->dropped);
-        NR_INFO("render", "PGXP: triangles %llu precise (%llu after choosing among same-pixel depths), %llu partial, %llu 2D",
+        NR_INFO("render", "PGXP: %llu vertices built by the CPU from projected ones", (unsigned long long)a->pgxp->derived);
+        NR_INFO("render", "PGXP: triangles %llu precise (%llu after choosing among same-pixel depths), %llu partial "
+                "(%llu with estimated depth), %llu 2D",
                 (unsigned long long)a->pgxp->tri_full, (unsigned long long)a->pgxp->ambiguous_resolved,
-                (unsigned long long)a->pgxp->tri_partial, (unsigned long long)a->pgxp->tri_none);
+                (unsigned long long)a->pgxp->tri_partial, (unsigned long long)a->pgxp->tri_estimated,
+                (unsigned long long)a->pgxp->tri_none);
     }
     free(a->pgxp);
     free(a->post);

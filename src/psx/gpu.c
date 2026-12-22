@@ -470,16 +470,32 @@ static void pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
     }
     /* Partial: only positions within a pixel (a 2D polygon may share a pixel
      * with a projected vertex by chance). */
-    for (i = 0; i < 3; i++) {
-        if (n[i] && c[i][0].x > (float)v[i]->x - 1.0f && c[i][0].x < (float)v[i]->x + 1.0f &&
-            c[i][0].y > (float)v[i]->y - 1.0f && c[i][0].y < (float)v[i]->y + 1.0f) {
-            o[i].fx = c[i][0].x;
-            o[i].fy = c[i][0].y;
+    {
+        float lo = 0.0f, hi = 0.0f, sum = 0.0f;
+        for (i = 0; i < 3; i++) {
+            o[i].fw = 0.0f;
+            if (!n[i]) continue;
+            if (c[i][0].x > (float)v[i]->x - 1.0f && c[i][0].x < (float)v[i]->x + 1.0f &&
+                c[i][0].y > (float)v[i]->y - 1.0f && c[i][0].y < (float)v[i]->y + 1.0f) {
+                o[i].fx = c[i][0].x;
+                o[i].fy = c[i][0].y;
+            }
+            if (!sum || c[i][0].w < lo) lo = c[i][0].w;
+            if (!sum || c[i][0].w > hi) hi = c[i][0].w;
+            sum += c[i][0].w;
         }
-        o[i].fw = 0.0f;
+        if (!known) { g->pgxp->tri_none++; return; }
+        g->pgxp->tri_partial++;
+        /* The vertices the CPU made in a way not followed (tiny objects) get
+         * the depth of the known ones, when those agree: perspective stays
+         * right for a small polygon, and a 2D polygon that shares a pixel with
+         * a projected vertex gets one depth everywhere, i.e. no change. */
+        if (lo > 0.0f && hi <= lo * 1.2f) {
+            float wk = sum / (float)known;
+            for (i = 0; i < 3; i++) o[i].fw = n[i] ? c[i][0].w : wk;
+            g->pgxp->tri_estimated++;
+        }
     }
-    if (known) g->pgxp->tri_partial++;
-    else g->pgxp->tri_none++;
 }
 
 static u16 prim_flags(const prim_state *ps)

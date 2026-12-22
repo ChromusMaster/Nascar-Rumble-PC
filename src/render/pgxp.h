@@ -19,9 +19,9 @@
 
 #include "../common/common.h"
 
-#define NR_PGXP_SIZE 262144u /* power of two */
+#define NR_PGXP_SIZE 524288u /* power of two */
 #define NR_PGXP_PROBE 64u
-#define NR_PGXP_MAX_AGE 16u
+#define NR_PGXP_MAX_AGE 4u
 #define NR_PGXP_CAND 4u
 
 typedef struct {
@@ -30,20 +30,42 @@ typedef struct {
     float x, y, w;
 } nr_pgxp_entry;
 
+/* Precise shadow of a CPU register (src/psx/pgxp_cpu.c). */
+typedef struct {
+    u32 val;     /* the register value it describes */
+    float x, y;  /* packed vertex halves, or x = one coordinate */
+    float w;     /* depth of the vertex it comes from (0 = none) */
+    u8 kind;
+    u8 derived;  /* computed, not a copy of a projected vertex */
+} nr_pgxp_reg;
+
+/* A word being written one half at a time (SH). */
+#define NR_PGXP_HALVES 4096u
+typedef struct {
+    u32 addr;
+    float v[2], w;
+    u16 raw[2];
+    u8 have;
+} nr_pgxp_half;
+
 typedef struct nr_pgxp_s {
     nr_pgxp_entry e[NR_PGXP_SIZE];
     u32 now;
+    nr_pgxp_reg reg[32];
+    nr_pgxp_half half[NR_PGXP_HALVES];
+    u64 derived; /* vertices the CPU built from projected ones */
     /* vertex lookups */
     u64 hits, misses, conflicts, expired, dropped;
-    /* triangles: all three vertices precise, some, none */
-    u64 tri_full, tri_partial, tri_none, ambiguous_resolved;
+    /* triangles: all three vertices precise, some (estimated: the missing
+     * depths taken from the known ones), none */
+    u64 tri_full, tri_partial, tri_estimated, tri_none, ambiguous_resolved;
 } nr_pgxp;
 
 typedef struct {
     float x, y, w;
 } nr_pgxp_vtx;
 
-static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 14; }
+static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 13; }
 
 static inline void nr_pgxp_tick(nr_pgxp *c) { c->now++; }
 
@@ -101,6 +123,15 @@ static inline unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP
     }
     if (n) c->hits++;
     else { c->misses++; if (stale) c->expired++; }
+    return n;
+}
+
+/* Candidates without counting a lookup (CPU tracking). */
+static inline unsigned nr_pgxp_peek(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP_CAND])
+{
+    u64 h = c->hits, m = c->misses, x = c->expired;
+    unsigned n = nr_pgxp_find(c, key, out);
+    c->hits = h; c->misses = m; c->expired = x;
     return n;
 }
 

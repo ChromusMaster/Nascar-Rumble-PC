@@ -273,6 +273,7 @@ void cpu_run(psx *p, u64 until)
         if (NR_UNLIKELY(c->pc == p->watch_pc && p->watch_pc)) {
             NR_INFO("cpu", "watch pc %08X hit (ra=%08X sp=%08X a0=%08X a1=%08X SR=%08X I_STAT=%03X I_MASK=%03X frame=%llu)", c->pc, c->r[31], c->r[29], c->r[4], c->r[5], c->cop0[C0_SR], p->i_stat, p->i_mask, (unsigned long long)p->gpu.frame_count);
         }
+        if (NR_UNLIKELY(p->gte.pgxp != NULL)) pgxp_cpu(p, instr);
         c->last_instr = instr;
         c->cur_pc = c->pc;
         c->in_delay = c->branch;

@@ -226,7 +226,9 @@ static bool step_at(nr_step *s, u32 pc)
         op->run = NULL;
         op->word = w;
     }
-    return op->run && op->run(s, op);
+    if (!op->run) return false;
+    if (s->p->gte.pgxp) pgxp_cpu(s->p, w);
+    return op->run(s, op);
 }
 
 bool nr_step_run(psx *p, u64 until)

@@ -115,7 +115,7 @@ endif()
 set(NR_CORE_SOURCES
   src/common/common.c src/common/image.c src/common/config.c
   src/disc/disc.c src/disc/gameid.c src/disc/manifest_slus01068.c
-  src/psx/psx.c src/psx/cpu.c src/psx/bus.c src/psx/gte.c src/psx/dma.c src/psx/timers.c
+  src/psx/psx.c src/psx/cpu.c src/psx/pgxp_cpu.c src/psx/bus.c src/psx/gte.c src/psx/dma.c src/psx/timers.c
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c

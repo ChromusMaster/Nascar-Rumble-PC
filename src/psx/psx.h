@@ -451,6 +451,9 @@ u32 cpu_native_mult_cost(u32 value);
 u32 cpu_step_load_cost(u32 addr, int width);
 u32 cpu_step_mult_cost(u32 rs_value, bool sign);
 void cpu_step_wait_muldiv(psx *p);
+/* PGXP precision through the CPU (pgxp_cpu.c): call before an instruction
+ * runs, only while p->gte.pgxp is set. */
+void pgxp_cpu(psx *p, u32 instr);
 u32 cpu_step_cop0_read(psx *p, u32 r);
 void cpu_step_cop0_write(psx *p, u32 r, u32 v);
 void cpu_run(psx *p, u64 until);

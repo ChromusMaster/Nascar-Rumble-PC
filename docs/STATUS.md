@@ -4,10 +4,12 @@ This document records what is implemented, what was validated and how, the
 known differences from the original hardware/game and what is missing.
 **Full compatibility with the original game is not claimed.**
 
-Current version: **0.0.4-alpha01** (alpha, in development). Versions 0.1.0
+Current version: **0.0.5-alpha** (alpha, in development). Versions 0.1.0
 to 0.3.2 were internal development builds; the numbering restarted at
-0.0.4-alpha01 to make the project's stage clear. The Debian package uses the
-epoch `1:` so that `1:0.0.4~alpha01` replaces an installed 0.3.x package.
+0.0.4-alpha01 to make the project's stage clear, and 0.0.5-alpha follows the
+exact event dispatch and the native race work of 2026-12-21. The Debian
+package uses the epoch `1:` so that `1:0.0.5~alpha` replaces an installed
+0.3.x or 0.0.4 package.
 
 Reference used for all validation: NASCAR Rumble (USA), SLUS-01068, CUE/BIN
 image of 111 075 sectors, executable SHA-1

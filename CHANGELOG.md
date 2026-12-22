@@ -2,12 +2,19 @@
 
 All notable changes to NR Engine. Dates are YYYY-MM-DD. The numbering
 restarted at 0.0.4-alpha01 (builds 0.1.0 to 0.3.3 were internal); the Debian
-package uses the epoch `1:` so that `1:0.0.4~alpha01` replaces 0.3.x.
+package uses the epoch `1:` so that `1:0.0.5~alpha` replaces 0.3.x and
+0.0.4.
 
 Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 `0.0.4-alpha` points to ce3e705 (the 0.3.3 merge) and `0.0.3-alpha` to
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
+
+## 0.0.5-alpha (branch `claude-fixes-6`, not released)
+
+- Version 0.0.5-alpha (Debian `1:0.0.5~alpha`). It covers every change
+  below since 0.0.4-alpha01, above all the exact event dispatch (new golden
+  values) and the native race routines with zero refused calls.
 
 ## Unreleased (main)
 

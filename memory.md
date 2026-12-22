@@ -29,7 +29,7 @@ Windows and Linux from the **user's own disc image**.
 - Programs: `nrlauncher` (start here), `nrengine` (window, started by the
   launcher), `nrengine_headless` (tests/diagnostics), `nrtool` (disc tools),
   `nrtests` and the other `nr_*` test programs.
-- Version: `0.0.4-alpha01` (alpha). See `CHANGELOG.md` and `docs/STATUS.md`.
+- Version: `0.0.5-alpha` (alpha). See `CHANGELOG.md` and `docs/STATUS.md`.
 
 ## 2. Assets are never distributed
 
@@ -207,3 +207,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the exact event dispatch, the new golden values and the event horizon for native routines.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the instruction-level models and the zero-refusal ceilings.
 - 2026-12-21 — Claude (main) — refreshed the checkpoint after the claude-fixes-5 merge (eca2133).
+- 2026-12-21 — Claude (claude-fixes-6) — set the version to 0.0.5-alpha.

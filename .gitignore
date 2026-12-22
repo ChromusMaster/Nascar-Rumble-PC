@@ -64,6 +64,10 @@ gamedata/
 *.cue
 *.bin
 *.iso
+*.img
+*.chd
+# the only CHD allowed: synthetic test data (tests/data/gen_chd_synth.py)
+!tests/data/chd_synth.chd
 *.mcd
 *.mcr
 *.nrs

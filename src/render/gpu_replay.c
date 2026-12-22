@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "gpu_replay.h"
+#include "texrep.h"
 
 /* ------------------------------------------------------------ replay */
 
@@ -110,6 +111,16 @@ static void fill_common(nr_gvtx *o, const nr_rcmd *c, const nr_gfx_settings *s, 
     o->twmy = (float)(((c->texwin >> 5) & 0x1F) * 8);
     o->twox = (float)(((c->texwin >> 10) & 0x1F) * 8);
     o->twoy = (float)(((c->texwin >> 15) & 0x1F) * 8);
+    if (c->rep) {
+        /* replaced texture (texrep.h): mode 3, the page rectangle it covers
+         * in the clamp fields and its place in the atlas in the window ones */
+        nr_texrep_image im;
+        if (nr_texrep_image_get(c->rep, &im)) {
+            o->mode = 3;
+            o->umin = c->rep_u0; o->vmin = c->rep_v0; o->umax = c->rep_w; o->vmax = c->rep_h;
+            o->twmx = (float)im.ax; o->twmy = (float)im.ay; o->twox = (float)im.w; o->twoy = (float)im.h;
+        }
+    }
 }
 
 static void set_vtx(nr_gvtx *o, const nr_rvtx *v, const nr_rvtx *flat, bool gouraud, int sx, int sy, const nr_rcmd *c, bool precise)

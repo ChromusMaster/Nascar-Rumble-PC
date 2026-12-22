@@ -9,7 +9,9 @@
  * are BGRA (A8R8G8B8), uploads go through dynamic textures and region copies
  * use StretchRect. The maximum internal resolution follows the GPU's
  * maximum texture size. Direct3D 9Ex (Windows Vista or later) is required:
- * it never loses the device on resize. */
+ * it never loses the device on resize. AMD CAS runs after the present pass
+ * when the build includes it (render/ffx.h); FSR 1.0 is not offered here
+ * (its AMD code needs integer shader operations). */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -19,6 +21,9 @@
 #include <string.h>
 
 #include "../video.h"
+#include "../../render/cas.h"
+#include "../../render/ffx.h"
+#include "../../render/texrep.h"
 #include "d3d_common.h"
 #include "d3d_shaders.h"
 
@@ -39,10 +44,15 @@ typedef struct {
     D3DCAPS9 caps;
     IDirect3DVertexShader9 *vs;
     IDirect3DPixelShader9 *ps_prim, *ps_upload, *ps_copy, *ps_fill, *ps_resolve, *ps_present, *ps_overlay;
+    IDirect3DPixelShader9 *ps_cas;   /* AMD CAS, built when first enabled */
+    bool cas_tried;
     IDirect3DVertexDeclaration9 *decl;
     IDirect3DSurface9 *bb;
     int bb_w, bb_h;
     tex9 vram, vread, internal, upload, picture, overlay;
+    tex9 ffx_a;   /* output-size picture that CAS reads */
+    tex9 atlas;   /* texture replacements (render/texrep.h), sampler 1 */
+    int atlas_n;
     int sx, sy, S, ax, ay;
     nr_gfx_settings s;
     nr_gcb cbd;
@@ -234,15 +244,39 @@ static void op_refresh(void *ctx, int x0, int y0, int x1, int y1)
 
 /* ------------------------------------------------------------ setup */
 
-static bool make_ps(d9 *d, const char *entry, IDirect3DPixelShader9 **ps, char *err, size_t n)
+static bool make_ps_src(d9 *d, const char *src, const char *entry, IDirect3DPixelShader9 **ps, char *err, size_t n)
 {
-    void *blob = nr_d3d_compile(k_hlsl_sm3, entry, "ps_3_0", err, n);
+    void *blob = nr_d3d_compile(src, entry, "ps_3_0", err, n);
     HRESULT hr;
     if (!blob) return false;
     hr = IDirect3DDevice9Ex_CreatePixelShader(d->dev, (const DWORD *)nr_d3d_blob_ptr(blob), ps);
     nr_d3d_blob_release(blob);
     if (FAILED(hr)) { snprintf(err, n, "CreatePixelShader(%s) failed (0x%08lX)", entry, (unsigned long)hr); return false; }
     return true;
+}
+
+static bool make_ps(d9 *d, const char *entry, IDirect3DPixelShader9 **ps, char *err, size_t n)
+{
+    return make_ps_src(d, k_hlsl_sm3, entry, ps, err, n);
+}
+
+/* builds CAS when the settings first need it: k_hlsl_sm3 + the float-only
+ * glue + ffx_cas.h (see d3d_shaders.h); a failure is logged */
+static void ffx_prepare(d9 *d, const nr_gfx_settings *s)
+{
+    char err[700];
+    const char *parts[4];
+    char *src;
+    if (!s->cas || !nr_cas_backend_available() || d->cas_tried) return;
+    d->cas_tried = true;
+    parts[0] = k_hlsl_sm3; parts[1] = k_hlsl_sm3_cas_glue; parts[2] = nr_ffx_source(NR_FFX_CAS_H); parts[3] = k_hlsl_sm3_cas_main;
+    src = nr_ffx_join(parts, 4);
+    if (!src) snprintf(err, sizeof(err), "the AMD code is not in this build");
+    if (src && make_ps_src(d, src, "ps_cas", &d->ps_cas, err, sizeof(err)))
+        NR_INFO("video", "AMD FidelityFX CAS ready (d3d9)");
+    else
+        NR_WARN("video", "CAS not used: %s", err);
+    free(src);
 }
 
 static void base_state(d9 *d)
@@ -257,6 +291,12 @@ static void base_state(d9 *d)
     IDirect3DDevice9Ex_SetSamplerState(v, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     IDirect3DDevice9Ex_SetSamplerState(v, 0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     IDirect3DDevice9Ex_SetSamplerState(v, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9Ex_SetSamplerState(v, 1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9Ex_SetSamplerState(v, 1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9Ex_SetSamplerState(v, 1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    IDirect3DDevice9Ex_SetSamplerState(v, 1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9Ex_SetSamplerState(v, 1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    if (d->atlas.tex) IDirect3DDevice9Ex_SetTexture(v, 1, (IDirect3DBaseTexture9 *)d->atlas.tex);
     IDirect3DDevice9Ex_SetVertexDeclaration(v, d->decl);
     IDirect3DDevice9Ex_SetVertexShader(v, d->vs);
 }
@@ -369,6 +409,7 @@ static bool d9_configure(nr_vbackend *b, const nr_gfx_settings *s)
     d->cbd.vram[2] = (float)d->sx; d->cbd.vram[3] = (float)d->sy;
     d->cbd.pass[1] = s->true_color ? 1.0f : 0.0f;
     d->cbd.pass[2] = s->dithering ? 1.0f : 0.0f;
+    ffx_prepare(d, s);
     return true;
 }
 
@@ -381,9 +422,23 @@ static void d9_sync(nr_vbackend *b, const u16 *vram)
     IDirect3DDevice9Ex_EndScene(d->dev);
 }
 
+/* new texture replacements go to the atlas (sampler 1) */
+static void atlas_update(d9 *d)
+{
+    int n = nr_texrep_placed();
+    if (n <= d->atlas_n) return;
+    if (!d->atlas.tex && !t_make(d, &d->atlas, NR_TEXREP_ATLAS, NR_TEXREP_ATLAS, false)) { d->atlas_n = n; return; }
+    for (; d->atlas_n < n; d->atlas_n++) {
+        nr_texrep_image im;
+        if (nr_texrep_image_get(d->atlas_n + 1, &im)) t_write(&d->atlas, im.ax, im.ay, im.w, im.h, im.rgba, im.w);
+    }
+    IDirect3DDevice9Ex_SetTexture(d->dev, 1, (IDirect3DBaseTexture9 *)d->atlas.tex);
+}
+
 static void d9_execute(nr_vbackend *b, const nr_rlist *l)
 {
     d9 *d = (d9 *)b->impl;
+    atlas_update(d);
     IDirect3DDevice9Ex_BeginScene(d->dev);
     set_target(d, d->vram.surf, d->vram.w, d->vram.h);
     nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
@@ -449,16 +504,36 @@ static void d9_present(nr_vbackend *b, const nr_vpresent *p)
             src = &d->picture; sw = p->pic_w; sh = p->pic_h;
         }
     }
-    set_target(d, d->bb, d->bb_w, d->bb_h);
-    IDirect3DDevice9Ex_Clear(d->dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0);
     if (src) {
+        nr_ffx_plan fx;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
+        fx = nr_ffx_plan_frame(&d->s, false, d->ps_cas != NULL, sw, sh, w, h);
+        if (fx.cas && !t_make(d, &d->ffx_a, w, h, true)) fx.cas = false;
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pfx[0] = (float)(p->native_h > 0 ? p->native_h : sh);
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
         d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
-        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)d->s.scaling; d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-        quad(d, d->ps_present, src, 0, x, y, x + w, y + h, 0, 0);
+        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)d->s.scaling;
+        if (fx.cas) {
+            /* CAS sharpens the finished picture: present off screen first */
+            set_target(d, d->ffx_a.surf, w, h);
+            d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+            quad(d, d->ps_present, src, 0, 0, 0, w, h, 0, 0);
+        }
+        set_target(d, d->bb, d->bb_w, d->bb_h);
+        IDirect3DDevice9Ex_Clear(d->dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0);
+        if (fx.cas) {
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            quad(d, d->ps_cas, &d->ffx_a, 0, x, y, x + w, y + h, 0, 0);
+        } else {
+            d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
+            quad(d, d->ps_present, src, 0, x, y, x + w, y + h, 0, 0);
+        }
+    } else {
+        set_target(d, d->bb, d->bb_w, d->bb_h);
+        IDirect3DDevice9Ex_Clear(d->dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0);
     }
     if (p->overlay && p->overlay->px && t_make(d, &d->overlay, p->overlay->w, p->overlay->h, false) &&
         t_write(&d->overlay, 0, 0, p->overlay->w, p->overlay->h, p->overlay->px, p->overlay->w))
@@ -476,11 +551,12 @@ static void d9_shutdown(nr_vbackend *b)
     d9 *d = (d9 *)b->impl;
     if (!d) return;
     t_free(&d->vram); t_free(&d->vread); t_free(&d->internal); t_free(&d->upload); t_free(&d->picture); t_free(&d->overlay);
+    t_free(&d->ffx_a); t_free(&d->atlas);
 #define REL(x, T) if (x) T##_Release(x)
     REL(d->capsurf, IDirect3DSurface9); REL(d->bb, IDirect3DSurface9);
     REL(d->ps_prim, IDirect3DPixelShader9); REL(d->ps_upload, IDirect3DPixelShader9); REL(d->ps_copy, IDirect3DPixelShader9);
     REL(d->ps_fill, IDirect3DPixelShader9); REL(d->ps_resolve, IDirect3DPixelShader9); REL(d->ps_present, IDirect3DPixelShader9);
-    REL(d->ps_overlay, IDirect3DPixelShader9); REL(d->vs, IDirect3DVertexShader9); REL(d->decl, IDirect3DVertexDeclaration9);
+    REL(d->ps_overlay, IDirect3DPixelShader9); REL(d->ps_cas, IDirect3DPixelShader9); REL(d->vs, IDirect3DVertexShader9); REL(d->decl, IDirect3DVertexDeclaration9);
     REL(d->dev, IDirect3DDevice9Ex); REL(d->d3d, IDirect3D9Ex);
 #undef REL
     nr_gpu_replay_free(&d->rp);

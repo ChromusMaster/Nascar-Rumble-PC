@@ -6,6 +6,44 @@ game data accompanies this document — only the structure.
 Confidence: **[V]** validated against the running original; **[E]** structure
 confirmed on every file of the disc; **[H]** hypothesis not yet confirmed.
 
+## Disc images
+
+The engine reads `.cue`/`.bin` (one or several files, data and CD audio
+tracks), `.iso` (2048-byte sectors) and **CHD** (MAME "Compressed Hunks of
+Data", version 5), with its own code in `src/disc/` — no library is used.
+
+### CHD version 5 **[V]**
+
+| Part | Structure |
+|---|---|
+| Header (124 bytes, big-endian) | `"MComprHD"`, length, version 5, four compressor FourCCs, logical size, map offset, metadata offset, hunk size, unit size, SHA-1s (raw, combined, parent) |
+| Map (compressed CHDs) | 16-byte header (compressed length, first offset (48-bit), CRC-16, bits for lengths / self references / parent references), then a bit stream: a canonical Huffman code of 16 symbols (lengths sent with a small run-length scheme) gives each hunk's type, with run codes; then lengths, CRC-16 and references. The CRC-16 of the rebuilt 12-byte entries must match the header |
+| Metadata | chain of entries (`tag`, flags + 24-bit length, next offset); a CD has one `CHT2` text per track: `TRACK TYPE SUBTYPE FRAMES PREGAP PGTYPE PGSUB POSTGAP` |
+| Hunks | runs of 2448-byte frames (2352 sector + 96 subcode); each track starts on a multiple of 4 frames |
+
+CD codecs: `cdlz` (LZMA), `cdzl` (deflate) and `cdfl` (FLAC, audio). A CD
+hunk is: one bit per frame saying that its sync pattern and ECC were dropped
+(they are rebuilt from ECMA-130: Reed-Solomon P and Q parity, the header
+counted as zero in Mode 2), the compressed length of the sector data (2
+bytes; 3 when the hunk is 64 KiB or more), the sector data, then the subcode
+with deflate. LZMA streams have no header (lc 3, lp 0, pb 2); FLAC frames
+have no stream header and hold big-endian 16-bit stereo samples (CHD stores
+CD audio big-endian; the engine serves it little-endian, like a `.bin`).
+Every hunk is checked against the CRC-16 (CCITT, initial `FFFF`) of the map.
+Not supported: parent (delta) CHDs, versions before 5, zstd (`cdzs`).
+
+Validation (2026-12-22): the user's disc converted with MAME's `chdman`
+0.289 (default codecs, and deflate only) gives the same 111,075 raw sectors
+as the `.bin`, ECC included; `nrtool verify` 108/108; the game tests from the
+CHD reproduce the reference checksums. `tests/data/chd_synth.chd` (synthetic,
+made by `tests/data/gen_chd_synth.py`) covers LZMA, FLAC, Mode 1 ECC, padding
+and a stored pregap in the unit tests.
+
+The layout follows MAME's CHD format; the decoders were written for this
+project from the public specifications (LZMA by Igor Pavlov, FLAC RFC 9639,
+DEFLATE RFC 1951, ECMA-130). The RecompOne project's CHD reader was read for
+reference; no code was copied.
+
 ## Disc
 
 A single MODE2/2352 data track (111 075 sectors), every file in Form 1. There
@@ -41,10 +79,75 @@ followed by the block's total size (`u32`).
 
 Resource types seen: `RPNS`, `Cshd`, `Cvkh`, `Cvkb`, `Cpag`, `Ctrk`, `Ctos`,
 `Cnet`, `Cdcs`, `Cobj`, `Cact`, `Cctr`, `TkFE`, `Cfnt`, `Bmdc`, `Crle`,
-`Lmdc`, `Tmdc`, `Gmdc`, `McIc`, `TxtR`, `Csfx`. The meaning of each type is
-**not** documented yet (pending; the game interprets them with its own code).
+`Lmdc`, `Tmdc`, `Gmdc`, `McIc`, `TxtR`, `Csfx`. `Cpag` and `Ctrk` are
+described below; the meaning of the others is not documented yet.
 
 `nrtool ctrl IMAGE FILE` lists the blocks and resources.
+
+Inside a resource, `Cpag` and `Ctrk` are again a sequence of sub-chunks:
+reversed FourCC, `u32` total size (header included), data.
+
+### `Cpag` — texture page **[V]**
+
+| Sub-chunk | Contents |
+|---|---|
+| `tReg` | regions, 12 bytes each: `u8 x0, y0, x1, y1` (inclusive, in the 256×256 page), then four `u16`: the palette of the region for each of the four levels |
+| `PIX4` / `PDAT` | texel indices of a level: 4-bit (two per byte, low nibble first) or 8-bit |
+| `CLUT` | palettes of that level: 16 (4-bit) or 256 (8-bit) 15-bit colours each (`bit15` = STP, colour `0000h` transparent) |
+
+`PIX4`/`PDAT` and `CLUT` come in four pairs: 256×256, 128×128, 64×64 and
+32×32. Level 0 was decoded region by region with the right colours on every
+page of `GLBLDATA.PSX` (171 car paint jobs) and of the tracks (`nrtool cpag`
+writes them as PNG). The smaller levels have the sizes above, but their
+region layout is not confirmed **[H]**. `PDAT` (8-bit) appears in the track
+files (e.g. 2 of the 13 pages of `JT3.TRK`).
+
+### `Ctrk` — track **[E]** (centre line **[V]**)
+
+Sub-chunks: `TCRV`, `TCOL`, `TTEX`, `TTXA` (some tracks), `TSEG` (one per
+stretch of track), `THOR`, `TIGR`, `TSUN`. `TCRV` is the centre line: a
+4-byte header, then points of 10 bytes `u16 x, s16 y, u16 z, u16, u16` — x
+and z are **unsigned** (the large tracks pass 32767), y is the height; × 32
+they are world units (the coordinates of the cars, about 675 per metre).
+`nrtool ctrk` draws it (e.g. `JT3.TRK`: 114 points, an oval; `BB1.TRK`: 970
+points).
+
+#### `TSEG` — road and scenery mesh **[V]**
+
+| Offset | Contents |
+|---|---|
+| `0x00` | `u32` x, y, z: origin of the stretch, in units of 16 world units |
+| `0x0C` | 4 × `s16`: extents (x and z are twice the largest vertex value) |
+| `0x14` | 2 × `u16`: indices of the `TCRV` points the stretch covers |
+| `0x18` | `u8` groups, `u8` vertices (V), `u8` faces (F), `u8` A, `u8` B, 3 bytes |
+| `0x20` | group start offsets (up to 20 bytes), `u32`, two 4-byte fields |
+| `0x44` | A records of 8 bytes, then B records of 4 bytes **[H]** |
+| then | V vertices, `u32` each: **y = bits 0–9, z = bits 10–20, x = bits 21–31**, in units of 64 world units from the origin |
+| then | F faces of 10 bytes: 4 vertex indices (`u8`; a triangle repeats one; corners in order around the face), 4 bytes (vertex shading **[H]**), `u16` (texture/mode **[H]**) |
+
+World position of a vertex = (origin + 4 × field) × 16. Validation
+(2026-12-22): on race frames, the camera-relative vertices the game sends to
+the geometry coprocessor (logged with `--gte-log`) match decoded vertices
+exactly, integer for integer; the decoded vertices projected with the
+camera of `docs/RAM_MAP.md` land on the road edges, rails and rock faces of
+the screenshot; every face of the 21 race tracks indexes its own vertices
+(`nrtool ctrk-obj` exports a track as OBJ: GR1 has 118 stretches, 17,228
+vertices, 27,784 triangles). Not decoded yet: `TCOL` (collision),
+`TTEX`/`TTXA` (texture mapping), `THOR` (horizon), `TIGR`, `TSUN` (sun
+direction), the scenery objects (`Cobj`).
+
+### Car roster (in the executable) **[V]**
+
+32 records of 12 bytes at `800AA700` (file offset `9AF00` of `SLUS_010.68`):
+`u32` pointer to the driver's name, `u16` car number, `u8` model, `u8`
+rating, `u8` class (10/20/30/40/45), 3 bytes of padding. `nrtool cars`
+lists it. The table of the bonus vehicles is elsewhere **[H]**.
+
+These three structures were first described by the
+[nascar-rumble-modsdk](https://github.com/andreigor17/nascar-rumble-modsdk)
+project; they were checked again on the user's disc with this engine's own
+decoders (`src/formats/eares.c`), which added the 8-bit `PDAT` pages and the
+unsigned track coordinates.
 
 ## `.LSC` — still screens **[V]**
 
@@ -94,10 +197,16 @@ Groups aligned to `0x6000` bytes:
 | `VAGM` | music block: `+0x14 u16` total blocks, `u16` index; `+0x18 u32` bytes per channel; data from `+0x1C`, left channel then right |
 | `FILL` | padding up to `0x6000` |
 
-The sample rate is **not** stored in the headers **[H]**: the game sets it
-when programming the SPU (pitches seen between `0x514` and `0x5CD`).
-`nrtool swvr-wav` writes 22 050 Hz by default; listening at another rate may
-be needed.
+The sample rate is **not** stored in the headers: the game sets it when
+programming the SPU. The music stream of a track (`VAGM`) plays at SPU pitch
+`052Ch`, **14,262 Hz** **[V]**: measured on this engine by replacing the music
+of `GR.AV` with test tones and reading their frequency in the SPU output
+(440 Hz came out at 439.75 Hz). The speech clips (`VAGB`) use other pitches
+(`0514h` and others seen) **[H]**. `nrtool swvr-wav` writes 22 050 Hz by
+default.
+
+Each `.AV` holds one music stream (named like `dRush_F4.stream`) and many
+mono speech clips, each after its own `SWVR` header.
 
 ## BS coding (MDEC) **[V]**
 

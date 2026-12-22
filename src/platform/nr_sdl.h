@@ -245,11 +245,11 @@ static inline void nr_sdl_keyboard(u8 *out, size_t cap)
 #endif
     for (i = 0; i < cap; i++) out[i] = keys && i < (size_t)count && keys[i];
 }
-static inline nr_sdl_audio nr_sdl_audio_open(void)
+static inline nr_sdl_audio nr_sdl_audio_open(int rate, int channels)
 {
     SDL_AudioSpec want;
     SDL_zero(want);
-    want.freq = 44100; want.channels = 2;
+    want.freq = rate; want.channels = (Uint8)channels;
 #ifdef NR_SDL3
     want.format = SDL_AUDIO_S16;
     return SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, NULL, NULL);

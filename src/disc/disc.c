@@ -1,4 +1,5 @@
 #include "disc.h"
+#include "chd.h"
 #include "../common/paths.h"
 
 #include <stdio.h>
@@ -23,12 +24,16 @@ static int seek64(FILE *f, u64 off)
 
 /* A run of sectors stored in one file: disc LBAs [lba, lba + nsec) are at
  * file_off + (lba - this.lba) * ss. Tracks of a multi-file CUE, or the
- * tracks inside one file, each give one segment (pregap included). */
+ * tracks inside one file, each give one segment (pregap included). For a
+ * CHD image file is -1 and file_off is the track's first CHD frame. */
 typedef struct { s64 lba; u32 nsec; int file; u64 file_off; u32 ss; bool audio; } disc_segment;
 
 struct nr_disc {
     FILE *files[MAX_FILES];
     int nfiles;
+    nr_chd *chd;              /* CHD image (no files) */
+    void (*read_hook)(void *user, u32 lba);
+    void *read_hook_user;
     char image_path[1024];    /* first (data) file */
     u32 sector_size;          /* of the data track: 2352 or 2048 */
     u32 sectors;              /* LBA 0 .. end of the last track */
@@ -68,6 +73,88 @@ static void synth_sector(u32 lba, const u8 *data, u8 out[NR_SECTOR_RAW])
 static void set_err(char *err, size_t n, const char *fmt, const char *a)
 {
     if (err && n) snprintf(err, n, fmt, a ? a : "");
+}
+
+/* sync pattern and MSF header of a sector (mode byte given) */
+static void sector_header(u32 lba, u8 mode, u8 out[NR_SECTOR_RAW])
+{
+    static const u8 sync[12] = { 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 };
+    u32 a = lba + 150;
+    memcpy(out, sync, 12);
+    out[12] = nr_bcd((u8)(a / 4500));
+    out[13] = nr_bcd((u8)((a / 75) % 60));
+    out[14] = nr_bcd((u8)(a % 75));
+    out[15] = mode;
+}
+
+/* CHD image: the tracks of its metadata, laid out like a CUE (an unstored
+ * PREGAP is silence before INDEX 01; a stored one is part of the track and
+ * LBA 0 stays INDEX 01 of track 1) */
+static bool open_chd(nr_disc *d, const char *path, char *err, size_t errlen)
+{
+    char why[256];
+    s64 cursor = 0;
+    int i, n;
+    d->chd = nr_chd_open(path, why, sizeof(why));
+    if (!d->chd) {
+        if (err && errlen) snprintf(err, errlen, "CHD image %s: %s", path, why);
+        return false;
+    }
+    nr_strlcpy(d->image_path, path, sizeof(d->image_path));
+    n = nr_chd_track_count(d->chd);
+    if (n > MAX_TRACKS) n = MAX_TRACKS;
+    for (i = 0; i < n; i++) {
+        const nr_chd_track *t = nr_chd_track_get(d->chd, i);
+        disc_segment *sg = &d->seg[d->nseg++];
+        bool audio = t->type == NR_CHD_AUDIO;
+        if (i == 0 && audio) { set_err(err, errlen, "The first track of the CHD must be a data track%s", ""); return false; }
+        if (i == 0 && t->pregap_stored) cursor = -(s64)t->pregap;
+        if (!t->pregap_stored) cursor += t->pregap;
+        sg->lba = cursor;
+        sg->nsec = t->frames;
+        sg->file = -1;
+        sg->file_off = t->chd_frame;
+        sg->ss = nr_chd_type_size(t->type);
+        sg->audio = audio;
+        d->track[d->ntracks].lba = (u32)(cursor + (t->pregap_stored ? t->pregap : 0));
+        d->track[d->ntracks].audio = audio;
+        d->ntracks++;
+        cursor += t->frames + t->postgap;
+        if (cursor > 0xFFFFFFF0ll) { set_err(err, errlen, "Invalid track layout in the CHD%s", ""); return false; }
+    }
+    d->sector_size = d->seg[0].ss == 2048 ? 2048 : 2352;
+    d->sectors = (u32)(d->seg[d->nseg - 1].lba + d->seg[d->nseg - 1].nsec);
+    return true;
+}
+
+static bool read_chd_sector(nr_disc *d, const disc_segment *sg, u32 lba, u8 out[NR_SECTOR_RAW])
+{
+    u8 fr[NR_CHD_FRAME];
+    u32 frame = (u32)sg->file_off + (u32)((s64)lba - sg->lba), i;
+    if (!nr_chd_read_frame(d->chd, frame, fr)) return false;
+    memset(out, 0, NR_SECTOR_RAW);
+    switch (sg->ss) {
+    case 2352:
+        memcpy(out, fr, NR_SECTOR_RAW);
+        if (sg->audio)   /* CHD keeps CD audio big-endian; the disc layer serves it like a .bin */
+            for (i = 0; i < NR_SECTOR_RAW; i += 2) { u8 t = out[i]; out[i] = out[i + 1]; out[i + 1] = t; }
+        break;
+    case 2336:
+        sector_header(lba, 2, out);
+        memcpy(out + 16, fr, 2336);
+        break;
+    case 2324:
+        sector_header(lba, 2, out);
+        out[18] = out[22] = 0x20;   /* Form 2 subheader */
+        memcpy(out + 24, fr, 2324);
+        break;
+    default:
+        sector_header(lba, 2, out);
+        out[18] = out[22] = 0x08;   /* served as Mode 2 Form 1, like a cooked ISO */
+        memcpy(out + 24, fr, 2048);
+        break;
+    }
+    return true;
 }
 
 static void dir_of(const char *path, char *out, size_t n)
@@ -252,7 +339,9 @@ nr_disc *nr_disc_open(const char *path, char *err, size_t errlen)
     if (!nr_file_exists(path)) { set_err(err, errlen, "File not found: %s", path); return NULL; }
     d = (nr_disc *)calloc(1, sizeof(*d));
     if (!d) { set_err(err, errlen, "Out of memory opening %s", path); return NULL; }
-    if (ends_with_ci(path, ".cue")) {
+    if (ends_with_ci(path, ".chd") || nr_chd_is_chd(path)) {
+        if (!open_chd(d, path, err, errlen)) { nr_disc_close(d); return NULL; }
+    } else if (ends_with_ci(path, ".cue")) {
         if (!parse_cue(d, path, err, errlen)) { nr_disc_close(d); return NULL; }
     } else {
         /* single data track: raw (sync pattern) or cooked 2048-byte sectors */
@@ -286,6 +375,7 @@ void nr_disc_close(nr_disc *d)
     int i;
     if (!d) return;
     for (i = 0; i < d->nfiles; i++) if (d->files[i]) fclose(d->files[i]);
+    nr_chd_close(d->chd);
     for (i = 0; i < d->novl; i++) free(d->ovl[i].data);
     free(d->ovl);
     free(d->dpatch);
@@ -331,9 +421,16 @@ bool nr_disc_lba_is_audio(const nr_disc *d, u32 lba)
 
 static bool read_raw_base(nr_disc *d, u32 lba, u8 out[NR_SECTOR_RAW]);
 
+void nr_disc_set_read_hook(nr_disc *d, void (*hook)(void *user, u32 lba), void *user)
+{
+    d->read_hook = hook;
+    d->read_hook_user = user;
+}
+
 bool nr_disc_read_raw(nr_disc *d, u32 lba, u8 out[NR_SECTOR_RAW])
 {
     int i;
+    if (d->read_hook) d->read_hook(d->read_hook_user, lba);
     for (i = 0; i < d->novl; i++) {
         if (lba >= d->ovl[i].lba && lba < d->ovl[i].lba + d->ovl[i].nsec) {
             u8 buf[2048];
@@ -369,6 +466,7 @@ static bool read_raw_base(nr_disc *d, u32 lba, u8 out[NR_SECTOR_RAW])
         memset(out, 0, NR_SECTOR_RAW);
         return true;
     }
+    if (sg->file < 0) return read_chd_sector(d, sg, lba, out);
     f = d->files[sg->file];
     off = sg->file_off + (u64)((s64)lba - sg->lba) * sg->ss;
     if (sg->ss == 2352) {

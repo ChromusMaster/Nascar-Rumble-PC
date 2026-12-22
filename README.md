@@ -94,26 +94,31 @@ refused native calls and frames identical to the standard engine. See the
 | Renderers: Direct3D 9/10/11/12, OpenGL 3.3, software; up to 8× resolution, 16× supersampling | ✅ |
 | Keyboard and generic USB controllers (system driver or direct HID), remapping | ✅ |
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
+| CHD disc images (MAME format, version 5: LZMA, deflate and FLAC CD codecs), read with the engine's own code | ✅ |
+| Mods: asset packs (textures, sound effects, music and speech, with a dump to start from), cheats, telemetry (F10) | ✅ |
+| 3D sound: the game's sounds placed around the camera (speakers, 5.1/7.1, headphones with HRTF), ray tracing on the track mesh (occlusion, echoes, reverb), 48/96 kHz output; own engine or Valve's Steam Audio ([AUDIO.md](docs/AUDIO.md)) | ✅ |
 | Crash and error reports that say where to report | ✅ |
 | PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
 | Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
 | MSAA 2x/4x/8x next to SSAA (GPU renderers): settings ready; renderer integration pending | 🔧 prepared |
-| Anisotropic filtering up to 16x and AMD FidelityFX CAS (GPU renderers): settings ready; shaders pending | 🔧 prepared |
-| AMD FSR 1.0 window scaling (any GPU, OpenGL/Direct3D 10–12): settings and launcher options ready; shaders pending | 🔧 prepared |
+| AMD FSR 1.0 window scaling (any GPU; OpenGL, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
+| Anisotropic filtering up to 16x (GPU renderers): settings ready; shaders pending | 🔧 prepared |
 | Two-player split screen | Two scripted runs reached racing. Full races remain open. |
 | Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (software renderer does) | ⏳ |
-| PGXP and widescreen on the GPU renderers in a window (built; checked only with the software renderer) | ⏳ |
+| PGXP and widescreen on the GPU renderers in a window: race correct on every GPU renderer (Direct3D 9 fixed on 2026-12-22); menus and loading still to check | ⏳ |
 
 Last verification (2026-12-22, Windows, GCC 16.2 + SDL3 and MSVC, warnings
-as errors): every program builds, all test programs pass (7 with GCC, 6 with
-MSVC), and the game suite with the reference disc (3,123 checks with
+as errors): every program builds, all test programs pass (10 with GCC, 9 with
+MSVC), and the game suite with the reference disc (3,136 checks with
 `NR_TEST_GEOMETRY=1`) reproduces the golden VRAM checksums
 (`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
 `race2p_late5600=B35925F2`). PGXP and widescreen were checked with
-screenshots of the software renderer; the GPU renderers were built but not
-run in a window for this version. The complete list of differences
+screenshots of the software renderer, and on 2026-12-22 (branch
+`claude-features`, together with AMD FSR 1.0 and CAS) in a race in a window on
+every GPU renderer, after a Direct3D 9 fix for PGXP. The complete list of
+differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
 
@@ -137,10 +142,11 @@ src/
   render/               # render command list, software renderer, PGXP, post-processing
   platform/             # SDL frontend, OpenGL and Direct3D backends, system information
   launcher/             # nrlauncher, localisation, embedded font
-  app/                  # options, game start, frame loop, headless runner
-  disc/                 # disc images, ISO9660, game identification, disc selection
-  formats/              # game file formats (CTRL, SWVR, LSC, BS)
-  mods/                 # translations and file replacement
+  app/                  # options, game start, frame loop, headless runner, game state in RAM, audio output
+  audio/                # 3D sound: placement, head model, ray tracing on the track, optional Steam Audio
+  disc/                 # disc images (CUE/BIN, ISO, CHD), ISO9660, game identification, disc selection
+  formats/              # game file formats (CTRL, SWVR, LSC, BS, texture pages, track mesh)
+  mods/                 # translations, file replacement, asset packs, cheats
   input/                # controllers, HID parser
   common/               # files, configuration, paths, processes, crash reports
   tools/nrtool.c        # disc inspection tool
@@ -204,7 +210,7 @@ options, is in [docs/BUILD.md](docs/BUILD.md) and [docs/TESTS.md](docs/TESTS.md)
 
 ```mermaid
 flowchart LR
-    disc[("Your disc image<br/>(.cue/.bin/.iso)")] --> core
+    disc[("Your disc image<br/>(.cue/.bin/.iso/.chd)")] --> core
     subgraph core["nrcore (C99, no dependencies)"]
         cpu["R3000A CPU<br/>+ GTE (COP2)"]
         hle["HLE kernel<br/>(no BIOS)"]
@@ -216,7 +222,8 @@ flowchart LR
     end
     core --> rlist["Render command list"]
     rlist --> render["Renderers<br/>D3D9/10/11/12 · OpenGL · software"]
-    core --> audio["SDL audio"]
+    core --> audio["Audio output<br/>(console stereo, or 3D sound<br/>with ray tracing)"]
+    audio --> sdl["SDL audio"]
     launcher["nrlauncher<br/>(settings)"] --> engine["nrengine<br/>(window)"]
     engine --> core
 ```
@@ -249,10 +256,12 @@ problem.
 - [docs/CONFIG.md](docs/CONFIG.md) — launcher, disc selection, file locations, `nrengine.ini`, command line
 - [docs/GRAPHICS.md](docs/GRAPHICS.md) — renderers, resolution, anti-aliasing, effects, tone curves, frame rate
 - [docs/CONTROLLERS.md](docs/CONTROLLERS.md) — keyboard, controllers, remapping, Linux udev rule
-- [docs/MODS.md](docs/MODS.md) and [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md) — `mods/` folder, language packs, file replacement
+- [docs/MODS.md](docs/MODS.md) and [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md) — `mods/` folder, language packs, file replacement, asset packs, cheats
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, layers, execution flow
 - [docs/NATIVE.md](docs/NATIVE.md) — native routines and how they are verified
-- [docs/FORMATS.md](docs/FORMATS.md) — game file formats documented so far
+- [docs/AUDIO.md](docs/AUDIO.md) — output quality, 3D sound and ray-traced acoustics
+- [docs/FORMATS.md](docs/FORMATS.md) — disc images (CHD) and game file formats documented so far
+- [docs/RAM_MAP.md](docs/RAM_MAP.md) — the game's data in RAM used for telemetry, tests and cheats
 - [docs/CODE.md](docs/CODE.md) — reference of public functions and types
 - [docs/STATUS.md](docs/STATUS.md) — what is implemented and validated, differences, pending work
 - [docs/TESTS.md](docs/TESTS.md) — automated tests and diagnostics
@@ -270,6 +279,25 @@ problem.
 - **stb_truetype** by Sean Barrett — launcher text rendering (public domain / MIT).
 - REDRIVER2, the Silent Hill PC port and PS2Recomp were consulted for how
   reimplementation projects are organised; no code from them is used.
+
+### Acknowledgements
+
+Ideas taken from other projects, implemented here with this project's own
+code (no code was copied, so a later change of their licences does not affect
+this repository):
+
+- **[RecompOne](https://github.com/BlackLabelHQ/RecompOne)** (BlackLabelHQ) —
+  asset packs that replace textures and sounds by a hash of what the game
+  hands to the hardware, and a CHD reader that served as a reference for the
+  engine's own one.
+- **[nascar-rumble-modsdk](https://github.com/andreigor17/nascar-rumble-modsdk)**
+  (andreigor17) — notes on the game's texture pages, track centre line, car
+  roster and RAM map, each checked again on this engine
+  ([FORMATS.md](docs/FORMATS.md), [RAM_MAP.md](docs/RAM_MAP.md)).
+- **MAME** — the CHD format; `chdman` was used to make test images.
+- **[Steam Audio](https://github.com/ValveSoftware/steam-audio)** (Valve,
+  Apache-2.0) — optional second engine of the 3D sound, loaded at run time;
+  its SDK is not part of this repository.
 
 NR Engine is an unofficial fan project, not affiliated with, sponsored or
 endorsed by Electronic Arts, NASCAR or Sony Interactive Entertainment.

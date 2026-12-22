@@ -17,6 +17,8 @@ typedef struct {
     struct { char text[160]; u32 until; } msg[4];
     int nmsg;
     bool show_fps;
+    bool show_telemetry;      /* F10: speed and lap read from the game (app/gamestate.h) */
+    char telemetry[2][48];    /* lines filled by the frontend */
     float fps;                /* measured game frames per second */
     float vps;                /* presented frames per second */
     bool quit_open;           /* "Do you want to close the Engine?" */

@@ -18,7 +18,7 @@
                                           │               │              │
                        ┌──────────────────▼─┐  ┌──────────▼─────────┐  ┌─▼──────────────────┐
                        │ src/disc           │  │ src/psx (core)     │  │ src/native         │
-                       │ CUE/BIN/ISO,       │◄─┤ CPU, GTE, GPU,     │◄─┤ game routines in C │
+                       │ CUE/BIN/ISO/CHD,   │◄─┤ CPU, GTE, GPU,     │◄─┤ game routines in C │
                        │ ISO9660, identify, │  │ SPU, MDEC, CD, DMA,│  │ (registry with     │
                        │ gamedata selection │  │ timers, SIO, HLE   │  │ code signatures),  │
                        └────────────────────┘  └─────────┬──────────┘  │ steady physics step│
@@ -49,7 +49,7 @@ replaced without touching the core.
 | `src/psx/bus.c` | memory map (2 MB RAM mirrored, scratchpad, I/O), memory/cache control registers |
 | `src/psx/gte.c` | complete GTE: all commands, 44-bit MAC, saturation, FLAG, UNR division |
 | `src/psx/gpu.c` | GP0/GP1, rasteriser (triangles, rectangles, lines; Gouraud, 4/8/15 bpp textures, CLUT, texture window, semi-transparency, dithering, mask), VRAM transfers, NTSC video timing and **drawing-time model** |
-| `src/psx/spu.c` | 24 ADPCM voices, Gaussian interpolation, ADSR, volume sweeps, pitch modulation, noise, IRQ, capture, reverb, CD audio input |
+| `src/psx/spu.c` | 24 ADPCM voices, Gaussian interpolation, ADSR, volume sweeps, pitch modulation, noise, IRQ, capture, reverb, CD audio input; an output path for the host (voices apart for the 3D audio, never read back by the emulation) |
 | `src/psx/mdec.c` | MDEC: quantisation/scale tables, RLE, IDCT, 4/8/15/24 bpp output |
 | `src/psx/cdrom.c` | CD controller (commands, INT1..5, data FIFO, 1x/2x sector timing), CD-DA playback (Play/Forward/Backward, autopause, report), XA-ADPCM decoding, CD volume matrix |
 | `src/psx/dma.c`, `timers.c`, `sio.c` | DMA (block, request, linked list, OTC), root counters, controller port |
@@ -62,11 +62,17 @@ replaced without touching the core.
 | `src/native/game_geometry.c` | native race routines (`engine.native_trials`); other race routines run through the instruction-level models |
 | `src/native/step.c`, `step_ranges.c` | instruction-level models: continue declined native calls in C and run the model-only routines, decoded at run time from the user's disc |
 | `src/formats` | decoders of the game's formats, used by native routines and `nrtool` |
-| `src/app` | integration: options, identification, loading, captures, WAV audio, audio rate control |
+| `src/app` | integration: options, identification, loading, captures, WAV audio, audio rate control, the game's state in RAM (`gamestate.c`), the audio output (`audio_out.c`) |
 | `src/mods/mods.c` | `mods/Language` and other mods: texts (native GetText, EXE messages in RAM) and replacement files |
 | `src/render/rlist.c` | drawing command list recorded by the emulated GPU (side channel; does not affect emulation) |
 | `src/render/swr.c`, `postfx.c`, `gfx.c`, `pgxp.h` | software enhanced renderer (multithreaded), post-processing, adjustments (plus the MSAA and anisotropic-filtering rules), vertex precision cache |
-| `src/render/gpucaps.c`, `upscale.c`, `fsr1.c`, `cas.c` | prepared, not active yet: GPU identification (NVIDIA RTX series, AMD RDNA 4), rules of the temporal upscalers (DLSS, FSR 2/3/4) and frame generation, AMD FSR 1.0 window scaling and AMD CAS; see [GRAPHICS.md](GRAPHICS.md) |
+| `src/render/gpucaps.c`, `upscale.c` | prepared, not active yet: GPU identification (NVIDIA RTX series, AMD RDNA 4), rules of the temporal upscalers (DLSS, FSR 2/3/4) and frame generation; see [GRAPHICS.md](GRAPHICS.md) |
+| `src/disc/chd.c`, `chd_lzma.c`, `chd_flac.c`, `src/common/inflate.c` | CHD v5 disc images and the LZMA, FLAC and DEFLATE decoders they need (own code) |
+| `src/render/texrep.c`, `src/mods/assets.c` | asset packs: texture identification, dump and atlas (texrep); sounds, `.AV` streams and the sound dump (assets) |
+| `src/app/gamestate.c` | the game's data in RAM (docs/RAM_MAP.md): telemetry, test checks, cheat names, cars, cameras, the game's sound records |
+| `src/app/audio_out.c`, `src/audio/spatial.c`, `rtscene.c`, `steamaudio.c` | audio output: the SPU's output path processed (rate, channels, 3D placement, ray-traced acoustics on the track mesh); Steam Audio as an optional engine (docs/AUDIO.md) |
+| `src/formats/eares.c` | `Cpag` texture pages and the `Ctrk` centre line |
+| `src/render/fsr1.c`, `cas.c`, `ffx.c` | AMD FSR 1.0 window scaling and AMD FidelityFX CAS: rules, AMD headers embedded at build time (`NR_FSR`, `NR_CAS`) and the choice of passes per frame; the passes themselves are in the GPU renderers; see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-and-amd-fidelityfx-cas) |
 | `src/render/gpu_replay.c` | command-list replay shared by the OpenGL and Direct3D renderers |
 | `src/platform/video.h`, `sdl2/vb_software.c`, `sdl2/vb_opengl.c`, `gl_shaders.h`, `win32/vb_d3d9/10/11/12.c`, `win32/d3d_common.c`, `win32/d3d_shaders.h` | presentation renderers |
 | `src/input` | controllers: SDL game controller/joystick, direct HID (`hidraw.c`: Windows SetupAPI + `hid.dll`, Linux hidraw with our own descriptor parser `hidparse.c`), bindings and port configuration |

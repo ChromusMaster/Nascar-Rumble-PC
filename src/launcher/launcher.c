@@ -15,6 +15,7 @@
 #include "../input/input.h"
 #include "../render/postfx.h"
 #include "../render/upscale.h"
+#include "../audio/spatial.h"
 #include "../render/fsr1.h"
 #include "../render/cas.h"
 #include "../platform/sysinfo.h"
@@ -40,7 +41,7 @@
 #define LW 960
 #define LH 640
 
-enum { TAB_GENERAL, TAB_GRAPHICS, TAB_EFFECTS, TAB_CONTROLS, TAB_ADVANCED, TAB_COUNT };
+enum { TAB_GENERAL, TAB_GRAPHICS, TAB_EFFECTS, TAB_AUDIO, TAB_CONTROLS, TAB_ADVANCED, TAB_COUNT };
 
 typedef struct {
     nr_options o;
@@ -64,6 +65,9 @@ typedef struct {
     /* game languages found in mods/Language */
     char langs[32][64];
     int nlangs;
+    /* other mods: mods/<category>/<name> (packs, cheats) */
+    char mods[16][96];
+    int nmods;
     /* controllers */
     nr_input_device dev[NR_MAX_INPUT_DEVICES];
     int ndev;
@@ -130,6 +134,7 @@ static bool settings_save(const settings *s)
     put(s, "game.disc", "%s", o->cfg_disc);
     put(s, "game.disc_image", "%s", o->cfg_disc_image);
     put(s, "game.language", "%s", o->language);
+    put(s, "mods.load", "%s", o->mods_extra);
     put(s, "game.verify", "%d", o->verify ? 1 : 0);
     put(s, "memcard.slot1", "%s", o->memcard_path[0]);
     put(s, "memcard.slot2", "%s", o->memcard_path[1]);
@@ -164,6 +169,19 @@ static bool settings_save(const settings *s)
     put(s, "video.upscale_mode", "%s", nr_upscale_mode_name(g->upscale_mode));
     put(s, "video.dlss_model", "%s", nr_dlss_model_name(g->dlss_model));
     put(s, "video.frame_gen", "%s", nr_frame_gen_name(g->frame_gen));
+    {
+        static const char *const sp[] = { "off", "speakers", "headphones" }, *const rt[] = { "off", "occlusion", "full" };
+        const nr_audio_opts *au = &o->audio;
+        put(s, "audio.spatial", "%s", sp[au->spatial % 3]);
+        put(s, "audio.raytracing", "%s", rt[au->raytrace % 3]);
+        put(s, "audio.engine", "%s", au->engine == NR_AUDIO_ENGINE_STEAM ? "steam" : "own");
+        put(s, "audio.output_rate", "%d", au->rate);
+        put(s, "audio.channels", "%s", au->channels == 8 ? "7.1" : au->channels == 6 ? "5.1" : "stereo");
+        put(s, "audio.upmix", "%d", au->upmix ? 1 : 0);
+        put(s, "audio.interpolation", "%s", au->interp == NR_SPU_INTERP_CUBIC ? "cubic" : "gaussian");
+        put(s, "audio.game_reverb", "%d", au->game_reverb);
+        put(s, "audio.reverb", "%d", au->reverb);
+    }
     put(s, "input.port2", "%d", o->pad2 ? 1 : 0);
     nr_port_config_save(&s->port[0], s->ini, 0);
     nr_port_config_save(&s->port[1], s->ini, 1);
@@ -235,6 +253,62 @@ static void scan_languages(launcher *L)
         nr_path_join(d, sizeof(d), m, "Language");
         nr_list_dir(d, lang_cb, &c);
     }
+}
+
+typedef struct { launcher *L; const char *cat; const char *dir; } mod_ctx;
+static void mod_name_cb(void *user, const char *name, bool is_dir)
+{
+    mod_ctx *c = (mod_ctx *)user;
+    char rel[96];
+    int i;
+    if (!is_dir || c->L->nmods >= 16 || strlen(c->cat) + strlen(name) + 2 > sizeof(rel)) return;
+    snprintf(rel, sizeof(rel), "%s/%s", c->cat, name);
+    for (i = 0; i < c->L->nmods; i++) if (strcmp(c->L->mods[i], rel) == 0) return;
+    nr_strlcpy(c->L->mods[c->L->nmods++], rel, sizeof(c->L->mods[0]));
+}
+
+static void mod_cat_cb(void *user, const char *name, bool is_dir)
+{
+    mod_ctx *c = (mod_ctx *)user, sub;
+    char d[1300];
+    if (!is_dir || nr_strcasecmp(name, "Language") == 0) return;
+    sub = *c;
+    sub.cat = name;
+    nr_path_join(d, sizeof(d), c->dir, name);
+    nr_list_dir(d, mod_name_cb, &sub);
+}
+
+static void scan_mods(launcher *L)
+{
+    const char *bases[4];
+    int i;
+    L->nmods = 0;
+    bases[0] = "."; bases[1] = nr_data_dir(); bases[2] = nr_exe_folder(); bases[3] = nr_share_dir();
+    for (i = 0; i < 4; i++) {
+        char m[1100];
+        mod_ctx c;
+        nr_path_join(m, sizeof(m), bases[i], "mods");
+        c.L = L; c.cat = ""; c.dir = m;
+        nr_list_dir(m, mod_cat_cb, &c);
+    }
+}
+
+/* is rel in the comma separated list? */
+static bool mod_on(const char *list, const char *rel)
+{
+    const char *p = list;
+    size_t l = strlen(rel);
+    while (*p) {
+        const char *e = strchr(p, ',');
+        size_t n;
+        while (*p == ' ') p++;
+        n = e ? (size_t)(e - p) : strlen(p);
+        while (n && p[n - 1] == ' ') n--;
+        if (n == l && strncmp(p, rel, l) == 0) return true;
+        if (!e) break;
+        p = e + 1;
+    }
+    return false;
 }
 
 static void scan_devices(launcher *L)
@@ -535,7 +609,7 @@ static void tab_graphics(launcher *L)
     {
         /* AMD FSR 1.0 is offered as a fifth scaling filter on the renderers
          * that can run it (any GPU); the bilinear filter is kept as its
-         * fallback while FSR is not implemented */
+         * fallback (FSR does not apply, or the build does not include it) */
         static char help[768];
         const char *items[5];
         bool fsr_ok = nr_fsr1_renderer_ok(o->renderer);
@@ -733,7 +807,7 @@ static void tab_effects(launcher *L)
     if (nr_cas_renderer_ok(L->st.o.renderer)) {
         /* AMD CAS: GPU renderers; after the post-processing effect */
         static char help[768];
-        snprintf(help, sizeof(help), "%s %s %s", T(S_H_CAS), g->fsr1 ? T(S_CAS_FSR) : "", nr_cas_backend_available() ? "" : T(S_UP_NOT_ACTIVE));
+        snprintf(help, sizeof(help), "%s %s %s", T(S_H_CAS), g->fsr1 ? T(S_CAS_FSR) : "", nr_cas_backend_available() ? "" : T(S_CAS_NOT_IN_BUILD));
         label(L, COL1, 7, T(S_CAS));
         lui_help(&L->u, help);
         g->cas = lui_toggle(&L->u, ctrl(L, COL1, 7), g->cas, T(S_YES), T(S_NO));
@@ -760,6 +834,61 @@ static void tab_effects(launcher *L)
                 for (x = 0; x < dw && x0 + x < u->s.w; x++) u->s.px[(y0 + y) * u->s.w + x0 + x] = L->test_dst[y * dw + x] | 0xFF000000u;
         }
         lui_text(u, COL2 + 20, row_y(0) + 306, 13, LUI_DIM, T(S_PREVIEW));
+    }
+}
+
+/* 3D audio, ray tracing and output quality (src/app/audio_out.h) */
+static void tab_audio(launcher *L)
+{
+    nr_audio_opts *a = &L->st.o.audio;
+    {
+        const char *items[3];
+        items[0] = T(S_OFF); items[1] = T(S_AUD_SPEAKERS); items[2] = T(S_AUD_HEADPHONES);
+        a->spatial = combo_row(L, COL1, 0, T(S_AUD_SPATIAL), T(S_H_AUD_SPATIAL), items, 3, a->spatial);
+    }
+    {
+        const char *items[3];
+        items[0] = T(S_OFF); items[1] = T(S_AUD_OCCLUSION); items[2] = T(S_AUD_RT_FULL);
+        a->raytrace = combo_row(L, COL1, 1, T(S_AUD_RT), T(S_H_AUD_RT), items, 3, a->raytrace);
+    }
+    {
+        const char *items[2];
+        items[0] = "NR Engine"; items[1] = "Steam Audio";
+        a->engine = combo_row(L, COL1, 2, T(S_AUD_ENGINE), T(S_H_AUD_ENGINE), items, 2, a->engine);
+    }
+    {
+        static const int rates[3] = { 44100, 48000, 96000 };
+        const char *items[3];
+        int c = a->rate == 96000 ? 2 : a->rate == 48000 ? 1 : 0;
+        items[0] = "44.1 kHz"; items[1] = "48 kHz"; items[2] = "96 kHz";
+        a->rate = rates[combo_row(L, COL1, 3, T(S_AUD_RATE), T(S_H_AUD_RATE), items, 3, c)];
+    }
+    {
+        static const int chans[3] = { 2, 6, 8 };
+        const char *items[3];
+        int c = a->channels == 8 ? 2 : a->channels == 6 ? 1 : 0;
+        items[0] = T(S_AUD_STEREO); items[1] = "5.1"; items[2] = "7.1";
+        a->channels = chans[combo_row(L, COL1, 4, T(S_AUD_CHANNELS), T(S_H_AUD_CHANNELS), items, 3, c)];
+    }
+    a->upmix = toggle_row(L, COL1, 5, T(S_AUD_UPMIX), T(S_H_AUD_UPMIX), a->upmix);
+    {
+        const char *items[2];
+        items[0] = T(S_AUD_GAUSS); items[1] = T(S_AUD_CUBIC);
+        a->interp = combo_row(L, COL1, 6, T(S_AUD_INTERP), T(S_H_AUD_INTERP), items, 2, a->interp);
+    }
+    {
+        char t[16];
+        float v;
+        snprintf(t, sizeof(t), "%d%%", a->game_reverb);
+        label(L, COL2, 0, T(S_AUD_GAME_REVERB));
+        lui_help(&L->u, T(S_H_AUD_GAME_REVERB));
+        v = lui_slider(&L->u, ctrl(L, COL2, 0), (float)a->game_reverb, 0, 200, 5, t);
+        a->game_reverb = (int)(v + 0.5f);
+        snprintf(t, sizeof(t), "%d%%", a->reverb);
+        label(L, COL2, 1, T(S_AUD_RT_REVERB));
+        lui_help(&L->u, T(S_H_AUD_RT_REVERB));
+        v = lui_slider(&L->u, ctrl(L, COL2, 1), (float)a->reverb, 0, 200, 5, t);
+        a->reverb = (int)(v + 0.5f);
     }
 }
 
@@ -942,6 +1071,40 @@ static void tab_advanced(launcher *L)
         else snprintf(t, sizeof(t), "GPU: memory unknown");
         lui_text_fit(u, lui_px(u, COL2), lui_px(u, row_y(4) + 30), lui_px(u, 13), LUI_DIM, t, lui_px(u, 430));
     }
+    {
+        /* other mods (asset packs, cheats) = mods.load; three rows here, more in nrengine.ini */
+        int k;
+        for (k = 0; k < L->nmods && k < 3; k++) {
+            bool was = mod_on(o->mods_extra, L->mods[k]), now = toggle_row(L, COL2, 6 + k, L->mods[k], T(S_H_MODS), was);
+            if (now != was) {
+                /* keep every other entry (also those typed in nrengine.ini), drop or add this one */
+                char list[512] = "", item[128];
+                const char *p = o->mods_extra;
+                while (*p) {
+                    const char *e = strchr(p, ',');
+                    size_t n;
+                    while (*p == ' ') p++;
+                    n = e ? (size_t)(e - p) : strlen(p);
+                    while (n && p[n - 1] == ' ') n--;
+                    if (n && n < sizeof(item)) {
+                        memcpy(item, p, n);
+                        item[n] = 0;
+                        if (strcmp(item, L->mods[k]) != 0) {
+                            if (list[0]) strncat(list, ", ", sizeof(list) - strlen(list) - 1);
+                            strncat(list, item, sizeof(list) - strlen(list) - 1);
+                        }
+                    }
+                    if (!e) break;
+                    p = e + 1;
+                }
+                if (now) {
+                    if (list[0]) strncat(list, ", ", sizeof(list) - strlen(list) - 1);
+                    strncat(list, L->mods[k], sizeof(list) - strlen(list) - 1);
+                }
+                nr_strlcpy(o->mods_extra, list, sizeof(o->mods_extra));
+            }
+        }
+    }
 }
 
 /* ------------------------------------------------------------ file browser */
@@ -952,7 +1115,8 @@ static bool image_ext(const char *n)
 {
     size_t l = strlen(n);
     return l > 4 && (nr_strcasecmp(n + l - 4, ".cue") == 0 || nr_strcasecmp(n + l - 4, ".bin") == 0 ||
-                     nr_strcasecmp(n + l - 4, ".iso") == 0 || nr_strcasecmp(n + l - 4, ".img") == 0);
+                     nr_strcasecmp(n + l - 4, ".iso") == 0 || nr_strcasecmp(n + l - 4, ".img") == 0 ||
+                     nr_strcasecmp(n + l - 4, ".chd") == 0);
 }
 
 static void br_cb(void *user, const char *name, bool is_dir)
@@ -1075,7 +1239,7 @@ static void frame(launcher *L)
 {
     lui *u = &L->u;
     int i;
-    static const int tab_label[TAB_COUNT] = { S_TAB_GENERAL, S_TAB_GRAPHICS, S_TAB_EFFECTS, S_TAB_CONTROLS, S_TAB_ADVANCED };
+    static const int tab_label[TAB_COUNT] = { S_TAB_GENERAL, S_TAB_GRAPHICS, S_TAB_EFFECTS, S_TAB_AUDIO, S_TAB_CONTROLS, S_TAB_ADVANCED };
     for (i = 0; i < u->s.w * u->s.h; i++) u->s.px[i] = LUI_BG;
     lui_begin(u, u->s.w, u->s.h);
     draw_banner(L);
@@ -1087,12 +1251,13 @@ static void frame(launcher *L)
     if (u->key == LK_PREV_TAB) { L->tab = (L->tab + TAB_COUNT - 1) % TAB_COUNT; u->focus = 0; u->key = LK_NONE; }
     if (u->key == LK_NEXT_TAB) { L->tab = (L->tab + 1) % TAB_COUNT; u->focus = 0; u->key = LK_NONE; }
     for (i = 0; i < TAB_COUNT; i++)
-        if (lui_tab(u, lui_r(u, 16 + i * 160, 96, 156, 36), T(tab_label[i]), L->tab == i) && L->tab != i) { L->tab = i; u->focus = 0; }
+        if (lui_tab(u, lui_r(u, 16 + i * 153, 96, 149, 36), T(tab_label[i]), L->tab == i) && L->tab != i) { L->tab = i; u->focus = 0; }
     lui_fill(u, lui_r(u, 16, 132, 928, 410), LUI_PANEL);
     switch (L->tab) {
     case TAB_GENERAL: tab_general(L); break;
     case TAB_GRAPHICS: tab_graphics(L); break;
     case TAB_EFFECTS: tab_effects(L); break;
+    case TAB_AUDIO: tab_audio(L); break;
     case TAB_CONTROLS: tab_controls(L); break;
     default: tab_advanced(L); break;
     }
@@ -1254,6 +1419,7 @@ int main(int argc, char **argv)
     L->status_color = LUI_TEXT;
     scan_discs(L);
     scan_languages(L);
+    scan_mods(L);
     scan_devices(L);
     update_disc_status(L);
 

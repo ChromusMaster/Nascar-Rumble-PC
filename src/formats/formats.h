@@ -47,6 +47,29 @@ void nr_ctrl_dump(const u8 *data, u32 len, FILE *out);
  * "TxtR"). Returns a malloc'd buffer or NULL. */
 u8 *nr_ctrl_extract(const u8 *data, u32 len, const char *type, int nth, u32 *out_size);
 
+/* ---- EA resources inside CTRL containers (eares.c) -------------------- */
+/* Cpag texture page: level 0 (256x256; 4-bit PIX4 or 8-bit PDAT indices)
+ * coloured region by region with each region's palette; colour 0 is
+ * transparent. */
+bool nr_cpag_decode(const u8 *res, u32 len, nr_image *img, int *regions, int *palettes, char *err, size_t errlen);
+/* Ctrk: points (x, y, z) of the TCRV centre line (x and z unsigned 16-bit,
+ * y signed); returns how many the chunk holds (at most max are copied) or
+ * -1. */
+int nr_ctrk_centerline(const u8 *res, u32 len, s32 (*pts)[3], int max);
+/* Ctrk: the road and scenery mesh of the TSEG chunks in world units (the
+ * coordinates of the race objects: TCRV points x 32, y up). Quads are split
+ * into triangles; tex is the face's last 16-bit field (texture/mode). */
+typedef struct {
+    s32 (*v)[3];
+    u32 nv;
+    u32 (*tri)[3];
+    u16 *tex;
+    u32 ntri;
+    u32 nseg;
+} nr_track_mesh;
+bool nr_ctrk_mesh(const u8 *res, u32 len, nr_track_mesh *m);
+void nr_track_mesh_free(nr_track_mesh *m);
+
 /* ---- SWVR (.AV) and WVE ----------------------------------------------- */
 int nr_swvr_dump(const u8 *data, u32 len, FILE *out);
 int nr_swvr_to_wav(const u8 *data, u32 len, const char *wav_path, FILE *log);
@@ -56,5 +79,11 @@ typedef struct { s32 h1, h2; } nr_adpcm_state;
 /* Decodes one 16-byte SPU-ADPCM block (or 15-byte variant without the flag
  * byte when has_flags=false) into 28 samples. Returns the flag byte. */
 u8 nr_adpcm_decode_block(const u8 *blk, bool has_flags, nr_adpcm_state *st, s16 out[28]);
+/* Encodes 28 samples into a 16-byte block with the given flag byte. */
+void nr_adpcm_encode_block(const s16 in[28], u8 flags, nr_adpcm_state *st, u8 out[16]);
+/* RIFF WAVE (PCM 8/16-bit, mono or stereo) -> malloc'd interleaved samples */
+s16 *nr_wav_read(const u8 *data, size_t len, int *channels, int *rate, u32 *frames);
+/* channel ch of an interleaved input stretched to exactly out_frames */
+void nr_resample_fit(const s16 *in, u32 in_frames, int channels, int ch, s16 *out, u32 out_frames);
 
 #endif

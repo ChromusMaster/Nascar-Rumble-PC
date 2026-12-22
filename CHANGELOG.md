@@ -10,6 +10,101 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (0.0.5-alpha; branch `claude-features`, merged into `main` on 2026-12-22)
+
+- AMD FSR 1.0 and AMD FidelityFX CAS work on the GPU renderers in builds
+  made with AMD's reference code (`-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>`,
+  `-DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>`). The code stays outside the
+  repository; CMake embeds its headers in a generated file of the build
+  folder and the renderers compile them at start (`src/render/ffx.c`,
+  `docs/BUILD.md`):
+  - FSR 1.0 (`video.scaling = fsr1`): EASU enlarges to the window area,
+    RCAS sharpens (`video.fsr1_sharpness`), then the present pass applies
+    effects and colour without further scaling; OpenGL and Direct3D
+    10/11/12; the bilinear filter when the window is not larger than the
+    picture;
+  - CAS (`video.cas`, `video.cas_sharpness`): after the present pass, at the
+    window resolution, with AMD's gamma 2.0 approximation for 8-bit input;
+    OpenGL and Direct3D 9/10/11/12 (Direct3D 9 through a float-only
+    replacement of `ffx_a.h` and CAS's exact path);
+  - the passes are built only when the option is on; a shader that does not
+    compile is logged and the frame is drawn as before; builds without the
+    AMD code log the option and ignore it, and the launcher says so;
+  - OpenGL uses GLSL 4.20 when the context offers it, otherwise GLSL 3.30
+    with `GL_ARB_gpu_shader5` and `GL_ARB_shading_language_packing`;
+  - `THIRD_PARTY_NOTICES.md` carries AMD's MIT licence and `cmake --install`
+    installs AMD's licence files; `nrengine.ini.example` lists the options.
+- Validation (2026-12-22): GCC 16.2 and MSVC, with and without the AMD code,
+  warnings as errors; CTest 7/7 (GCC) and 6/6 (MSVC); `nrtests` 984 ok and
+  3,123 ok with the disc, golden values unchanged; new `test_ffx` group.
+  Every renderer compiled the passes and ran in a window on an NVIDIA RTX
+  3060: Direct3D 10/11/12 match OpenGL (FSR within 3/255, CAS identical).
+- Direct3D 9 with PGXP drew the 3D textures corrupted (found by the same
+  window runs: scripted race with PGXP and widescreen). Shader Model 3 has
+  no `nointerpolation`, so the per-primitive attributes (texture page,
+  palette, mode and flags, UV clamp, texture window) were interpolated with
+  perspective once PGXP gave the vertices different `w`, and the rounding
+  broke the bit extraction. The primitive shader now rounds them back to
+  whole numbers: Direct3D 9 matches Direct3D 10 (mean difference 0.08/255,
+  from CAS's exact path) and is unchanged without PGXP. OpenGL and Direct3D
+  10/11/12 were already correct. Menus and loading screens on the GPU
+  renderers remain to check ([STATUS.md](docs/STATUS.md) item 01).
+- `scripts/gen_d3d10.py` reproduces `vb_d3d10.c` exactly again (one
+  replacement had gone stale).
+- CHD disc images (MAME format, version 5) are read with the engine's own
+  code (`src/disc/chd.c`, `chd_lzma.c`, `chd_flac.c`, `src/common/inflate.c`):
+  `cdlz`, `cdzl`, `cdfl`, `lzma`, `zlib`, uncompressed and self-referencing
+  hunks, CRC-16 of every hunk, ECC rebuilt for data sectors, CD audio served
+  little-endian; `.chd` in the disc search, the launcher and the file picker.
+  The user's disc converted with `chdman` gives the same 111,075 raw sectors
+  as the `.bin`; the game tests from the CHD reproduce the reference values.
+  New test program `nr_chd_tests` with a synthetic CHD (`tests/data`).
+- New test program `nr_asset_tests` (synthetic data only): PNG, WAV,
+  SPU-ADPCM encoding, `.AV` stream re-encoding, texture identification and
+  replacement, cheat names.
+- Asset packs in mods: textures (`textures/<index>_<clut>.png`, identified by
+  the uploaded picture and palette, higher resolutions drawn from an atlas on
+  every renderer), sound effects (`sounds/<hash>.wav`, by SPU sample) and the
+  streams of `.AV` files (`audio/<FILE.AV>/<stream>.wav`, re-encoded into
+  SPU-ADPCM; music at 14,262 Hz, measured); `--dump-assets` /
+  `mods.dump_assets` writes what the game uses, named for a pack. Checked in
+  a scripted race: texture replacement on the software and GPU renderers,
+  replaced sounds, music tones at 439.75 / 659.75 Hz for 440 / 660 Hz.
+- Cheats in mods (`cheats.txt`): GameShark-style 80/30/D0/D1/E0/E1 codes and
+  named values of the RAM map, applied every frame and logged as a modded
+  run. The launcher's Advanced tab switches the mods it finds (`mods.load`).
+- RAM map checked on this engine (`docs/RAM_MAP.md`, `src/app/gamestate.c`):
+  player car pointer, speed, lap counters, roster; telemetry with F10 and
+  `--telemetry N`; the race test checks speed and lap.
+- Formats: `Cpag` texture pages (including the 8-bit `PDAT` variant), the
+  `Ctrk` centre line (unsigned coordinates) and the car roster, with
+  `nrtool cpag`, `ctrk` and `cars`; PNG reading and RGBA PNG writing.
+- Acknowledgements: RecompOne and nascar-rumble-modsdk for ideas and notes
+  (no code copied), MAME for the CHD format.
+- 3D sound and ray-traced acoustics (`docs/AUDIO.md`, launcher Audio tab,
+  `[audio]` settings): the SPU delivers the voices the game places in the
+  world apart from the rest (output path only, the emulation is unchanged);
+  they are placed around the camera with panning (stereo, 5.1, 7.1) or a
+  head model on headphones (Woodworth ITD, Brown-Duda head shadow); rays on
+  the track mesh give occlusion, early reflections and a reverb that
+  follows the surroundings; output at 44.1/48/96 kHz with a windowed-sinc
+  resampler that also follows the device clock; cubic interpolation and the
+  console reverb level as options. Valve's Steam Audio (Apache-2.0) is an
+  optional second engine (`-DNR_STEAMAUDIO=ON`, SDK outside the repository,
+  library loaded at run time). New test program `nr_audio3d_tests`.
+- RAM map: the pool of race objects (all six cars: id, type, racer index,
+  orientation, position), the cameras of both players (position and the
+  orientation of the game's view record), the game's sound records (voice to
+  emitter to object); world scale about 675 units per metre
+  (`docs/RAM_MAP.md`, `src/app/gamestate.c`). Correction: the lap block at
+  `801A2E00` is per human player, not per car.
+- Track mesh: the `TSEG` chunks of `Ctrk` decoded (packed vertices, faces);
+  checked against the vertices the game transforms; all 21 race tracks
+  decode (`nrtool ctrk-obj` exports OBJ).
+- Diagnostics: `--gte-log` (every perspective transform of a frame),
+  `--voice-log` (sounding SPU voices), `--ram-at` also writes the
+  scratchpad; `--watch-pc` prints more registers.
+
 ## 0.0.5-alpha (merged into `main` as `21aac88`, 2026-12-22, not released)
 
 - Version 0.0.5-alpha (Debian `1:0.0.5~alpha`). It covers every change

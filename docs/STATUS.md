@@ -137,6 +137,29 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
+### Validated on the branch `claude-features` (2026-12-22)
+
+AMD FSR 1.0 and AMD FidelityFX CAS work on the GPU renderers in builds made
+with AMD's code (`-DNR_FSR=ON`, `-DNR_CAS=ON`; see
+[GRAPHICS.md](GRAPHICS.md#amd-fsr-10-and-amd-fidelityfx-cas)).
+
+| Item | How it was validated |
+|---|---|
+| Tests | GCC 16.2 Debug with warnings as errors, with and without the AMD code and with the Steam Audio backend: CTest 10/10 (new: `chd`, `assets`, `audio3d`), `nrtests` 984 ok, 3,136 ok with the disc and `NR_TEST_GEOMETRY=1` (golden values unchanged; the race checks speed, lap, six cars, the camera and the placed voices); MSVC Debug with and without the AMD code (no SDL frontend): CTest 9/9, `nrtests` 984 ok |
+| Shaders | compiled offline (`glslangValidator`: GLSL 4.20 and 3.30 + extensions; `D3DCompile`: `ps_3_0` CAS, `ps_4_0`, `ps_5_0`) and by every renderer at start on an NVIDIA GeForce RTX 3060 (Windows 10) |
+| Picture | title screen 320×240 in a 960×720 window: FSR 1.0 aligned with bilinear and sharper; CAS sharper; Direct3D 10/11/12 equal to OpenGL (FSR within 3/255, CAS identical), Direct3D 9 CAS within 16/255; combinations with widescreen, PGXP, scanlines, CRT, internal resolution 2 and a picture larger than the window (FSR not applied) |
+| Race in a window | scripted 5,600 frames with `pgxp = 1`, `widescreen = 1`: OpenGL + FSR, Direct3D 12 + CAS, Direct3D 11 + FSR at 2×, Direct3D 10 + CAS and Direct3D 9 + CAS correct |
+| Direct3D 9 with PGXP | the 3D textures were corrupted (per-primitive attributes interpolated with perspective, Shader Model 3 has no `nointerpolation`); `ps_prim` now rounds them. Same frames as Direct3D 10 within CAS's exact-path differences (mean 0.08/255); without PGXP identical to before |
+| CHD images | the user's disc converted with MAME `chdman` 0.289 (default codecs `cdlz,cdzl,cdfl`, and `cdzl` only): all 111,075 raw sectors equal to the `.bin`, ECC rebuilt on 110,921 data sectors; `nrtool verify` 108/108; the game tests from the CHD: 1,014 ok, golden values reproduced; synthetic CHD (LZMA, FLAC, stored pregap) equal to its `.cue`/`.bin`; a window race from the CHD (Direct3D 11, texture pack) equal to the same race from the `.bin` pixel for pixel |
+| Texture packs | dump of a scripted race: 259 pictures; a red player car (`<index>.png`) drawn on the software renderer and in windows on OpenGL, Direct3D 9, 10, 11 and 12 (frame 5,590: the GPU renderers equal to each other, Direct3D 9 within 0.03/255) |
+| Sound and music packs | 29 sound effects replaced from the menus on; all 7 `.AV` music streams replaced; test tones of 440 / 660 Hz came out at 439.75 / 659.75 Hz (music rate measured: 14,262 Hz) |
+| 3D audio | unit tests (`audio3d`); scripted race with headphones and full ray tracing on both engines (own, Steam Audio 4.8.1): menus identical to the console's output, ears decorrelated in the race (0.94 → 0.77–0.85), no non-finite samples; 5.1 with upmix fills six channels; window run on Direct3D 11 at 48 kHz; the race took 82 s instead of 79 s headless |
+| RAM: cars, cameras, sound | six cars in the object pool, camera position and orientation (equal to the rotation the game sends to the geometry coprocessor; the car on the camera's axis), 660 voices mapped to their records, 217/217 placed voices panned to the emitter's side; two-player race: both cameras |
+| Track mesh | `TSEG` decoded on all 21 race tracks; drawn vertices match decoded ones exactly; projection on the screenshot lands on road edges and rails |
+| Launcher | Advanced tab lists the mods found (English and Portuguese screenshots); switching two on and one off and saving writes `mods.load` and keeps the other entries |
+| RAM map | speed at car `+0xCC` follows the speedometer (105 vs 104, one frame later), lap counter 0 → 1 → 2 with the HUD; checked by the race test ([RAM_MAP.md](RAM_MAP.md)) |
+| Formats | `nrtool cpag`: 171/171 pages of `GLBLDATA.PSX` and 13/13 of `JT3.TRK` (2 in 8-bit `PDAT`); `nrtool ctrk`: JT3 114, BB1 970, GR1 727, BL1 552 points |
+
 ### Validated on the branch `claude-fixes-6` (2026-12-22, merged as `21aac88`)
 
 | Item | How it was validated |
@@ -388,6 +411,8 @@ exit). None of these was triggered by the game in the tests.
 | CPU | unused COP0/COP2 variants |
 | HLE kernel | A/B/C functions not used by the game (each unknown call is logged with its number) |
 | Peripherals | SIO1 serial port, parallel/expansion port, DualShock, multitap, light gun |
+| CHD | parent (delta) images, versions before 5, zstd codecs (`cdzs`), GD-ROM |
+| Asset packs | lower mipmap levels of `Cpag` pages; replacing pictures the game draws itself; OGG files |
 
 ## 5. Pending (next steps)
 
@@ -407,16 +432,28 @@ exit). None of these was triggered by the game in the tests.
    through menus, loading and a race: precise vertices and perspective, HUD
    and billboards narrowed, menus and loading at 4:3 with side bars
    (`nr_video_frame_rect`), no holes at the edges.
+   Progress on 2026-12-22 (`claude-features`, while validating FSR 1.0 and
+   CAS): every GPU renderer ran the scripted 5,600-frame race in a window
+   with both options on. OpenGL and Direct3D 10/11/12 were correct at frames
+   5,200 and 5,590 (side bars, HUD and billboards in place). Direct3D 9 drew
+   the 3D textures corrupted (noise) with PGXP: Shader Model 3 has no
+   `nointerpolation`, so the per-primitive attributes (texture page,
+   palette, mode and flags, UV clamp, texture window) were interpolated with
+   perspective once PGXP gave the vertices different `w`, and the rounding
+   broke the bit extraction of `k_hlsl_sm3`. Fixed the same day: `ps_prim`
+   rounds them back to whole numbers. Direct3D 9 with PGXP now matches
+   Direct3D 10 (mean difference 0.08/255, the rest from CAS's exact path),
+   and without PGXP its picture is unchanged pixel for pixel. Still to check:
+   menus and loading screens on the GPU renderers.
 0. Run a crash on Linux; test Direct3D device loss on real hardware.
 0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
    rows exist; the renderer integration (SDKs, depth and motion vectors,
    jitter; multisampled targets) is open, see
    [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
-0d. Anisotropic filtering and CAS: settings, rules and launcher rows exist;
-   the shader passes are open, see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet).
-0c. FSR 1.0: the setting, renderer rules and launcher rows exist; the EASU
-   and RCAS passes in the present shaders are open, see
-   [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet).
+0d. Anisotropic filtering: settings, rules and launcher rows exist; the
+   shader pass is open, see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet).
+   (AMD FSR 1.0 and CAS, formerly 0c and part of 0d, work since 2026-12-22:
+   see "Validated on the branch `claude-features`".)
 1. Walk systematically through every game mode (full race, championship,
    2 players, every track) with input scripts and regression references.
 2. Compare with a real console: screenshots, audio and frame timing recorded
@@ -430,6 +467,19 @@ exit). None of these was triggered by the game in the tests.
    with MSVC.
 7. Mask bit in the GPU renderers.
 8. Document the CTRL/SHOC resource types and car/track formats for mods.
+   Done on 2026-12-22: texture pages (`Cpag`), the track's centre line and
+   mesh (`TCRV`, `TSEG`) and the car roster. Still open: `TCOL`, `TTEX`,
+   `TTXA`, `THOR`, `TIGR`, `TSUN`, scenery objects (`Cobj`), car models.
+9. RAM: the lap counters of the computer's cars and the race position
+   (`4/6` on the screen) were not found (not in the car record nor in the
+   per-player lap block).
+10. Audio: option D of the audio plan (recreating treble with an AI
+   super-resolution model, as an asset pack) was set aside by the user on
+   2026-12-22. Ideas left: a measured HRTF for the own engine (Steam Audio
+   already uses one), the materials of the track faces (`TTEX`) for the
+   rays, the listener of the second player in split screen (the first
+   player's camera is used), shipping `phonon.dll` in packages (its licence
+   and notices would have to go with it).
 
 ### After the first beta: improvements over the original
 

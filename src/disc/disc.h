@@ -1,5 +1,5 @@
 /* Disc image access: CUE/BIN (raw 2352-byte sectors, one or several files,
- * data and CD audio tracks) and cooked ISO (2048).
+ * data and CD audio tracks), cooked ISO (2048) and CHD version 5 (chd.h).
  * LBA 0 is the first sector of track 1 (MSF 00:02:00). */
 #ifndef NR_DISC_H
 #define NR_DISC_H
@@ -20,7 +20,7 @@ typedef struct {
     u16 rec_off;
 } nr_iso_entry;
 
-/* Opens a .cue, raw .bin (2352) or .iso (2048). On failure returns NULL and
+/* Opens a .cue, raw .bin (2352), .iso (2048) or .chd. On failure returns NULL and
  * writes a human readable reason in err. */
 nr_disc *nr_disc_open(const char *path, char *err, size_t errlen);
 void nr_disc_close(nr_disc *d);
@@ -38,6 +38,9 @@ bool nr_disc_lba_is_audio(const nr_disc *d, u32 lba);
 /* Reads a full 2352-byte sector (synthesized header for cooked images; for
  * an audio track: 588 stereo 16-bit samples). */
 bool nr_disc_read_raw(nr_disc *d, u32 lba, u8 out[NR_SECTOR_RAW]);
+/* called with the LBA of every sector read (the host's own use: which file
+ * the game is loading); NULL removes it */
+void nr_disc_set_read_hook(nr_disc *d, void (*hook)(void *user, u32 lba), void *user);
 /* Reads the 2048-byte user data area of a Mode1 / Mode2 Form1 sector. */
 bool nr_disc_read_data(nr_disc *d, u32 lba, u8 out[NR_SECTOR_DATA]);
 

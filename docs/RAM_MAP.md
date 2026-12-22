@@ -1,0 +1,113 @@
+# RAM map (NASCAR Rumble, SLUS-01068)
+
+Addresses of the game's own data in the console's 2 MB of RAM, used by the
+engine for telemetry (F10 in the window, `--telemetry N` in the headless
+runner), by the race test and by the named values of cheat files
+(`src/app/gamestate.h`). Reading them changes nothing; writing them (cheats)
+changes what the game computes.
+
+Every address below marked [V] was checked **on this engine** with the user's disc:
+RAM snapshots (`--ram-at`) of the scripted race, compared with the
+screenshots of the same frames. The RAM map published by the
+[nascar-rumble-modsdk](https://github.com/andreigor17/nascar-rumble-modsdk)
+project (found by memory diffing in another emulator) showed where to look;
+no file of that project was copied (see the acknowledgements in the README).
+
+Confidence: **[V]** checked here as described; **[H]** not checked.
+
+| Address | Type | Meaning | |
+|---|---|---|---|
+| `800B6188` | `u32` ×2, every `0x40` bytes | pointer to the car of human player 1 (and player 2 at `800B61C8`); 0 when there is none | [V] |
+| car `+0x22` | `u8` | `0x01` / `0x11` for a car the race updates | [V] |
+| car `+0xCC` | `u16` | speed shown by the speedometer, in mph | [V] |
+| `801A2E00` | `u8` | laps completed by player 1: 0 on the first lap | [V] |
+| `801A2E00 + 0x1404` | `u8` | the same for player 2 (one block per human player, not per car) | [H] |
+| `800AA700` | 32 × 12 bytes | car roster (also in the executable): name pointer, car number (`u16`), model, rating, class; `nrtool cars` lists it | [V] |
+
+### Race objects (cars) [V]
+
+The cars are records of `0xFC` bytes in a pool that starts at `800C0860`
+(the same address in one- and two-player races, with or without a memory
+card); `800B5B20`..`800B5B68` lists the pool's records in reverse order. The
+player pointers above point into it.
+
+| Offset | Type | Meaning |
+|---|---|---|
+| `+0x00`, `+0x04` | `u32` | previous / next record (a linked list) |
+| `+0x08` | `u32` | update routine (one for the computer's cars, one for the human's) |
+| `+0x0C` | `u32` | object id (`0x14`..`0x19` for the six cars of a race); sound emitters name their owner by it |
+| `+0x22` | `u8` | `0x01` human, `0x11` computer; other values for other objects |
+| `+0x24` | `u8` | racer index, 0 = player 1 |
+| `+0x34` | 3 × 3 `s32` | orientation, 1.0 = `0x10000` |
+| `+0x58` | 3 × `s32` | position (x, y, z; **y up**) |
+| `+0x64` | 3 × `s32` | position a moment earlier |
+| `+0xCC` | `u16` | speed shown by the speedometer (mph) |
+
+Scale: about **675 world units per metre** (distance travelled against the
+speedometer over 189 samples of the scripted race, spread ±5 %; the track
+centre-line points of `Ctrk` × 32 are the same units).
+
+### Cameras [V]
+
+| Address | Type | Meaning |
+|---|---|---|
+| `800B617C + 0x40 × k` | 3 × `s32` | camera position of player k (k = 0, 1) |
+| `800AF570`, `800AF6D4` | `u32` | pointers to the view records; in a two-player race each points to one player's view most of the time, but `800AF6D4` points to player 1's view while it is drawn, so the record nearest to the player's camera is taken (same position while driving; after the crash of the scripted race it was 0.4 m away) |
+| view `+0x04` | `s16` | minus the yaw, 4096 per turn |
+| view `+0x0C` | 3 × 3 `s32` | orientation, 1.0 = `0x10000`; its columns are the camera's right, up and forward directions in world coordinates |
+| view `+0x60` | 3 × `s32` | camera position (equal to the one above) |
+
+How it was checked: a diagnostic of this engine (`--gte-log`) logged every
+perspective transform of race frames. The world is drawn with one rotation
+and no translation (the vertices are made relative to the camera rounded to
+16 units); that rotation equals the view matrix above (transposed, with the
+screen's y axis down), and the player's car lies on its forward axis
+(0.5 units off centre at 4,250 units away) while the camera follows it. The
+forward direction read by `nr_gamestate_camera` equals the drawn rotation's
+at seven frames of the scripted race, crash included (to the 3 decimals of
+the log).
+
+### Sound [V]
+
+| Address | Type | Meaning |
+|---|---|---|
+| `800B4DB0 + 0x38 × v` | record | the game's state for SPU voice v (`+0x14` = v, `+0x10` sound number, `+0x20` base pitch, `+0x24` emitter pointer, 0 when the sound has no place: music, speech, menus, the player's own engine) |
+| emitter `+0x00` | `s32` | id of the object that makes the sound (`+0x0C` of a car), -1 none |
+| emitter `+0x14`, `+0x18` | `s32` | x and z of the sound: the game's sound is flat (it pans by the angle around the listener) |
+| `800B0A2C + 0x1C × v` | record | the game's copy of voice v: sample, state, voice, pitch, left and right volume |
+| `800B3B10` | 3 × `s32` | the game's listener position (near the camera) |
+
+Checked on 660 sounding voices of the scripted race: the record number
+always matches the voice, and for all 217 placed voices with a clear pan the
+side of the game's left/right volumes matches the side of the emitter seen
+from the camera. The 3D audio (`docs/AUDIO.md`) uses these addresses.
+
+Not found: the lap counters of the computer's cars and the race position
+(`4/6` on the screen); neither is stored in the car record.
+
+How they were checked (2026-12-22, scripted single race, frames 5,590 to
+16,000):
+
+- the pointer at `800B6188` held `800C0A58` during the race with the user's
+  memory card, and `800C0B54` without a memory card (the car chosen by
+  default is another one): the car structure is not at a fixed address;
+  the byte at `+0x22` was `0x01`;
+- `+0xCC` read 105 at frame 5,590 while the speedometer showed 104 (it is
+  drawn one frame later) and followed the race (26 to 160 mph); without a
+  memory card the car hits a wall near frame 5,500 and the speedometer shows
+  38 mph at frame 5,599 while the RAM holds 39 at frame 5,600 (the race test
+  checks this value);
+- `801A2E00` went 0 → 1 → 2 as the HUD went from lap 1 to lap 3
+  (frames 9,000 → 10,000 and 15,000 → 16,000);
+- the fixed speed addresses of the other project (`800B2D64`, `800C0A28`)
+  do **not** hold the speed in this race: the car structure moves between
+  races, which is why the engine follows the pointer.
+
+## Cheat names
+
+`mods/<name>/cheats.txt` accepts `name = value` for these (see
+[MODS.md](MODS.md#cheats)):
+
+| Name | Effect |
+|---|---|
+| `p1_lap = N`, `p2_lap = N` | keeps player 1's / 2's lap counter at lap N (1 = first lap) every frame |

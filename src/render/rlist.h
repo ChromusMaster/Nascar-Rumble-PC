@@ -55,6 +55,11 @@ typedef struct {
     u16 x, y, w, h, sx, sy;
     u32 color;           /* fill colour (15-bit) */
     u32 data;            /* R_UPLOAD: index into nr_rlist.data */
+    /* texture replacement (texrep.h): entry number (0 = none) and the
+     * texel rectangle of the page the replacement covers */
+    u16 rep;
+    u8 rep_u0, rep_v0;
+    u16 rep_w, rep_h;
 } nr_rcmd;
 
 typedef struct {

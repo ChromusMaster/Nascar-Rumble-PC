@@ -13,7 +13,7 @@ bool nr_win_open_file(void *hwnd, const char *title, char *out, size_t n)
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = (HWND)hwnd;
-    ofn.lpstrFilter = L"*.cue; *.bin; *.iso; *.img\0*.cue;*.bin;*.iso;*.img\0*.*\0*.*\0";
+    ofn.lpstrFilter = L"*.cue; *.bin; *.iso; *.img; *.chd\0*.cue;*.bin;*.iso;*.img;*.chd\0*.*\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = 1024;
     ofn.lpstrTitle = wtitle;

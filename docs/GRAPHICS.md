@@ -33,11 +33,13 @@ widescreen). The implementation is this engine's own.
 | `true_color` | 0/1 | Gouraud shading, blending and texture modulation in 24-bit instead of 15-bit |
 | `dithering` | 0/1 | the console's 4×4 dithering (on by default; off removes the pattern) |
 | `texture_filter` | 0, 1, 2 | 0 = nearest texel (console); 1 = bilinear on 3D polygons; 2 = bilinear on sprites/2D too. Honours transparency (texel 0) and texture windows |
-| `scaling` | `integer`, `nearest`, `bilinear`, `sharp` | how the picture is fitted to the window |
+| `scaling` | `integer`, `nearest`, `bilinear`, `sharp`, `fsr1` | how the picture is fitted to the window; `fsr1` = AMD FSR 1.0 (see "AMD FSR 1.0") |
+| `fsr1_sharpness` | 0–2 | FSR 1.0 sharpening (RCAS): 0 sharpest, 2 softest |
 | `aspect` | `4:3`, `stretch`, `16:9` | picture proportion in the window |
 | `post_fx` | `off`, `crt`, `scanlines`, `vignette`, `colorgrade`, `grain`, `sharpen`, `cinematic` | post-processing effect |
 | `post_fx_strength` | 0–1 | effect strength |
 | `tonemap` | `off`, `reinhard`, `aces`, `filmic` | tone curve applied to luminance in linear light (see "Tone mapping and grading") |
+| `cas`, `cas_sharpness` | 0/1, 0–1 | AMD FidelityFX CAS on the final picture (see "AMD FidelityFX CAS") |
 | `brightness`, `contrast`, `saturation`, `gamma` | −1..1, 0.5..1.5, 0..2, 0.5..2 | picture adjustment |
 | `vsync` | 0/1 | vertical sync |
 | `pgxp` | 0/1 | sub-pixel vertex precision and perspective-correct textures (see "PGXP") |
@@ -167,7 +169,15 @@ screenshots of the software renderer (single-player and two-player races,
 menus); the GPU renderers use the same command list and the same 4:3
 presentation of menus (`nr_video_frame_rect`), and were built with GCC and
 MSVC but not run in a window for this version (pending: item 01 of
-[STATUS.md](STATUS.md#5-pending-next-steps)).
+[STATUS.md](STATUS.md#5-pending-next-steps)). On 2026-12-22 (branch
+`claude-features`) each GPU renderer raced in a window with PGXP and
+widescreen. OpenGL and Direct3D 10/11/12 were correct; Direct3D 9 drew the 3D
+textures corrupted with PGXP, because Shader Model 3 interpolates the
+per-primitive attributes (texture page, palette, flags, UV clamp, texture
+window) with perspective once the vertices have different `w`. Its
+primitive shader now rounds them back to whole numbers; Direct3D 9 then
+matches Direct3D 10, and is unchanged without PGXP. Menus and loading
+screens on the GPU renderers are still to check (item 01).
 
 Earlier (2026-12-15): every renderer builds on Windows with GCC 16.2,
 SDL3 and warnings as errors; the CI builds them too (`windows-gui` job).
@@ -341,7 +351,8 @@ Not offered: DLSS 1.0 (it never had a public SDK; NVIDIA trained one network
 per game) and Ray Reconstruction (it needs ray tracing). FSR 2/3/4 need
 Direct3D 12 because the FidelityFX SDK targets Direct3D 12 and Vulkan and this
 engine has no Vulkan renderer; for the same reason nothing is offered on Linux
-(OpenGL). FSR 1.0 is a separate window scaling filter (next section).
+(OpenGL). FSR 1.0 is a separate window scaling filter, already working (next
+section).
 
 **Detection** (`src/render/gpucaps.c`): PCI vendor (NVIDIA `0x10DE`, AMD
 `0x1002`, from DXGI on Windows and sysfs on Linux) and adapter name — GeForce
@@ -369,47 +380,91 @@ checks the driver. The engine applies the same rules as the launcher
    renderers. Frame generation is limited by the game's own frame rate
    (about 30–40 fps in a race).
 
-## AMD FSR 1.0 (prepared, not active yet)
+## AMD FSR 1.0 and AMD FidelityFX CAS
 
-FSR 1.0 is offered as a fifth **Scaling** filter: it would enlarge the
-picture from the internal resolution (320×240 × N) to the window with EASU
-(edge-adaptive upsampling) and RCAS (sharpening). It never changes what is
-drawn, needs no motion vectors or depth, and runs on any GPU vendor.
+Both are AMD FidelityFX effects that work on the finished picture: they do not
+change what the game draws, need no depth or motion vectors and run on any GPU
+vendor. The shaders are AMD's reference code (MIT licence), which stays
+**outside the repository**: a build configured with `-DNR_FSR=ON` and/or
+`-DNR_CAS=ON` embeds AMD's headers (see [BUILD.md](BUILD.md#amd-fidelityfx-fsr-10-and-cas))
+and each GPU renderer compiles them at start, wrapped in its own shader code
+(`src/render/ffx.h`, `src/platform/gl_shaders.h`,
+`src/platform/win32/d3d_shaders.h`). A build without them keeps the settings,
+logs "FSR 1.0 not used" / "CAS not used" and draws as before; the launcher
+says so in the row's help.
+
+Order of the passes in a frame (the in-game overlay is drawn after them):
+
+| Setting | Passes |
+|---|---|
+| FSR 1.0 | picture → EASU (enlarges to the window area) → RCAS (sharpening) → present (effects, tone mapping, colour; no further scaling) |
+| CAS | picture → present (scaling, effects, tone mapping, colour) → CAS → window |
+
+### AMD FSR 1.0
+
+FSR 1.0 is the fifth **Scaling** filter: EASU (edge-adaptive spatial
+upsampling) enlarges the picture from the internal resolution (320×240 × N)
+to the window, then RCAS sharpens it.
 
 | Item | Value |
 |---|---|
-| Setting | `video.scaling = fsr1`, `video.fsr1_sharpness = 0.2` (0 sharpest … 2 softest) |
-| Renderers | OpenGL 3.3, Direct3D 10/11/12 (and `auto`); not Direct3D 9 nor software |
-| GPUs | any (NVIDIA, AMD, Intel) |
-| Applies | only when the window area is larger than the picture; otherwise the bilinear filter is used |
-| With an upscaler | independent: an upscaler (or DLAA / Native AA) produces the picture, FSR 1.0 would scale it to the window |
+| Setting | `video.scaling = fsr1`, `video.fsr1_sharpness = 0.2` (0 sharpest … 2 softest); `--scaling fsr1 --fsr-sharpness S` |
+| Renderers | OpenGL 3.3, Direct3D 10/11/12 (and `auto`); not Direct3D 9 (AMD's code needs integer shader operations) nor software |
+| Applies | only when the window area is larger than the picture on one axis and smaller on none; otherwise the bilinear filter is used for that frame |
+| With an upscaler | independent: an upscaler (or DLAA / Native AA) would produce the picture, FSR 1.0 scales it to the window |
 
-No renderer runs FSR yet: the launcher shows the option and the sharpness
-row, the setting is saved, and the engine logs "FSR 1.0 not used" and scales
-with the bilinear filter. The AMD reference code (`ffx_fsr1.h`, `ffx_a.h`,
-MIT) stays outside the repository: `-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>`
-accepts the FidelityFX-FSR repository or the FidelityFX SDK. The remaining
-work is the EASU and RCAS passes in the OpenGL and Direct3D 10/11/12 present
-paths (`src/render/fsr1.h`).
+Details of this integration:
 
-## AMD FidelityFX CAS (prepared, not active yet)
+- AMD's 32-bit path (`FSR_EASU_F`, `FSR_RCAS_F`); the constants
+  (`FsrEasuCon`, `FsrRcasCon`) are computed in the shader from the picture
+  and window sizes.
+- EASU reads groups of 2×2 texels (gather4). Shader Model 4.0 and GLSL 3.30
+  have no gather, so the four texels are loaded one by one with the same
+  clamp to the edge of the picture; the values are identical.
+- The EASU output is kept in an 8-bit target of the window size and read by
+  RCAS, whose output is the input of the present pass (mapped 1:1). The
+  picture is gamma-encoded, which is what FSR 1.0 expects.
+- OpenGL: AMD's GLSL helpers need GLSL 4.20, or GLSL 3.30 with
+  `GL_ARB_gpu_shader5` and `GL_ARB_shading_language_packing`; the engine picks
+  what the context offers and logs it. Without either, FSR is not used.
+
+### AMD FidelityFX CAS
 
 CAS (Contrast Adaptive Sharpening) sharpens the final picture by an amount
 that depends on the local contrast: soft areas get more, strong edges less.
-It runs on any GPU and needs no extra data.
 
 | Item | Value |
 |---|---|
 | Setting | `video.cas = 1`, `video.cas_sharpness = 0.5` (0 … 1); `--cas S` |
-| Where | Effects tab, after the post-processing effect |
+| Where | Effects tab; applied after the post-processing effect, tone mapping and colour adjustments, at the window resolution |
 | Renderers | OpenGL, Direct3D 9/10/11/12 (and `auto`); not software |
 | With FSR 1.0 | not applied: FSR's RCAS pass already sharpens |
 
-No renderer runs CAS yet: the setting is saved, logged at start ("CAS not
-used") and ignored, and the Effects preview does not show it. The AMD
-reference code (`ffx_cas.h`, `ffx_a.h`, MIT) stays outside the repository:
-`-DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>` (FidelityFX-CAS repository or
-FidelityFX SDK).
+Details of this integration:
+
+- AMD's 32-bit, sharpen-only path (`CasFilter` without scaling). CAS is a
+  linear filter; the picture is 8-bit and gamma-encoded, so the inputs are
+  squared and the result square-rooted (the gamma 2.0 approximation that AMD
+  recommends for this case).
+- Direct3D 9 (Shader Model 3) has no integer operations, so `ffx_a.h` is
+  replaced there by float-only definitions of the names `ffx_cas.h` uses and
+  CAS runs its exact path (`CAS_GO_SLOWER`, no bit-trick approximations). The
+  result differs from the other renderers by at most a few levels of 255.
+- The Effects tab preview (software) does not show CAS.
+
+### Validation (2026-12-22)
+
+Run in a window on Windows 10 with an NVIDIA GeForce RTX 3060 (driver
+621.47), build with `-DNR_FSR=ON -DNR_CAS=ON`, window 960×720:
+
+| Check | Result |
+|---|---|
+| Shaders compile | OpenGL (the driver offered a 3.3 context: GLSL 3.30 + extensions), Direct3D 9 (CAS), 10, 11, 12; also checked offline with `glslangValidator` (GLSL 4.20 and 3.30 + extensions) and `D3DCompile` (`ps_3_0`, `ps_4_0`, `ps_5_0`) |
+| FSR 1.0 vs bilinear, title screen 320×240 → 960×720 | picture aligned (smallest difference with no shift), sharper (mean Laplacian 10.6 against 4.5) |
+| CAS 0.8 vs bilinear | sharper (7.7 against 4.5), mean difference below 2 levels of 255 |
+| Same frame on every renderer | FSR 1.0: Direct3D 10/11/12 equal to OpenGL within 3/255; CAS: Direct3D 10/11/12 identical to OpenGL, Direct3D 9 within 16/255 (exact path) |
+| Combinations | widescreen + PGXP + scanlines + FSR (OpenGL, Direct3D 11); CAS + CRT (Direct3D 12); internal resolution 2 in a 1280×960 window; picture larger than the window (FSR not applied, bilinear used); Direct3D 9 and software with the options on (logged and not used) |
+| Race (5,600 frames, scripted, PGXP and widescreen on) | correct with OpenGL + FSR, Direct3D 12 + CAS, Direct3D 11 + FSR at 2×, Direct3D 10 + CAS and Direct3D 9 + CAS (after the Direct3D 9 PGXP fix below) |
 
 ## Frame rate (`video.fps`)
 
@@ -436,5 +491,6 @@ FMV player (pace by the stream's own frame time, never by the decoding cost).
 | Key | Function |
 |---|---|
 | Esc | pauses the game and asks "Do you want to close the Engine?" (Yes/No) |
+| F10 | telemetry: speed and lap of each player, read from the game ([RAM_MAP.md](RAM_MAP.md)) |
 | F11 | toggle full screen |
 | F12 | save a PNG screenshot (in the user data folder) |

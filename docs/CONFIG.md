@@ -11,7 +11,8 @@ Engine"). The launcher is the only place where settings are changed:
 | Graphics | renderer (OpenGL, Direct3D 9/10/11/12 on Windows, software), VSync, internal resolution, anti-aliasing, colour depth, dithering, texture filtering, scaling, aspect ratio, PGXP, widescreen — see [GRAPHICS.md](GRAPHICS.md) |
 | Effects | post-processing, strength, tone mapping, brightness, contrast, saturation, gamma, with a live preview |
 | Controls | device, bindings and port 2 for each player — see [CONTROLLERS.md](CONTROLLERS.md) |
-| Advanced | native routines, GPU timing model, emulated CPU speed, physics step, renderer threads, log detail, disc check, folders |
+| Audio | 3D sound (speakers / headphones), ray tracing, engine (own / Steam Audio), output rate, speakers, upmix, interpolation, reverb levels ([AUDIO.md](AUDIO.md)) |
+| Advanced | native routines, GPU timing model, emulated CPU speed, physics step, renderer threads, log detail, disc check, folders, the first three mods found in `mods/` (asset packs, cheats) |
 
 **Play!** saves the settings to `nrengine.ini` and starts the engine
 (`nrengine`), then the launcher waits; when the game closes, the launcher comes
@@ -109,7 +110,9 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `game.gamedata` | — | another `gamedata` folder |
 | `game.language` | — | language folder in `mods/Language` ([MODS.md](MODS.md)) |
 | `game.verify` | 0 | 1 = check the CRC32 of every disc file at start |
-| `mods.load` | — | other folders of `mods/`, comma separated |
+| `mods.load` | — | other folders of `mods/`, comma separated (the launcher's Advanced tab switches them) |
+| `mods.dump_assets` | — | folder where the textures and sounds the game uses are written ([MODS.md](MODS.md#asset-packs)) |
+| `audio.spatial`, `audio.raytracing`, `audio.engine`, `audio.output_rate`, `audio.channels`, `audio.upmix`, `audio.interpolation`, `audio.game_reverb`, `audio.reverb` | see [AUDIO.md](AUDIO.md) | 3D sound, ray tracing and output quality (launcher: Audio tab) |
 | `memcard.slot1` | `memcard1.mcd` | memory card in slot 1 (empty = no card) |
 | `memcard.slot2` | — | memory card in slot 2 |
 | `video.renderer` | `auto` | `auto`, `opengl`, `d3d12`, `d3d11`, `d3d10`, `d3d9`, `software` |
@@ -118,9 +121,9 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `video.fps` | `original` | `original`, `20`, `30`, `60` |
 | `video.show_fps` | 0 | 1 = frame-rate counter |
 | `video.internal_resolution` … `video.widescreen` | — | picture enhancements: see [GRAPHICS.md](GRAPHICS.md) |
-| `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet) |
+| `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (OpenGL, Direct3D 10/11/12; builds with `NR_FSR`): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10) |
 | `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet) |
-| `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas-prepared-not-active-yet) |
+| `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (OpenGL, Direct3D 9/10/11/12; builds with `NR_CAS`): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas) |
 | `video.msaa` | `1` | MSAA 2/4/8 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
 | `video.upscaler`, `video.upscale_mode`, `video.frame_gen`, `video.dlss_model` | `off`, `quality`, `off`, `transformer` | DLSS / FSR 2 / FSR 3 / FSR 4 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
 | `input.<button>` | see [CONTROLLERS.md](CONTROLLERS.md) | player 1 key (SDL key name) |
@@ -201,9 +204,14 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--pad2` | controller in port 2 |
 | `--gamedata DIR`, `--list-discs` | `gamedata` folder / list the images found |
 | `--language NAME`, `--mod LIST` | language and other mods ([MODS.md](MODS.md)) |
+| `--dump-assets DIR` | write the textures and sounds the game uses to DIR, named for an asset pack ([MODS.md](MODS.md#asset-packs)) |
+| `--telemetry N` | headless: log the player's speed and lap, the camera and the placed voices every N frames ([RAM_MAP.md](RAM_MAP.md)) |
+| `--audio KEY=VALUE` | an `[audio]` setting ([AUDIO.md](AUDIO.md)), e.g. `--audio spatial=headphones` |
+| `--gte-log A,B`, `--voice-log A,B` | diagnostics: every perspective transform of frames A and B, the sounding SPU voices of frames A to B (local analysis; outputs stay on your PC) |
 | `--renderer R` | renderer name (headless always draws with the software renderer) |
 | `--internal-res N`, `--aa N`, `--true-color`, `--no-dither`, `--filter N`, `--scaling M`, `--postfx M`, `--tonemap M`, `--pgxp`, `--widescreen` | picture enhancements |
-| `--msaa N`, `--anisotropy N`, `--cas S`, `--fsr-sharpness S`, `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
+| `--cas S`, `--fsr-sharpness S` | AMD CAS strength (0 = off) and FSR 1.0 sharpening, with `--scaling fsr1` (GPU renderers in a window; ignored by the headless runner) |
+| `--msaa N`, `--anisotropy N`, `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
 | `--overclock N`, `--physics-step S`, `--threads N` | emulated CPU, physics step, renderer threads |
 | `--verify`, `--allow-modified` | disc checks |

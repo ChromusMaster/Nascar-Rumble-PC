@@ -126,9 +126,9 @@ Useful variables:
 | `NR_TEST_HOOKS` | `ON` | compile the environment-variable test hooks of `nrengine`/`nrlauncher` (never in release builds) |
 | `NR_DEB_MAINTAINER` | `"Name <you@example.org>"` | Maintainer field of the `.deb` (the default is a placeholder) |
 | `NR_DLSS` + `NR_DLSS_SDK_DIR` | `ON`, `C:\sdk\DLSS` | check the NVIDIA DLSS SDK kept outside the repository (Windows only); DLSS itself is not integrated yet, see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
-| `NR_CAS` + `NR_CAS_SDK_DIR` | `ON`, `C:\\sdk\\FidelityFX-CAS` | check the AMD CAS reference code kept outside the repository; not integrated yet |
+| `NR_CAS` + `NR_CAS_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-CAS` | embed the AMD FidelityFX CAS code kept outside the repository, see [AMD FidelityFX FSR 1.0 and CAS](#amd-fidelityfx-fsr-10-and-cas) |
 | `NR_FFX` + `NR_FFX_SDK_DIR` | `ON`, `C:\\sdk\\FidelityFX-SDK` | check the AMD FidelityFX SDK (FSR 2/3/4) kept outside the repository (Windows only); not integrated yet |
-| `NR_FSR` + `NR_FSR_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-FSR` | check the AMD FSR 1.0 reference code kept outside the repository; FSR itself is not integrated yet, see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-prepared-not-active-yet) |
+| `NR_FSR` + `NR_FSR_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-FSR` | embed the AMD FSR 1.0 code kept outside the repository, see [AMD FidelityFX FSR 1.0 and CAS](#amd-fidelityfx-fsr-10-and-cas) |
 | `NR_ISSUES_URL` | `https://github.com/you/fork/issues/new` | where crash/error reports send users (default: from `git remote origin`) |
 | `NR_UDEV_DIR` | `lib/udev/rules.d` | where the controller udev rule is installed (relative to the prefix) |
 
@@ -398,6 +398,58 @@ licence, see `THIRD_PARTY_NOTICES.md`) together with the `.exe` files.
   values with `tests/golden_slus01068.txt` (see [TESTS.md](TESTS.md)).
 - Real time only affects the presentation pace in the window; the emulated
   machine always advances in whole video frames.
+
+## Steam Audio
+
+The 3D audio ([AUDIO.md](AUDIO.md)) has its own processing and, optionally,
+Valve's Steam Audio (Apache-2.0) as a second engine. The SDK is never copied
+into this repository: download `steamaudio_<version>.zip` from
+<https://github.com/ValveSoftware/steam-audio/releases> (checked with 4.8.1),
+unpack it **outside** the source tree and add:
+
+```
+-DNR_STEAMAUDIO=ON -DNR_STEAMAUDIO_SDK_DIR=<folder>/steamaudio
+```
+
+Only `include/phonon.h` is used at build time; `phonon.dll` (Windows) or
+`libphonon.so` (Linux) is loaded at run time from the programs' folder (on
+Windows x64 the build copies the SDK's DLL next to `nrengine_headless` for
+development). A package that ships the library must also ship its licence
+and notices (`THIRDPARTY.md` of the SDK). Without the option, or without the
+library at run time, `engine = steam` falls back to the engine's own
+processing with a message in the log.
+
+## AMD FidelityFX FSR 1.0 and CAS
+
+The FSR 1.0 window scaling and the CAS sharpening of the GPU renderers use
+AMD's reference shaders (MIT licence). They are never copied into this
+repository; get them once, in a folder **outside** the source tree:
+
+```
+git clone --depth 1 https://github.com/GPUOpen-Effects/FidelityFX-FSR.git
+git clone --depth 1 https://github.com/GPUOpen-Effects/FidelityFX-CAS.git
+```
+
+Then add to the CMake command line (any generator, any platform):
+
+```
+-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>/FidelityFX-FSR
+-DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>/FidelityFX-CAS
+```
+
+CMake checks for `ffx-fsr/ffx_a.h` + `ffx-fsr/ffx_fsr1.h` and
+`ffx-cas/ffx_a.h` + `ffx-cas/ffx_cas.h`, prints `AMD FSR 1.0 code: ...
+(embedded)` / `AMD CAS code: ... (embedded)` and writes
+`<build>/generated/nr_ffx_src.c`, which holds those headers as byte arrays
+(do not commit it). The GPU renderers compile them at start; nothing else is
+needed at run time. The FidelityFX SDK 1.x is not accepted for these two: its
+headers are a different set (`ffx_core.h`).
+
+The licence of the AMD code applies to builds made this way: its text is in
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), and `cmake --install`
+also installs AMD's licence files next to the documentation. Builds without
+these options are complete; they only log "FSR 1.0 not used" / "CAS not used"
+when the setting is on.
 
 ## Private race diagnostics
 

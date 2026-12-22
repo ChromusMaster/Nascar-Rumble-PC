@@ -14,7 +14,10 @@ Development builds use `-DNR_WERROR=ON`; a warning is a failure.
 | Test program (CTest name) | What it covers |
 |---|---|
 | `nrtests` (`unit`) | the groups below; the game group with `NR_DISC` |
-| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, FSR 1.0, CAS, MSAA, anisotropic filtering) |
+| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, MSAA, anisotropic filtering); FSR 1.0 and CAS rules, embedded AMD sources (present only in builds with `NR_FSR`/`NR_CAS`) and the choice of passes per frame (`test_ffx`) |
+| `nr_chd_tests` (`chd`) | CHD reader with `tests/data/chd_synth.chd` (synthetic: LZMA, FLAC, Mode 1 ECC, padding, stored pregap), deflate vectors (stored, fixed, dynamic, zlib), CRC-16, ECC, damaged and wrong-version files |
+| `nr_audio3d_tests` (`audio3d`) | panning laws (stereo, 5.1, 7.1), the head model (ITD, head shadow), ray queries on a box and a wall, the `TSEG` decoder (synthetic chunk, bad index, truncated), the `[audio]` settings, the processing chain (a voice to the right is louder and earlier in the right ear; to the left on speakers it comes out of the left speaker) |
+| `nr_asset_tests` (`assets`) | PNG write/read, WAV reading, SPU-ADPCM encoding, re-encoding of the streams of a synthetic `.AV`, sample hash, texture identification, dump and replacement (palette, any palette, GPU-drawn areas), named cheat values |
 | `nr_config_security` | configuration fault injection and atomic replacement |
 | `nr_font_security` | font bitmap sizes and allocation failures |
 | `nr_mod_security` | translation catalog parsing and unsafe paths |
@@ -62,7 +65,7 @@ packaging.
 | determinism | two runs of 400 frames → same VRAM CRC32 |
 | native routines | 1 500 frames with `--verify-natives`: zero mismatches and at least one check per replaced routine |
 | regression (boot) | VRAM CRC32 at frame 400 = reference |
-| regression (race) | scripted input through the menus into the race with the accelerator pressed; VRAM CRC32 at frame 5 600 = reference; more than 100 000 primitives drawn |
+| regression (race) | scripted input through the menus into the race with the accelerator pressed; VRAM CRC32 at frame 5 600 = reference; more than 100 000 primitives drawn; RAM map (`docs/RAM_MAP.md`): the player's car at `800C0B54`, 39 mph, first lap, no player 2, six cars with one human, the camera at its recorded position with the view record's orientation, at least one voice placed in the world |
 | regression (2 players) | two scripts choose "2 Players" and drive both controllers into split screen; they differ only in when the input starts; VRAM CRC32 at frame 5 600 = reference for each; more than 100 000 primitives drawn |
 | native progress | only with `NR_TEST_GEOMETRY=1`: in the single-player race and both two-player races, interpreted instructions and refused native calls stay at or below the ceilings recorded in `tests/test_main.c` |
 | memory card | Game Options > Load and Save > Save on a new card image: the image holds the `MC` header and the directory entry `BASLUS-01068` in use (0x51) |
@@ -88,7 +91,10 @@ rendering) on the 2026-12-18 Windows build machine, a little longer with
 `NR_TEST_GEOMETRY=1`. Last result at `21aac88` (2026-12-22): 984 ok
 without the disc and 3,123 ok with `NR_TEST_GEOMETRY=1`, zero failures
 (fewer checks than before because the direct tests of the removed
-`race.c` and `geometry_paths.c` routines went with them).
+`race.c` and `geometry_paths.c` routines went with them). Same counts on
+the branch `claude-features` with AMD FSR 1.0 and CAS (2026-12-22), in
+builds with and without the AMD code; the window checks of those passes are
+in [GRAPHICS.md](GRAPHICS.md#validation-2026-12-22).
 
 The game data test also runs the instruction-level model check on the race
 RAM: every covered instruction must match the interpreter. For a quick check
@@ -139,7 +145,9 @@ done locally.
 | Captures along the game | `nrengine_headless IMG --frames 6000 --screenshot-every 300 --screenshot-dir out` |
 | Look at VRAM | `--vram-at N` |
 | Replay a session | `--input-script file.txt` (format in [CONFIG.md](CONFIG.md)) |
-| Record the audio | `nrengine_headless IMG --frames 3000 --wav out.wav` |
+| Record the audio | `nrengine_headless IMG --frames 3000 --wav out.wav` (with `--audio spatial=headphones` and other `[audio]` settings the processed output is recorded, at its rate and channels) |
+| Find the game's data in RAM | `--ram-at A,B` (RAM and scratchpad), `--gte-log A,B` (every perspective transform), `--voice-log A,B` (sounding SPU voices), `--telemetry N` (speed, lap, camera, placed voices); outputs stay local |
+| Look at a track's mesh | `nrtool ctrk-obj IMG CW/LOCGR/GR1.TRK gr1.obj` (keep it local) |
 | Game messages (TTY) | appear in the log as `tty` |
 | Missing features | "Features NOT implemented" summary on exit |
 | Investigate code | `nrtool disasm IMG 800A5440 40`, `--watch-pc`, `--watch-write`, `--trace`, `--dump-hle`, `--profile-pc A,B` |

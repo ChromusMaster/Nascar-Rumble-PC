@@ -45,7 +45,7 @@ int main(int argc, char **argv)
     SDL_PushEvent(&event);
     while (SDL_PollEvent(&got)) if (got.type == SDL_EVENT_KEY_DOWN && NR_SDL_KEY(got) == SDLK_F11 && NR_SDL_SCAN(got) == SDL_SCANCODE_F11) found++;
     REQUIRE(found == 1);
-    audio = nr_sdl_audio_open();
+    audio = nr_sdl_audio_open(44100, 2);
     REQUIRE(audio);
     REQUIRE(nr_sdl_audio_queue(audio, silence, sizeof(silence)));
     REQUIRE(nr_sdl_audio_queued(audio) == sizeof(silence));

@@ -121,7 +121,7 @@ static void scan_dir(const char *dir, nr_disc_list *out)
         char full[1024];
         int k;
         bool dup = false;
-        if (!(has_ext(nm, ".cue") || has_ext(nm, ".bin") || has_ext(nm, ".iso") || has_ext(nm, ".img"))) continue;
+        if (!(has_ext(nm, ".cue") || has_ext(nm, ".bin") || has_ext(nm, ".iso") || has_ext(nm, ".img") || has_ext(nm, ".chd"))) continue;
         if (has_ext(nm, ".bin") && bin_covered_by_cue(l, nm)) continue;
         nr_path_join(full, sizeof(full), dir, nm);
         for (k = 0; k < out->n; k++) if (strcmp(out->c[k].path, full) == 0 || strcmp(out->c[k].name, nm) == 0) dup = true;

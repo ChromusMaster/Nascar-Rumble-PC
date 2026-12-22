@@ -6,6 +6,7 @@
  * resampling filters (documented in docs/STATUS.md). */
 #include "psx.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -111,9 +112,39 @@ typedef struct {
     int rev_toggle;
 } spu_ext;
 
-static spu_ext *X(psx *p) { return (spu_ext *)p->spu.ext; }
+/* replacement of a voice's sound by an asset pack (not part of snapshots) */
+typedef struct {
+    const s16 *pcm;
+    u32 len;            /* replacement samples */
+    u32 start;          /* byte address where the original sample starts */
+    u32 orig;           /* original samples (28 per block) */
+} voice_rep;
 
-void spu_state_ext(psx *p, void **ptr, size_t *size) { *ptr = p->spu.ext; *size = sizeof(spu_ext); }
+/* output path for the host's audio processing (not part of snapshots, never
+ * read back by the emulation): voices the host places in the world come out
+ * one by one, the rest as a stereo "bed" */
+typedef struct {
+    bool on;
+    int interp;         /* NR_SPU_INTERP_* (output only; the emulation keeps the Gaussian) */
+    u32 mask;           /* voices delivered apart */
+    s32 rev_gain;       /* Q15: share of the SPU reverb in the bed */
+    s32 rl[24], rr[24]; /* this sample's share of the bed, per voice */
+    nr_spu_frame *ring;
+    u32 cap, w, r;
+} spu_render;
+
+typedef struct {
+    spu_ext x;          /* saved in snapshots (spu_state_ext) */
+    voice_rep rep[24];
+    spu_render rend;
+    u8 tmp[128 * 1024];
+} spu_mem;
+
+static spu_ext *X(psx *p) { return &((spu_mem *)p->spu.ext)->x; }
+static voice_rep *REP(psx *p, int vi) { return &((spu_mem *)p->spu.ext)->rep[vi]; }
+static spu_render *RND(psx *p) { return &((spu_mem *)p->spu.ext)->rend; }
+
+void spu_state_ext(psx *p, void **ptr, size_t *size) { *ptr = X(p); *size = sizeof(spu_ext); }
 
 static bool env_valid(const env_state *e) { return (e->rate >> 2) <= 31; }
 
@@ -135,11 +166,12 @@ void spu_init(psx *p)
     s->ram = (u8 *)calloc(1, PSX_SPU_RAM_SIZE);
     s->out_cap = 44100; /* 1 second ring */
     s->out = (s16 *)calloc(1, s->out_cap * 4);
-    s->ext = calloc(1, sizeof(spu_ext));
+    s->ext = calloc(1, sizeof(spu_mem));
 }
 
 void spu_free(psx *p)
 {
+    if (p->spu.ext) free(RND(p)->ring);
     free(p->spu.ram);
     free(p->spu.out);
     free(p->spu.ext);
@@ -165,6 +197,8 @@ void spu_reset(psx *p)
     memset(s, 0, sizeof(*s));
     s->ram = ram; s->out = out; s->out_cap = cap; s->ext = ext;
     memset(x, 0, sizeof(*x));
+    memset(((spu_mem *)ext)->rep, 0, sizeof(((spu_mem *)ext)->rep));
+    ((spu_mem *)ext)->rend.w = ((spu_mem *)ext)->rend.r = 0;
     x->last_sync = p->cycles;
     schedule(p);
 }
@@ -328,6 +362,26 @@ static void key_on(psx *p, int vi)
     adsr_phase_setup(v, &vx->adsr);
     s->endx &= ~(1u << vi);
     v->key_on = true;
+    {
+        /* asset packs: hand the sample (up to its end block) to the host */
+        voice_rep *r = REP(p, vi);
+        r->pcm = NULL;
+        if (p->host.sound_lookup) {
+            u8 *tmp = ((spu_mem *)s->ext)->tmp;
+            u32 n = 0, a = v->cur_addr;
+            while (n + 16 <= sizeof(((spu_mem *)s->ext)->tmp)) {
+                u32 k;
+                for (k = 0; k < 16; k++) tmp[n + k] = s->ram[(a + n + k) & 0x7FFFF];
+                n += 16;
+                if (tmp[n - 15] & 1) break;
+            }
+            if (n && (tmp[n - 15] & 1)) {
+                u32 len = 0;
+                const s16 *pcm = p->host.sound_lookup(p->host.user, tmp, n, v->pitch, &len);
+                if (pcm && len) { r->pcm = pcm; r->len = len; r->start = a; r->orig = n / 16 * 28; }
+            }
+        }
+    }
     if (nr_log_get_level() >= NR_LOG_TRACE) {
         char hx[40];
         int k;
@@ -346,7 +400,21 @@ static void key_off(psx *p, int vi)
     adsr_phase_setup(v, &X(p)->v[vi].adsr);
 }
 
-static s16 voice_sample(psx *p, int vi, s32 *outl, s32 *outr)
+static inline s16 clamp16v(s32 v) { return (s16)(v > 0x7FFF ? 0x7FFF : (v < -0x8000 ? -0x8000 : v)); }
+
+/* 4-point cubic Hermite between sm2 and sm1 (the same samples and lag as the
+ * Gaussian table), output path only */
+static s32 hermite4(s32 sm3, s32 sm2, s32 sm1, s32 sm0, s32 t /*0..255*/)
+{
+    float f = (float)t / 256.0f;
+    float c0 = (float)sm2, c1 = 0.5f * (float)(sm1 - sm3);
+    float c2 = (float)sm3 - 2.5f * (float)sm2 + 2.0f * (float)sm1 - 0.5f * (float)sm0;
+    float c3 = 0.5f * (float)(sm0 - sm3) + 1.5f * (float)(sm2 - sm1);
+    float v = ((c3 * f + c2) * f + c1) * f + c0;
+    return v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : (s32)v;
+}
+
+static s16 voice_sample(psx *p, int vi, s32 *outl, s32 *outr, s32 *rend)
 {
     psx_spu *s = &p->spu;
     spu_ext *x = X(p);
@@ -365,10 +433,25 @@ static s16 voice_sample(psx *p, int vi, s32 *outl, s32 *outr)
     i = (s32)((v->counter >> 4) & 0xFF);
     smp = ((k_gauss[0xFF - i] * sm3) >> 15) + ((k_gauss[0x1FF - i] * sm2) >> 15) +
           ((k_gauss[0x100 + i] * sm1) >> 15) + ((k_gauss[i] * sm0) >> 15);
-    if (x->non & (1u << vi)) smp = (s16)s->noise_level;
+    *rend = RND(p)->on && RND(p)->interp == NR_SPU_INTERP_CUBIC ? hermite4(sm3, sm2, sm1, sm0, i) : smp;
+    if (x->non & (1u << vi)) smp = *rend = (s16)s->noise_level;
+    else if (REP(p, vi)->pcm) {
+        /* replacement: the position of the original sample, in its own
+         * samples, mapped onto the replacement (loops follow the original) */
+        const voice_rep *r = REP(p, vi);
+        u64 pos = ((u64)(((v->cur_addr - r->start) & 0x7FFFF) / 16 * 28) << 12) + v->counter;
+        u64 at = r->orig ? pos * r->len / ((u64)r->orig << 12) : 0;
+        if (at + 1 < r->len) {
+            s32 f = (s32)(((pos * r->len) % ((u64)r->orig << 12)) * 256 / ((u64)r->orig << 12));
+            smp = r->pcm[at] + (((r->pcm[at + 1] - r->pcm[at]) * f) >> 8);
+        } else {
+            smp = at < r->len ? r->pcm[at] : 0;
+        }
+        *rend = smp;
+    }
 
-    if (v->adsr_phase == 0 && v->adsr_vol == 0) smp = 0;
-    else smp = (smp * v->adsr_vol) >> 15;
+    if (v->adsr_phase == 0 && v->adsr_vol == 0) smp = *rend = 0;
+    else { smp = (smp * v->adsr_vol) >> 15; *rend = (*rend * v->adsr_vol) >> 15; }
     vx->out = (s16)smp;
 
     {
@@ -376,6 +459,20 @@ static s16 voice_sample(psx *p, int vi, s32 *outl, s32 *outr)
         s16 vr = vol_tick(&vx->sweep[1], &vx->vol_cur[1], (u16)v->vol_r);
         *outl = (smp * vl) >> 15;
         *outr = (smp * vr) >> 15;
+        if (RND(p)->on) {
+            /* output path: the bed gets the panned sample; a voice delivered
+             * apart gets one level, the power of the game's two volumes */
+            spu_render *rd = RND(p);
+            if (rd->mask & (1u << vi)) {
+                float g = sqrtf(((float)vl * vl + (float)vr * vr) * 0.5f);
+                rd->ring[rd->w].v[vi] = clamp16v((s32)((float)*rend * g / 32768.0f));
+                *rend = 0;
+            } else {
+                rd->ring[rd->w].v[vi] = 0;
+                rd->rl[vi] = (*rend * vl) >> 15;
+                rd->rr[vi] = (*rend * vr) >> 15;
+            }
+        }
     }
 
     /* advance pitch counter */
@@ -504,6 +601,34 @@ static void noise_tick(psx_spu *s)
 
 static inline s16 clamp16(s32 v) { return (s16)(v > 0x7FFF ? 0x7FFF : (v < -0x8000 ? -0x8000 : v)); }
 
+/* output path: finish this sample's frame (bed = voices not delivered
+ * apart + CD audio + a share of the SPU reverb, with the main volume) */
+static void render_finish(psx *p)
+{
+    psx_spu *s = &p->spu;
+    spu_ext *x = X(p);
+    spu_render *rd = RND(p);
+    nr_spu_frame *f = &rd->ring[rd->w];
+    s32 l = 0, r = 0, ml, mr, mm;
+    int i;
+    for (i = 0; i < 24; i++) {
+        if (rd->mask & (1u << i)) continue;
+        l += rd->rl[i]; r += rd->rr[i];
+        rd->rl[i] = rd->rr[i] = 0;
+    }
+    if (s->ctrl & 1) { l += (s->cd_l * s->cd_vol_l) >> 15; r += (s->cd_r * s->cd_vol_r) >> 15; }
+    l += (s->rev_out_l * rd->rev_gain) >> 15;
+    r += (s->rev_out_r * rd->rev_gain) >> 15;
+    ml = x->main_cur[0]; mr = x->main_cur[1];
+    if (!(s->ctrl & 0x4000) || !(s->ctrl & 0x8000)) ml = mr = 0;
+    f->bed[0] = clamp16((clamp16(l) * ml) >> 15);
+    f->bed[1] = clamp16((clamp16(r) * mr) >> 15);
+    mm = (ml + mr) / 2;
+    for (i = 0; i < 24; i++) if (rd->mask & (1u << i)) f->v[i] = clamp16((f->v[i] * mm) >> 15);
+    rd->w = (rd->w + 1) % rd->cap;
+    if (rd->w == rd->r) rd->r = (rd->r + 1) % rd->cap;
+}
+
 static void generate_sample(psx *p)
 {
     psx_spu *s = &p->spu;
@@ -521,8 +646,8 @@ static void generate_sample(psx *p)
         s->kon_pending = 0;
     }
     for (i = 0; i < 24; i++) {
-        s32 vl, vr;
-        s16 raw = voice_sample(p, i, &vl, &vr);
+        s32 vl, vr, rend;
+        s16 raw = voice_sample(p, i, &vl, &vr, &rend);
         l += vl; r += vr;
         if (x->eon & (1u << i)) { rl += vl; rr += vr; }
         if (i == 1 || i == 3) {
@@ -570,6 +695,7 @@ static void generate_sample(psx *p)
     s->out[s->out_w * 2 + 1] = clamp16(r);
     s->out_w = (s->out_w + 1) % s->out_cap;
     if (s->out_w == s->out_r) s->out_r = (s->out_r + 1) % s->out_cap; /* overrun: drop oldest */
+    if (RND(p)->on) render_finish(p);
 }
 
 static void sync(psx *p)
@@ -596,6 +722,37 @@ u32 spu_pull_audio(psx *p, s16 *out, u32 n)
         out[c * 2 + 1] = s->out[s->out_r * 2 + 1];
         s->out_r = (s->out_r + 1) % s->out_cap;
         c++;
+    }
+    return c;
+}
+
+bool spu_render_config(psx *p, bool on, int interp, int game_reverb_pct)
+{
+    spu_render *rd = RND(p);
+    if (on && !rd->ring) {
+        rd->cap = 44100;
+        rd->ring = (nr_spu_frame *)calloc(rd->cap, sizeof(nr_spu_frame));
+        if (!rd->ring) return false;
+    }
+    rd->on = on;
+    rd->interp = interp;
+    if (game_reverb_pct < 0) game_reverb_pct = 0;
+    if (game_reverb_pct > 200) game_reverb_pct = 200;
+    rd->rev_gain = game_reverb_pct * 32768 / 100;
+    rd->w = rd->r = 0;
+    return true;
+}
+
+void spu_render_mask(psx *p, u32 mask) { RND(p)->mask = mask & 0xFFFFFFu; }
+
+u32 spu_pull_render(psx *p, nr_spu_frame *out, u32 n)
+{
+    spu_render *rd = RND(p);
+    u32 c = 0;
+    if (!rd->on) return 0;
+    while (c < n && rd->r != rd->w) {
+        out[c++] = rd->ring[rd->r];
+        rd->r = (rd->r + 1) % rd->cap;
     }
     return c;
 }

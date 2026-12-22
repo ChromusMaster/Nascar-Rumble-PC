@@ -25,6 +25,8 @@ PROJECT_IMAGES = {
     "docs/images/launcher-general.png": "4c38ba6faa20664bf84ed394568bd2811e923dc9874c26d8e19734cc0d931ba8",
     "docs/images/launcher-graphics.png": "0a45be49c2ecf6ebb0ebfbb604c5bdd59044ea1c39b7e30178207361445522e7",
     "docs/images/launcher-effects.png": "b33ba3cb1048a8b96d44798990240f1ffe1147ac3cebfe43488b5f6cc7eb1619",
+    # synthetic CD made by tests/data/gen_chd_synth.py (no game data)
+    "tests/data/chd_synth.chd": "9cef2e3342c70b23a332eec1e533ab1aa0fa8776370ab00a209359c8b2615311",
 }
 MAX_TEXT = 512 * 1024
 

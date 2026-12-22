@@ -9,6 +9,7 @@
  * dependency; all platform code lives under src/platform. */
 #include "../../app/app.h"
 #include "../../app/audio_sync.h"
+#include "../../app/gamestate.h"
 #include "../../common/paths.h"
 #include "../../common/proc.h"
 #include "../../common/crash.h"
@@ -197,6 +198,15 @@ static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui
     }
     pr.frame = (u32)a->frame;
     pr.pillarbox = a->opt.gfx.widescreen && a->rec && a->rec->display.pillarbox;
+    if (ui->show_telemetry) {
+        int k;
+        for (k = 0; k < 2; k++) {
+            nr_gamestate gs;
+            ui->telemetry[k][0] = 0;
+            if (nr_gamestate_read(a->p, k, &gs)) nr_gamestate_format(&gs, k, ui->telemetry[k], sizeof(ui->telemetry[k]));
+        }
+        if (!ui->telemetry[0][0] && !ui->telemetry[1][0]) nr_strlcpy(ui->telemetry[0], "telemetry: not in a race", sizeof(ui->telemetry[0]));
+    }
     if (nr_ui_render(ui, pr.win_w, pr.win_h, now)) pr.overlay = &ui->cv;
     vb->present(vb, &pr);
 }
@@ -226,6 +236,7 @@ int main(int argc, char **argv)
     nr_config *cfg;
     nr_ui ui;
     nr_audio_sync as;
+    int aout_rate = 44100, aout_ch = 2;
     s16 *abuf = NULL, *rbuf = NULL;
     u64 perf_freq, next_tick, fps_t0, pace_origin, pace_frames;
     u64 flips0 = 0;
@@ -326,11 +337,21 @@ int main(int argc, char **argv)
     nr_path_join(shot_dir, sizeof(shot_dir), nr_data_dir(), "screenshots");
 
     {
-        if (SDL_WasInit(SDL_INIT_AUDIO)) audio = nr_sdl_audio_open();
+        if (a.aout) { aout_rate = nr_audio_out_rate(a.aout); aout_ch = nr_audio_out_channels(a.aout); }
+        if (SDL_WasInit(SDL_INIT_AUDIO)) audio = nr_sdl_audio_open(aout_rate, aout_ch);
+        if (!audio && a.aout) {
+            /* the device refused the processed format: back to the console's output */
+            NR_WARN("audio", "the device cannot play %d Hz with %d channels: the console's stereo output is used", aout_rate, aout_ch);
+            nr_audio_out_destroy(a.aout, &a);
+            a.aout = NULL;
+            aout_rate = 44100;
+            aout_ch = 2;
+            audio = nr_sdl_audio_open(aout_rate, aout_ch);
+        }
         if (!audio) NR_WARN("sdl", "no audio output: %s", SDL_GetError());
         else {
             const char *drv = SDL_GetCurrentAudioDriver();
-            NR_INFO("audio", "output: %s (driver %s, 44100 Hz stereo)", nr_sdl_audio_device_name(audio), drv ? drv : "unknown");
+            NR_INFO("audio", "output: %s (driver %s, %d Hz, %d channels)", nr_sdl_audio_device_name(audio), drv ? drv : "unknown", aout_rate, aout_ch);
             nr_sdl_audio_pause(audio, 0);
         }
     }
@@ -393,7 +414,9 @@ int main(int argc, char **argv)
             case SDL_EVENT_KEY_DOWN: {
                 SDL_Keycode k = NR_SDL_KEY(ev);
                 if (ev.key.repeat) break;
-                if (k == SDLK_F11) {
+                if (k == SDLK_F10) {
+                    ui.show_telemetry = !ui.show_telemetry;
+                } else if (k == SDLK_F11) {
                     nr_sdl_toggle_fullscreen(win);
                 } else if (k == SDLK_F12) {
                     char path[1300];
@@ -472,7 +495,13 @@ int main(int argc, char **argv)
         }
 
         /* audio: resampled by a tiny ratio to follow the device clock */
-        if (audio) {
+        if (audio && a.aout) {
+            /* processed output: its resampler follows the device clock itself */
+            u32 queued = nr_sdl_audio_queued(audio) / (u32)(2 * aout_ch);
+            u32 m = nr_audio_out_pull(a.aout, &a, queued, rbuf, (44100 * 4) / (u32)(2 * aout_ch));
+            spu_pull_audio(a.p, abuf, 44100);   /* the console's own output is not played */
+            if (m) nr_sdl_audio_queue(audio, rbuf, m * 2u * (u32)aout_ch);
+        } else if (audio) {
             u32 n = spu_pull_audio(a.p, abuf, 44100);
             u32 queued = nr_sdl_audio_queued(audio) / 4;
             u32 m = nr_audio_sync_process(&as, abuf, n, queued, rbuf, 44100);
@@ -544,7 +573,7 @@ int main(int argc, char **argv)
         if (a.opt.frames && (int)a.frame >= a.opt.frames) running = false;
     }
     if (a.p && a.p->halted) rc = 3;
-    if (audio) NR_INFO("audio", "audio sync: %llu emulated samples, %llu sent, %llu dropped, final ratio %.4f",
+    if (audio && !a.aout) NR_INFO("audio", "audio sync: %llu emulated samples, %llu sent, %llu dropped, final ratio %.4f",
                        (unsigned long long)as.consumed, (unsigned long long)as.produced, (unsigned long long)as.dropped, as.ratio);
     SDL_free(abuf);
     SDL_free(rbuf);

@@ -100,6 +100,12 @@ bool nr_mkdir(const char *path);
 
 /* Image output (image.c) */
 bool nr_write_png(const char *path, const u32 *rgba, int w, int h);
+/* the same with the alpha channel (top byte) kept */
+bool nr_write_png_rgba(const char *path, const u32 *rgba, int w, int h);
+/* PNG in memory -> malloc'd RGBA (R in the low byte); 8-bit grey, RGB,
+ * palette, grey+alpha and RGBA, not interlaced, up to 8192x8192. NULL if
+ * unsupported or damaged. */
+u32 *nr_read_png(const u8 *data, size_t len, int *w, int *h);
 
 /* Config (config.c): simple INI-like key=value store */
 typedef struct nr_config nr_config;

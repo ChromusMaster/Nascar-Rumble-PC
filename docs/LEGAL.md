@@ -22,8 +22,20 @@ contain no game content; captures of the running game are never committed.
   loaded by any program or script, and `check_package.py` refuses `SCPH*`
   files;
 - saves / memory cards, machine snapshots;
+- textures, sounds or music dumped from the disc (`--dump-assets`) or packs
+  made from them: asset packs shared with others must hold only your own
+  work; CHD images of the disc are disc images too (`.chd` is in
+  `.gitignore`; the only CHD in the repository is synthetic test data);
+- track meshes exported from the disc (`nrtool ctrk-obj`), RAM and
+  scratchpad dumps (`--ram-at`), transform and voice logs (`--gte-log`,
+  `--voice-log`): they are the game's data and stay on your PC;
+- the Steam Audio SDK and `phonon.dll` (Apache-2.0, optional: a build that
+  uses it takes the headers from a folder outside the repository and loads
+  the library at run time);
 - the AMD FidelityFX FSR 1.0 and CAS code and the FidelityFX SDK (FSR 2/3/4; a build
-  that uses them takes them from a folder outside the repository);
+  that uses them takes them from a folder outside the repository; FSR 1.0 and
+  CAS are embedded in the executables of such a build, which then carries
+  AMD's MIT notice, see `THIRD_PARTY_NOTICES.md`);
 - the NVIDIA DLSS SDK or its DLL (proprietary; a build that uses it takes it
   from a folder outside the repository and ships the DLL under NVIDIA's
   licence).

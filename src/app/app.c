@@ -8,6 +8,8 @@
 #include "../render/fsr1.h"
 #include "../render/cas.h"
 #include "../mods/mods.h"
+#include "../mods/assets.h"
+#include "../render/texrep.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,13 +40,14 @@ void nr_options_default(nr_options *o)
     nr_strlcpy(o->renderer, "auto", sizeof(o->renderer));
     nr_gfx_defaults(&o->gfx);
     nr_strlcpy(o->memcard_path[0], "memcard1.mcd", sizeof(o->memcard_path[0]));
+    nr_audio_opts_defaults(&o->audio);
 }
 
 static void usage(void)
 {
     fprintf(stderr,
         "NASCAR Rumble Reimplementation Engine\n"
-        "Usage: nrengine_headless [options] [disc image .cue/.bin/.iso]\n"
+        "Usage: nrengine_headless [options] [disc image .cue/.bin/.iso/.chd]\n"
         "The windowed engine (nrengine) is started by the launcher (nrlauncher), which\n"
         "writes these settings to nrengine.ini. Without an image on the command line\n"
         "game.disc / game.disc_image from nrengine.ini are used, or the gamedata/ folder\n"
@@ -60,6 +63,7 @@ static void usage(void)
         "  --pad2                connect a controller to port 2 (2 players)\n"
         "  --language NAME       translation in mods/Language/NAME (default: original)\n"
         "  --mod LIST            other mods (folders under mods/, comma separated)\n"
+        "  --dump-assets DIR     write the textures and sounds the game uses to DIR (to make a pack)\n"
         "\nVideo (enhancements of the displayed picture only):\n"
         "  --renderer R          auto | opengl | d3d9 | d3d10 | d3d11 | d3d12 | software\n"
         "  --internal-res N      internal resolution 1..8 (1 = console)\n"
@@ -67,7 +71,7 @@ static void usage(void)
         "  --true-color          24-bit colour (no 15-bit quantisation)\n"
         "  --no-dither           turn off the console's dithering\n"
         "  --filter N            texture filtering: 0 none, 1 bilinear 3D, 2 bilinear everything\n"
-        "  --scaling M           integer | nearest | bilinear | sharp | fsr1 (FSR 1.0: prepared, falls back to bilinear)\n"
+        "  --scaling M           integer | nearest | bilinear | sharp | fsr1 (AMD FSR 1.0; bilinear when not available)\n"
         "  --fsr-sharpness S     FSR 1.0 sharpening, 0 (sharpest) .. 2\n"
         "  --postfx M            off | crt | scanlines | vignette | colorgrade | grain | sharpen | cinematic\n"
         "  --tonemap M           off | reinhard | aces | filmic\n"
@@ -75,7 +79,7 @@ static void usage(void)
         "  --widescreen          16:9 picture (narrows the projection the game computes)\n"
         "  --msaa N              multisampling 1, 2, 4, 8 (prepared: no renderer uses it yet)\n"
         "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (prepared)\n"
-        "  --cas S               AMD CAS sharpening 0..1 (0 = off; prepared)\n"
+        "  --cas S               AMD CAS sharpening 0..1 (0 = off)\n"
         "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (prepared: no renderer runs them yet)\n"
         "  --upscale-mode M      native, quality, balanced, performance, ultra_performance\n"
         "  --dlss-model M        cnn or transformer; --frame-gen N: off, 2x, 3x, 4x\n"
@@ -93,6 +97,8 @@ static void usage(void)
         "\nDiagnostics:\n"
         "  --headless            no window/audio\n"
         "  --frames N            stop after N frames\n"
+        "  --telemetry N         (headless) log the player's speed and lap every N frames\n"
+        "  --audio KEY=VALUE     an [audio] setting, e.g. spatial=headphones, raytracing=full, output_rate=48000\n"
         "  --screenshot-every N  save a PNG every N frames (into --screenshot-dir)\n"
         "  --screenshot-at A,B   save a PNG at the given frames\n"
         "  --screenshot-dir DIR  folder for PNGs (default: .)\n"
@@ -103,7 +109,9 @@ static void usage(void)
         "  --wav FILE            (headless) write the SPU audio output to a WAV file\n"
         "  --dump-hle            show the HLE kernel state on exit\n"
         "  --vram-at N           save the whole VRAM (1024x512) as PNG at frame N\n"
-        "  --ram-at A,B          save the 2 MB main RAM to ram_NNNNNN.bin at the given frames\n"
+        "  --ram-at A,B          save the 2 MB main RAM (and scratch_NNNNNN.bin, 1 KB) at the given frames\n"
+        "  --gte-log A,B         write every perspective transform of the given frames to gte_NNNNNN.txt\n"
+        "  --voice-log A,B       write the state of the sounding SPU voices of frames A to B to voices.txt\n"
         "  --save-state-at N:FILE  write a machine snapshot at frame N (local analysis only)\n"
         "  --load-state FILE     start from a snapshot written by --save-state-at\n"
         "  --peek ADDRESS        with --dump-hle: print the 32-bit word at ADDRESS (hex) on exit\n"
@@ -201,7 +209,18 @@ static void apply_config(nr_options *o, const nr_config *c)
     if ((v = nr_config_get(c, "game.gamedata", NULL))) nr_strlcpy(o->gamedata_dir, v, sizeof(o->gamedata_dir));
     if ((v = nr_config_get(c, "game.language", NULL))) nr_strlcpy(o->language, v, sizeof(o->language));
     if ((v = nr_config_get(c, "mods.load", NULL))) nr_strlcpy(o->mods_extra, v, sizeof(o->mods_extra));
+    if ((v = nr_config_get(c, "mods.dump_assets", NULL))) nr_strlcpy(o->dump_assets, v, sizeof(o->dump_assets));
     if ((v = nr_config_get(c, "video.renderer", NULL))) nr_strlcpy(o->renderer, v, sizeof(o->renderer));
+    {
+        static const char *const audio_keys[] = { "output_rate", "channels", "interpolation", "game_reverb", "spatial",
+                                                   "raytracing", "engine", "upmix", "reverb" };
+        for (k = 0; k < NR_ARRAY_COUNT(audio_keys); k++) {
+            char key[64];
+            snprintf(key, sizeof(key), "audio.%s", audio_keys[k]);
+            if ((v = nr_config_get(c, key, NULL)) && !nr_audio_opt_parse(&o->audio, audio_keys[k], v))
+                NR_WARN("config", "audio.%s: unknown value '%s' (kept the default)", audio_keys[k], v);
+        }
+    }
     for (k = 0; k < NR_ARRAY_COUNT(gfx_keys); k++) {
         char key[64];
         snprintf(key, sizeof(key), "video.%s", gfx_keys[k]);
@@ -242,6 +261,14 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         if (strcmp(s, "--config") == 0) { i++; }
         else if (strcmp(s, "--headless") == 0) o->headless = true;
         else if (strcmp(s, "--frames") == 0) { char *v = NEXT(); if (!v) return false; o->frames = atoi(v); }
+        else if (strcmp(s, "--telemetry") == 0) { char *v = NEXT(); if (!v) return false; o->telemetry_every = atoi(v); }
+        else if (strcmp(s, "--audio") == 0) {
+            char *v = NEXT(), key[64], *eq;
+            if (!v || !(eq = strchr(v, '=')) || (size_t)(eq - v) >= sizeof(key)) return false;
+            memcpy(key, v, (size_t)(eq - v));
+            key[eq - v] = 0;
+            if (!nr_audio_opt_parse(&o->audio, key, eq + 1)) { fprintf(stderr, "--audio %s: unknown setting or value\n", v); return false; }
+        }
         else if (strcmp(s, "--screenshot-every") == 0) { char *v = NEXT(); if (!v) return false; o->screenshot_every = atoi(v); }
         else if (strcmp(s, "--screenshot-at") == 0) {
             char *v = NEXT(), *t;
@@ -267,6 +294,15 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
             for (t = v; *t && o->n_ram_at < 64;) { o->ram_at[o->n_ram_at++] = atoi(t); t = strchr(t, ','); if (!t) break; t++; }
         }
         else if (strcmp(s, "--vram-at") == 0) { char *v = NEXT(); if (!v) return false; if (o->n_vram_at < 16) o->vram_at[o->n_vram_at++] = atoi(v); }
+        else if (strcmp(s, "--voice-log") == 0) {
+            char *v = NEXT();
+            if (!v || sscanf(v, "%d,%d", &o->voice_log_from, &o->voice_log_to) != 2) return false;
+        }
+        else if (strcmp(s, "--gte-log") == 0) {
+            char *v = NEXT(), *t;
+            if (!v) return false;
+            for (t = v; *t && o->n_gte_log < 16;) { o->gte_log_at[o->n_gte_log++] = atoi(t); t = strchr(t, ','); if (!t) break; t++; }
+        }
         else if (strcmp(s, "--screenshot-dir") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->screenshot_dir, v, sizeof(o->screenshot_dir)); }
         else if (strcmp(s, "--input-script") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->input_script, v, sizeof(o->input_script)); }
         else if (strcmp(s, "--memcard1") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->memcard_path[0], v, sizeof(o->memcard_path[0])); }
@@ -293,6 +329,7 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--list-discs") == 0) o->list_discs = true;
         else if (strcmp(s, "--language") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->language, v, sizeof(o->language)); }
         else if (strcmp(s, "--mod") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->mods_extra, v, sizeof(o->mods_extra)); }
+        else if (strcmp(s, "--dump-assets") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->dump_assets, v, sizeof(o->dump_assets)); }
         else if (strcmp(s, "--renderer") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->renderer, v, sizeof(o->renderer)); }
         else if (strcmp(s, "--internal-res") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "internal_resolution", v); }
         else if (strcmp(s, "--aa") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "antialiasing", v); }
@@ -430,7 +467,7 @@ bool nr_app_start(nr_app *a)
                              sizeof(a->disc_resolved), how, sizeof(how))) {
             NR_ERR("app", "No NASCAR Rumble (USA) disc image found.");
             NR_ERR("app", "Choose it in the launcher, set game.disc in nrengine.ini,");
-            NR_ERR("app", "or put your own image (.cue/.bin/.iso) in one of these folders:");
+            NR_ERR("app", "or put your own image (.cue/.bin/.iso/.chd) in one of these folders:");
             for (i = 0; i < dl->ndirs; i++) NR_ERR("app", "  %s", dl->dirs[i]);
             for (i = 0; i < dl->n; i++)
                 NR_ERR("app", "  (found but not usable: %s - %s, boot %s)", dl->c[i].name, nr_cand_status_text(dl->c[i].status),
@@ -457,7 +494,10 @@ bool nr_app_start(nr_app *a)
         return false;
     }
 
-    /* mods: replacement files are served by the virtual CD layer */
+    /* mods: replacement files are served by the virtual CD layer; asset
+     * packs (textures, sounds, audio streams) and the asset dump */
+    nr_assets_reset();
+    if (a->opt.dump_assets[0]) nr_assets_set_dump(a->opt.dump_assets);
     a->mods = nr_mods_open(a->opt.language, a->opt.mods_extra, a->disc);
 
     a->p = psx_create();
@@ -465,6 +505,7 @@ bool nr_app_start(nr_app *a)
     a->p->host.user = a;
     a->p->host.read_pad = host_read_pad;
     a->p->host.pad_connected = host_pad_connected;
+    if (nr_assets_sounds_active()) a->p->host.sound_lookup = nr_assets_sound;
     a->pad_connected[0] = true;
     a->pad_connected[1] = a->opt.pad2;
     a->p->trace = a->opt.trace;
@@ -516,7 +557,7 @@ bool nr_app_start(nr_app *a)
         else nr_mods_attach(a->mods, a->p);
     }
     if (a->opt.headless) {
-        if (nr_gfx_needs_hires(&a->opt.gfx)) nr_app_set_gfx(a, &a->opt.gfx);
+        if (nr_gfx_needs_hires(&a->opt.gfx) || nr_texrep_active()) nr_app_set_gfx(a, &a->opt.gfx);
         else apply_gte_enhancements(a, &a->opt.gfx);
     }
     if (a->opt.state_load_path[0] && !nr_app_load_state(a, a->opt.state_load_path)) {
@@ -529,6 +570,7 @@ bool nr_app_start(nr_app *a)
         if (!a->wav) { NR_ERR("app", "cannot create %s", a->opt.wav_path); return false; }
         fwrite(hdr, 1, 44, (FILE *)a->wav);
     }
+    a->aout = nr_audio_out_create(a);
     return true;
 }
 
@@ -604,7 +646,8 @@ void nr_app_enable_recording(nr_app *a, bool on)
 
 void nr_app_set_gfx(nr_app *a, const nr_gfx_settings *s)
 {
-    bool want = nr_gfx_needs_hires(s), sync = false;
+    /* texture packs and the texture dump work on the recorded primitives */
+    bool want = nr_gfx_needs_hires(s) || nr_texrep_active(), sync = false;
     a->opt.gfx = *s;
     if (s->widescreen) a->opt.gfx.aspect = GFX_AR_16_9; /* the 3D is drawn for 16:9 */
     apply_gte_enhancements(a, s);
@@ -685,6 +728,17 @@ static void profile_report(nr_app *a)
         NR_INFO("prof", "  %08X  %6u  %5.1f%%", 0x80000000u | (bi[k] << 2), best[k], 100.0 * best[k] / (total ? total : 1));
 }
 
+/* --gte-log: one line per perspective transform (analysis only) */
+static FILE *g_gte_log;
+static void gte_log_line(const psx_gte *g, const s16 m[3][3], const s16 v[3], const s32 tr[3])
+{
+    u32 sxy = g->data.screen[2];
+    fprintf(g_gte_log, "R %d %d %d %d %d %d %d %d %d T %d %d %d H %u V %d %d %d S %d %d %u\n",
+            m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
+            tr[0], tr[1], tr[2], (unsigned)(g->control.focal & 0xFFFF), v[0], v[1], v[2],
+            (s16)(sxy & 0xFFFF), (s16)(sxy >> 16), (unsigned)(g->data.depth[3] & 0xFFFF));
+}
+
 void nr_app_frame(nr_app *a)
 {
     int i;
@@ -699,10 +753,30 @@ void nr_app_frame(nr_app *a)
         if ((int)a->frame == a->opt.prof_from && !a->p->pcprof) a->p->pcprof = calloc(1, sizeof(psx_profile));
         if ((int)a->frame == a->opt.prof_to && a->p->pcprof) { profile_report(a); free(a->p->pcprof); a->p->pcprof = NULL; }
     }
+    for (i = 0; i < a->opt.n_gte_log; i++) {
+        if ((u64)a->opt.gte_log_at[i] == a->frame + 1) {
+            char path[1200], name[64];
+            snprintf(name, sizeof(name), "gte_%06llu.txt", (unsigned long long)a->frame + 1);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
+            g_gte_log = fopen(path, "w");
+            if (g_gte_log) gte_probe = gte_log_line;
+            else NR_ERR("app", "cannot write %s", path);
+        }
+    }
     psx_run_frame(a->p);
     a->frame++;
+    if (g_gte_log) { gte_probe = NULL; fclose(g_gte_log); g_gte_log = NULL; }
     if (a->swr_active && a->rec) nr_swr_execute(a->swr, a->rec);
-    if (a->wav) {
+    nr_audio_out_frame(a->aout, a);
+    if (a->aout && a->opt.headless) {
+        /* processed output (offline: no device clock to follow) */
+        static s16 pbuf[4096 * 8];
+        u32 n, ch = (u32)nr_audio_out_channels(a->aout);
+        s16 drop[2048 * 2];
+        while (spu_pull_audio(a->p, drop, 2048) > 0) { }
+        n = nr_audio_out_pull(a->aout, a, 0, pbuf, 4096);
+        if (a->wav && n) { fwrite(pbuf, 2 * ch, n, (FILE *)a->wav); a->wav_frames += n; }
+    } else if (a->wav) {
         s16 buf[2048 * 2];
         u32 n;
         while ((n = spu_pull_audio(a->p, buf, 2048)) > 0) {
@@ -734,6 +808,25 @@ void nr_app_frame(nr_app *a)
     if (a->opt.state_save_at > 0 && (u64)a->opt.state_save_at == a->frame) {
         if (nr_app_save_state(a, a->opt.state_save_path)) NR_INFO("app", "snapshot written: %s (frame %llu)", a->opt.state_save_path, (unsigned long long)a->frame);
     }
+    if (a->opt.voice_log_to > 0 && (int)a->frame >= a->opt.voice_log_from && (int)a->frame <= a->opt.voice_log_to) {
+        static FILE *vf;
+        int v;
+        if (!vf) {
+            char path[1200];
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, "voices.txt");
+            vf = fopen(path, "w");
+        }
+        if (vf) {
+            fprintf(vf, "F %llu", (unsigned long long)a->frame);
+            for (v = 0; v < 24; v++) {
+                const psx_spu_voice *sv = &a->p->spu.v[v];
+                if (!sv->adsr_phase) continue;
+                fprintf(vf, " | %d p%u l%d r%d s%05X e%d", v, sv->pitch, sv->vol_l, sv->vol_r, (unsigned)sv->start_addr * 8, (int)sv->adsr_vol);
+            }
+            fputc('\n', vf);
+            if ((int)a->frame == a->opt.voice_log_to) { fclose(vf); vf = NULL; }
+        }
+    }
     for (i = 0; i < a->opt.n_ram_at; i++) {
         if ((u64)a->opt.ram_at[i] == a->frame) {
             char path[1200];
@@ -741,6 +834,9 @@ void nr_app_frame(nr_app *a)
             snprintf(name, sizeof(name), "ram_%06llu.bin", (unsigned long long)a->frame);
             nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
             if (!nr_write_file(path, a->p->ram, PSX_RAM_SIZE)) NR_ERR("app", "cannot write %s", path);
+            snprintf(name, sizeof(name), "scratch_%06llu.bin", (unsigned long long)a->frame);
+            nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
+            if (!nr_write_file(path, a->p->scratch, PSX_SCRATCH_SIZE)) NR_ERR("app", "cannot write %s", path);
         }
     }
     for (i = 0; i < a->opt.n_screenshot_at; i++) {
@@ -755,6 +851,9 @@ void nr_app_frame(nr_app *a)
 
 void nr_app_shutdown(nr_app *a)
 {
+    u32 wav_ch = a->aout ? (u32)nr_audio_out_channels(a->aout) : 2, wav_rate = a->aout ? (u32)nr_audio_out_rate(a->aout) : 44100;
+    nr_audio_out_destroy(a->aout, a);
+    a->aout = NULL;
     if (a->p) {
         NR_INFO("app", "frames=%llu instructions=%llu cycles=%llu CD sectors read=%u GPU primitives=%llu display flips=%llu", (unsigned long long)a->frame,
                 (unsigned long long)a->p->instr_count, (unsigned long long)a->p->cycles, a->p->cd.sectors_read,
@@ -782,10 +881,11 @@ void nr_app_shutdown(nr_app *a)
     }
     if (a->wav) {
         u8 h[44];
-        u32 data = a->wav_frames * 4;
+        u32 ch = wav_ch, rate = wav_rate;
+        u32 data = a->wav_frames * 2 * ch;
         memcpy(h, "RIFF", 4); nr_wr32(h + 4, 36 + data); memcpy(h + 8, "WAVEfmt ", 8);
-        nr_wr32(h + 16, 16); nr_wr16(h + 20, 1); nr_wr16(h + 22, 2); nr_wr32(h + 24, 44100);
-        nr_wr32(h + 28, 44100 * 4); nr_wr16(h + 32, 4); nr_wr16(h + 34, 16);
+        nr_wr32(h + 16, 16); nr_wr16(h + 20, 1); nr_wr16(h + 22, (u16)ch); nr_wr32(h + 24, rate);
+        nr_wr32(h + 28, rate * 2 * ch); nr_wr16(h + 32, (u16)(2 * ch)); nr_wr16(h + 34, 16);
         memcpy(h + 36, "data", 4); nr_wr32(h + 40, data);
         fseek((FILE *)a->wav, 0, SEEK_SET);
         fwrite(h, 1, 44, (FILE *)a->wav);
@@ -795,6 +895,7 @@ void nr_app_shutdown(nr_app *a)
     nr_swr_free(a->swr);
     nr_rlist_free(a->rec);
     nr_mods_close(a->mods);
+    nr_assets_reset();
     if (a->pgxp && a->pgxp->widescreen)
         NR_INFO("render", "widescreen: %llu 3D frames, %llu 2D frames shown at 4:3, %llu HUD primitives and %llu billboards narrowed",
                 (unsigned long long)a->pgxp->ws_frames_3d, (unsigned long long)a->pgxp->ws_frames_2d,

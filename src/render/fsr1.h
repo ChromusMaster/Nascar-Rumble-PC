@@ -1,5 +1,4 @@
-/* AMD FidelityFX Super Resolution 1.0 as a window scaling filter
- * (preparation).
+/* AMD FidelityFX Super Resolution 1.0 as a window scaling filter.
  *
  * FSR 1.0 is a spatial upscaler: EASU (edge-adaptive upsampling) followed by
  * RCAS (sharpening). It needs no motion vectors or depth and runs on any GPU
@@ -7,15 +6,14 @@
  * bilinear/sharp scaling that takes the picture from the internal resolution
  * (320x240 x N) to the window: it never changes what is drawn.
  *
- * What exists today: the settings, the renderer rules, the sharpness range and
- * the cases where FSR applies. No renderer runs the FSR shaders yet
- * (nr_fsr1_backend_available() is false), so the engine logs the setting and
- * uses `scaling` (bilinear by default) instead.
- *
  * Renderers: OpenGL 3.3 and Direct3D 10/11/12 ("auto" selects one of them).
  * Direct3D 9 (Shader Model 3) and the software renderer are not offered.
  * The AMD reference code (ffx_fsr1.h + ffx_a.h, MIT) stays outside the
- * repository: -DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>. */
+ * repository and is embedded by builds configured with -DNR_FSR=ON
+ * -DNR_FSR_SDK_DIR=<folder>; other builds log the setting and use `scaling`
+ * (bilinear by default) instead, which is also the filter whenever FSR does
+ * not apply (the window area is not larger than the picture) or a renderer
+ * cannot compile its shaders. The passes are described in ffx.h. */
 #ifndef NR_FSR1_H
 #define NR_FSR1_H
 

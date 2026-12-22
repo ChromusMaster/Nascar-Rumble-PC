@@ -137,6 +137,11 @@ void nr_register_race_paths(psx *p);
 void nr_register_geometry_trials(psx *p);
 void nr_native_register_all(psx *p);
 void nr_pace_register(psx *p, int step_ticks);
+/* Widescreen: widen the game's horizontal view tests while gte.ws_num != 0.
+ * nr_widescreen_lens changes one lens (shifts s0, s1 and the sphere margin)
+ * for a view num/den as wide in X; false when it cannot be widened. */
+void nr_widescreen_register(psx *p);
+bool nr_widescreen_lens(u8 shift[2], u16 *margin, s32 num, s32 den);
 void nr_native_state_loaded(void);
 void nr_pace_state_loaded(void);
 int nr_physics_step_parse(const char *v);

@@ -40,7 +40,7 @@ widescreen). The implementation is this engine's own.
 | `brightness`, `contrast`, `saturation`, `gamma` | −1..1, 0.5..1.5, 0..2, 0.5..2 | picture adjustment |
 | `vsync` | 0/1 | vertical sync |
 | `pgxp` | 0/1 | **experimental**: sub-pixel vertex precision and perspective-correct textures |
-| `widescreen` | 0/1 | **experimental**: 16:9 projection |
+| `widescreen` | 0/1 | **experimental**: 16:9 projection, with the game's view tests widened to match |
 | `fps` | `original`, 20, 30, 60 | see "Frame rate" |
 | `show_fps` | 0/1 | shows the game and display frame rates in a corner |
 
@@ -199,9 +199,26 @@ Known limitations of the enhanced renderers:
   about 111 000 conflicting and 17 500 stale entries;
 - PGXP: when a vertex is not found in the precision cache the polygon uses the
   console's integer position (no cracks) and no perspective;
-- widescreen compresses the GTE's horizontal projection. The game still culls
-  objects with its 4:3 field of view, so objects can pop in at the edges. It
-  changes what the game computes (do not use it for fidelity tests).
+- widescreen compresses the GTE's horizontal projection by 3/4 around the
+  screen centre and widens the game's own horizontal view tests to match
+  (`src/native/widescreen.c`). The camera setup (`80016A50`) copies two
+  shift values and a sphere margin from the active lens to `800AFA30`; the
+  object and terrain-sector sphere tests read them there and the terrain
+  vertex outcodes read the scratchpad copy. An observer replaces them, while
+  widescreen is on, with those of a view at least 4/3 wider. The test can
+  only multiply by a sum of two powers of two, so the race camera keeps
+  everything up to about 20 pixels past the left and right edges, where the
+  GPU clips it. Before this change terrain and objects at the edges were
+  dropped (holes showing the sky backdrop, most visible near the camera).
+  Measured on ten race moments of the single-player script, compared at the
+  same game state: 29.5 % of the pixels in the outer eighths of the picture
+  changed (the holes filled), and a test 4.5 times as wide as the 4:3 view
+  changed none of them, so no horizontal view test drops anything visible
+  any more; about 1 % more GPU primitives are drawn per frame (scripted
+  split screen: the holes fill the same way). Native routines read the same
+  values (identical frames with `--native-trials`). It still changes what
+  the game computes (do not use it for fidelity tests): the extra drawing
+  time changes the pace, so a scripted race diverges from the 4:3 run.
 
 ## Anti-aliasing: SSAA and MSAA
 

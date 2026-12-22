@@ -58,6 +58,7 @@ replaced without touching the core.
 | `src/psx/psx.c` | event scheduler, interrupt controller, frame loop, machine snapshots (every index validated on load) |
 | `src/native/native.c` | registry of SLUS-01068 native routines |
 | `src/native/pace.c` | steady physics step (two observers in the game's frame-timing routine) |
+| `src/native/widescreen.c` | widescreen view tests (one observer in the game's camera setup) |
 | `src/native/race.c`, `game_geometry.c`, `geometry_paths.c` | native race routines (`engine.native_trials`) |
 | `src/native/step.c`, `step_ranges.c` | instruction-level models: continue declined native calls in C, decoded at run time from the user's disc |
 | `src/formats` | decoders of the game's formats, used by native routines and `nrtool` |
@@ -175,7 +176,8 @@ emulated GPU ──► console VRAM 1024×512 (what the game reads; always the s
 
 The side channel only reads what the emulated GPU already decided to draw;
 nothing flows back into the machine. Documented exceptions: widescreen
-(changes the GTE projection), 60 fps mode (faster CPU, instant GPU), the
-steady physics step (on by default; `engine.physics_step = original` turns it
-off) and the diagnostic options `--gpu-instant`, `--no-native`. Language mods
+(changes the GTE projection and the game's horizontal view tests), 60 fps
+mode (faster CPU, instant GPU), the steady physics step (on by default;
+`engine.physics_step = original` turns it off) and the diagnostic options
+`--gpu-instant`, `--no-native`. Language mods
 change texts in memory and files served by the virtual CD — never the image.

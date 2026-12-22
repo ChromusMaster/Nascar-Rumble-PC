@@ -577,6 +577,8 @@ static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
         a->p->gte.ws_den = s->widescreen ? 4 : 1;
         NR_INFO("render", "widescreen %s (experimental enhancement: changes the projection computed by the game)", s->widescreen ? "enabled" : "disabled");
     }
+    /* The game's view tests follow the wider view (src/native/widescreen.c). */
+    if (s->widescreen && a->report.exe_sha1_match) nr_widescreen_register(a->p);
 }
 
 void nr_app_enable_recording(nr_app *a, bool on)

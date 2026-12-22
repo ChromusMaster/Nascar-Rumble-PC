@@ -95,7 +95,7 @@ DecodeBS (MDEC decoder) @ 8009905C calls=498 declined=0 verified_ok=498 mismatch
 
 ### Verification result (race, 2026-12-18)
 
-Run at `dc12d5a` with `--verify-natives`, the original physics step and the
+Run at `bae2aa6` with `--verify-natives`, the original physics step and the
 single-player race script for 5 600 frames. A temporary local print, not
 kept in the code, logged each call:
 

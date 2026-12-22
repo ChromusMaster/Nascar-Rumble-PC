@@ -52,6 +52,13 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   already in `step_ranges.c`, unchanged). With `--native-trials` the
   5 600-frame race gives byte-identical frames and the same speed (12.3 s
   against 12.4 s).
+- Repository history rewritten (2026-12-22, with the user's approval):
+  `src/native/geometry_paths.c` and `src/native/race.c` are replaced in
+  every past commit by a stub that keeps the build working (the routines
+  run through the instruction models where they exist). Every commit since
+  2026-12-16 has a new hash; the hashes cited in these documents were
+  updated (`eca2133` became `89266c5`, `daf7a15` became `6860830`). Tags are
+  unchanged.
 - `src/native/race.c` removed for the same reason: 23 routines (terrain
   edges and sides, CD-ROM command and status, pad and serial I/O, text
   lookup, sprite packets, dithering, disc transfer, ...) written as blocks
@@ -82,7 +89,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   measurements, test results and CI status; validation notes no longer name
   the test machine's graphics card.
 
-## Merged (branch `claude-fixes-5`, `eca2133`)
+## Merged (branch `claude-fixes-5`, `89266c5`)
 
 - Exact event dispatch: an event scheduled during a CPU slice now ends the
   slice, so every event is dispatched right after the instruction that
@@ -113,10 +120,10 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   idle state-1 wait and `WaitForCounter` models the load that crosses an
   event.
 - Documentation refreshed after the `claude-fixes-4` merge: test results at
-  `daf7a15`, the one-lap race and player test build validation, the x1 CPU
+  `6860830`, the one-lap race and player test build validation, the x1 CPU
   rule for the native race routines and the game test duration.
 
-## Merged (branch `claude-fixes-4`, `daf7a15`)
+## Merged (branch `claude-fixes-4`, `6860830`)
 
 - Game data tests now run the two split-screen scripts and check their
   frame 5,600 VRAM CRCs against new golden values
@@ -137,7 +144,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   the CPU at x1, the original fps and GPU timing, and keeps those routines
   on. With a 4x CPU they declined 97.8% of calls (9.5% at x1).
 
-## Merged (native race diagnostics, GPT-Astra-Features, `378f632`)
+## Merged (native race diagnostics, GPT-Astra-Features, `190db77`)
 
 - Added headless trials for geometry, lighting, terrain, video, timers,
   controller transfers and CD commands. The playable defaults stay unchanged.

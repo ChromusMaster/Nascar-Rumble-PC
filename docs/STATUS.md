@@ -17,7 +17,7 @@ image of 111 075 sectors, executable SHA-1
 
 ## Native race checkpoint
 
-### Event horizon (2026-12-21, merged as `eca2133`)
+### Event horizon (2026-12-21, merged as `89266c5`)
 
 Same scripts, measured after the [event horizon](NATIVE.md#event-horizon-2026-12-21):
 events are dispatched right after the instruction that reaches them, and
@@ -36,7 +36,7 @@ refusals down from 9.66% to 1.22%. The run without overrides also ends on
 and RAM stay identical at six points; trials interpret 902,612,660
 instructions instead of 3,897,377,486 and refuse 1.06% of calls.
 
-### Zero refusals: instruction-level models (2026-12-21, merged as `eca2133`)
+### Zero refusals: instruction-level models (2026-12-21, merged as `89266c5`)
 
 The [instruction-level models](NATIVE.md#instruction-level-models-passo-2026-12-21)
 continue in C every call a routine-level native declines. Same scripts:
@@ -54,7 +54,7 @@ points, 817,035,585 interpreted instructions instead of 3,897,377,486
 
 ### Before the event horizon
 
-Measured on 2026-12-17 with the work recorded in `8659652`, before the
+Measured on 2026-12-17 with the work recorded in `a34f8af`, before the
 subsequent main-branch fixes. The 5,600 frames include boot, menus and the
 start of racing. Both the stock and trial paths reproduced VRAM checksums
 `9B2E1255` at frame 400 and `50A0F62F` at frame 5,600.
@@ -114,13 +114,13 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
-### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `eca2133`)
+### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `89266c5`)
 
 | Item | How it was validated |
 |---|---|
 | Tests | GCC 16.2 Debug with warnings as errors: `nrtests` 920 ok without the disc and 12,462 ok with `NR_TEST_GEOMETRY=1`, zero failures; MSVC Debug builds without warnings, CTest 6/6 |
 | Instruction-level models | `nr_step_check`: 18,753 covered instructions, zero mismatches against the interpreter; zero refused native calls in all three scripts and over the one-lap race |
-| CI | Security and regression and CodeQL green on `main` at `eca2133` |
+| CI | Security and regression and CodeQL green on `main` at `89266c5` |
 | Golden values | changed by the exact event dispatch: `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2` (`boot400` unchanged). Stock, trial and no-override runs agree on the single-player value |
 | One-lap race to the results | frames and RAM identical with and without the native routines at frames 5,200 to 14,450 |
 
@@ -130,7 +130,7 @@ every track and car, options, help screens and credits, saving/loading a
 championship. These paths use the same core and did not trigger missing
 features, but they were not walked through systematically.
 
-### Validated on the branch `claude-fixes-4` (2026-12-19, merged as `daf7a15`)
+### Validated on the branch `claude-fixes-4` (2026-12-19, merged as `6860830`)
 
 | Item | How it was validated |
 |---|---|

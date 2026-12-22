@@ -3729,9 +3729,11 @@ void nr_register_geometry_trials(psx *p)
             psx_override_add(p, 0x800636d4u, project_sector, "SectorSimpleLoop", false);
         }
     }
-    /* ObjectVisibility (8003B8C4), ObjectDispatch (80038208), ObjectEffects
-     * (80039E80), SubdivideFace (80062970) and SectorFaces (80062DE0) run
-     * through the instruction models (step_ranges.c), decoded from the
+    /* ObjectVisibility, ObjectDispatch, ObjectEffects, SubdivideFace,
+     * SectorFaces and the race paths (terrain edges and sides, CD-ROM
+     * command and status, pad and serial I/O, text lookup, sprite packets,
+     * dithering, disc transfer, ...) run through the instruction models
+     * (step_ranges.c, scripts/gen_steps.py MODEL_ONLY), decoded from the
      * user's disc: the repository holds no translation of them. */
     if (nr_crc32(0, psx_ram_ptr(p, 0x8001a3a8u), 20) == 0xde1dee0au)
         psx_override_add(p, 0x8001a3a8u, wait_for_flag, "WaitForFlag", false);
@@ -3756,6 +3758,5 @@ void nr_register_geometry_trials(psx *p)
         psx_override_add(p, 0x800a0990u, video_timer, "VideoTimer", false);
         if (p->novr > before) p->ovr[before].watch = PSX_EV_ALL; /* GPU status and line-clocked timer 1 */
     }
-    nr_register_race_paths(p);
     nr_register_steps(p);
 }

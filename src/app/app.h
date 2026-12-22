@@ -132,7 +132,6 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *value);
 #ifndef NR_NATIVE_BS_CYCLES_PER_HALFWORD
 #define NR_NATIVE_BS_CYCLES_PER_HALFWORD 33
 #endif
-void nr_register_race_paths(psx *p);
 void nr_register_geometry_trials(psx *p);
 void nr_native_register_all(psx *p);
 void nr_pace_register(psx *p, int step_ticks);

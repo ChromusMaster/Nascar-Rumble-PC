@@ -125,23 +125,11 @@ void audit_decline(psx *p, const psx_override *o, u64 until)
     refusal *e = malloc(sizeof(*e));
     if (!e) { failed = true; return; }
     u32 ra = p->cpu.r[31], sp = p->cpu.r[29];
-    /* Internal calls replace the live link. Recover the saved outer link. */
-    if (p->cpu.pc > 0x8009ab20u && p->cpu.pc <= 0x8009ad80u &&
-        (sp & 0x1fffffffu) <= PSX_RAM_SIZE - 40 && !(sp & 3))
-        ra = psx_ram_r32(p, sp + 32);
     u32 saved = 0;
     if (p->cpu.pc == 0x80015c0cu || p->cpu.pc == 0x80015c80u ||
         p->cpu.pc == 0x80015f10u) saved = 36;
     u32 pc = p->cpu.pc;
-    if (pc == 0x8004483cu) saved = 32;
-    if (pc == 0x80058ac0u || pc == 0x80058bc4u || pc == 0x800584d0u ||
-        pc == 0x800584d8u || pc == 0x80059510u) saved = 220;
-    if (pc == 0x8001ca10u || pc == 0x800a3f74u) saved = 24;
-    if (pc == 0x80098a80u) saved = 28;
-    if (pc == 0x80065b18u || pc == 0x80065b84u) saved = 124;
-    if (pc == 0x8009e5e4u) saved = 40;
     if (pc == 0x80090e1cu) saved = 40;
-    if (pc > 0x8009eca4u && pc < 0x8009f080u && !strcmp(o->name,"CdCommand")) saved = 52;
     if (saved && !(sp & 3) && psx_ram_ptr(p, sp + saved))
         ra = psx_ram_r32(p, sp + saved);
     u32 key = (ra >> 2) & 65535;

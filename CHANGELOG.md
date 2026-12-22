@@ -52,6 +52,15 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   already in `step_ranges.c`, unchanged). With `--native-trials` the
   5 600-frame race gives byte-identical frames and the same speed (12.3 s
   against 12.4 s).
+- `src/native/race.c` removed for the same reason: 23 routines (terrain
+  edges and sides, CD-ROM command and status, pad and serial I/O, text
+  lookup, sprite packets, dithering, disc transfer, ...) written as blocks
+  indexed by game address. They run through the instruction-level models
+  (`MODEL_ONLY` in `scripts/gen_steps.py`; `step_ranges.c` unchanged).
+  Frames are byte-identical in the single-player and two-player races;
+  `--native-trials` is about 8 % slower (13.2 s against 12.2 s for the
+  5 600-frame race), mostly because the models run the wait loops that
+  race.c skipped to the next event.
 - Widescreen: no more missing terrain or objects at the left and right edges.
   The game tested points against its own 4:3 view before projecting them,
   so everything only inside the wider view was dropped. An observer in the

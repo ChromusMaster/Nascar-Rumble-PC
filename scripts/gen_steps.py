@@ -3,7 +3,8 @@
 instruction-level models cover (see src/native/step.h).
 
 Coverage: every routine range registered by the native race code
-(game_geometry.c, race.c, geometry_paths.c) plus the functions they call,
+(game_geometry.c, race.c), the routines that only the models run
+(MODEL_ONLY) plus the functions they call,
 transitively, within the executable's code. The file holds only addresses
 and CRC32 values; the engine decodes the instructions from the user's own
 disc at run time.
@@ -20,6 +21,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (0x80010000, 0x800AF800)  # the executable's code
+# Routines run only by the instruction models: (address, bytes).
+# ObjectVisibility, ObjectDispatch, ObjectEffects, SubdivideFace, SectorFaces.
+MODEL_ONLY = [(0x8003B8C4, 1180), (0x80038208, 1480), (0x80039E80, 2644),
+              (0x80062970, 1136), (0x80062DE0, 1180)]
 
 
 def routine_ranges():
@@ -34,11 +39,7 @@ def routine_ranges():
     race = (ROOT / "src/native/race.c").read_text(encoding="utf-8")
     out += [(0x80000000 | int(a, 16), int(n)) for a, n in
             re.findall(r'\{0x([0-9a-f]+),(\d+),0x[0-9a-f]+,"[^"]+"', race)]
-    paths = (ROOT / "src/native/geometry_paths.c").read_text(encoding="utf-8")
-    paths = paths[paths.index("void nr_register_geometry_paths"):]
-    for m in re.finditer(r'static const u32 sites\[\] = \{\s*0x([0-9a-f]+)u?[^}]*\};.*?'
-                         r'crc32\(0, psx_ram_ptr\(p, sites\[0\]\), (\d+)\)', paths, re.S):
-        out.append((int(m.group(1), 16), int(m.group(2))))
+    out += MODEL_ONLY
     return [(a, a + n) for a, n in out]
 
 

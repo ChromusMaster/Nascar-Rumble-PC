@@ -999,7 +999,7 @@ static void check_native_progress(const psx *p, const native_progress *limit)
                 limit->name);
 }
 
-enum { GEOMETRY_TRIAL_COUNT = 271 }; /* Includes native continuations. */
+enum { GEOMETRY_TRIAL_COUNT = 180 }; /* Includes native continuations. */
 
 static bool camera_case(u32 addr)
 {
@@ -1010,11 +1010,9 @@ static bool geometry_case(u32 addr)
 {
     if (camera_case(addr)) return true;
     switch (addr) {
-    case 0x800382f0u:
     case 0x800a4948u: case 0x800a4958u: case 0x800a49d0u: case 0x80018448u:
     case 0x800151e4u: case 0x8003b7dcu: case 0x80063af4u: case 0x80018ef0u:
-    case 0x80063c08u: case 0x80015b74u: case 0x800395e4u: case 0x80038208u:
-    case 0x8003b8c4u: case 0x80039e80u: case 0x80062970u: case 0x80062de0u:
+    case 0x80063c08u: case 0x80015b74u: case 0x800395e4u:
         return true;
     default: return false;
     }
@@ -1074,17 +1072,6 @@ static void prepare_geometry_case(psx *p, u32 address)
     case 0x80015b74u:
         psx_ram_w32(p, base, base + 256);
         psx_ram_w32(p, base + 292, base + 512);
-        break;
-    case 0x80062970u:
-        r[7] = base + 1536;
-        break;
-    case 0x800382f0u:
-        r[17] = base;
-        r[18] = base + 256;
-        break;
-    case 0x80062de0u: case 0x80038208u: case 0x80039e80u:
-        r[6] = r[7] = 0;
-        psx_ram_w32(p, base, 0);
         break;
     case 0x8001006cu: case 0x8001010cu: case 0x80016784u: case 0x80048490u:
         r[6] = 2;
@@ -1807,7 +1794,7 @@ static void test_data(bool update_golden)
                 /* These paths have direct tests outside the scripted race. */
                 CHECK(o->declined <= o->calls);
                 /* Continuations may arrive only when the next event is too close. */
-                if (o->addr != 0x800382f0u && (o->calls ||
+                if ((o->calls ||
                     ((index < 65 || geometry_case(o->addr)) && !local && !object &&
                      o->addr != 0x800103e4u && o->addr != 0x80048604u &&
                     o->addr != 0x80018f2cu /* inside Ribbon, which now runs through it */))) {
@@ -2049,9 +2036,6 @@ static void test_pgxp_frame(void)
  * test, and only while the GTE narrows the projection. */
 static void test_widescreen_view(void)
 {
-    static const u32 code[][2] = {
-        {0x80016A88u, 0x2470FA30u}, {0x80016A94u, 0xA464FA30u}, {0x80016A98u, 0xA602000Cu},
-        {0x80016B54u, 0x92040004u}, {0x80016B6Cu, 0x8E030000u}, {0x80016B7Cu, 0xAC430000u}};
     const u32 view = 0x800AFA30u;
     u8 s[2];
     u16 m;
@@ -2082,9 +2066,8 @@ static void test_widescreen_view(void)
     if (!p) { CHECK(p != NULL); return; }
     nr_widescreen_register(p);
     CHECK_EQ(p->novr, 0);
-    for (i = 0; i < sizeof(code) / sizeof(code[0]); i++) psx_ram_w32(p, code[i][0], code[i][1]);
-    nr_widescreen_register(p);
-    nr_widescreen_register(p);
+    nr_widescreen_register_unchecked(p);
+    nr_widescreen_register_unchecked(p);
     CHECK_EQ(p->novr, 1);
     psx_ram_w8(p, view, 3); psx_ram_w8(p, view + 1, 0); psx_ram_w8(p, view + 2, 3); psx_ram_w8(p, view + 3, 2);
     psx_ram_w16(p, view + 12, 12); psx_ram_w16(p, view + 14, 14);

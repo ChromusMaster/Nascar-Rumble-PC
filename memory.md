@@ -132,7 +132,14 @@ seems to need one, stop and ask the user.
   the existing style of each file.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
   state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, …) and `CHANGELOG.md`.
-- **Known limits:** see `docs/STATUS.md` ("Known differences").
+- **Known limits:** see `docs/STATUS.md` ("Known differences"). A possible
+  serious bug in `--verify-natives` (stall from a frame-5000 snapshot) is
+  recorded as item 00 of "Pending"; it is to be investigated later.
+- **MSVC `LNK1235` (corrupt COFF symbol table in `nrcore.lib`):** seen twice
+  after incremental builds, cause unknown. If it happens again, keep a copy
+  of the broken lib and inspect it (`lib /list`, `dumpbin /headers`) to find
+  the bad member before changing the build; deleting
+  `build-msvc/Debug/nrcore.lib` and building again works around it.
 - **Prepared, not active features:** DLSS, FSR 1/2/3/4, MSAA, anisotropic
   filtering and CAS have settings, GPU detection (`src/render/gpucaps.c`) and
   launcher rows, but no renderer runs them; their SDKs stay outside the
@@ -209,3 +216,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-21 — Claude (main) — refreshed the checkpoint after the claude-fixes-5 merge (eca2133).
 - 2026-12-21 — Claude (claude-fixes-6) — set the version to 0.0.5-alpha.
 - 2026-12-22 — Claude (claude-fixes-6) — PGXP and widescreen complete (cache, CPU tracking, frame sorting, view tests).
+- 2026-12-22 — Claude (claude-fixes-6) — signatures are CRC32 only; geometry_paths.c removed (models run those routines); verify-natives bug and LNK1235 procedure recorded.

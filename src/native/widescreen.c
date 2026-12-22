@@ -34,8 +34,8 @@
  * gives A = 6: the game now keeps everything up to 20 pixels past the
  * widened screen edges, where the GPU's drawing area clips it.
  *
- *   80016B54  lbu a0,4(s0)   s0 = 800AFA30; the lens values are final and
- *                            are about to be copied to the scratchpad
+ *   80016B54  the lens values at 800AFA30 are final and about to be
+ *             copied to the scratchpad
  *
  * No game code or lens data is modified: the camera setup rewrites the
  * values from the lens for every view, so turning widescreen off restores
@@ -96,18 +96,20 @@ static bool hook_view(psx *p, u64 *cycles)
     return false;
 }
 
-void nr_widescreen_register(psx *p)
+void nr_widescreen_register_unchecked(psx *p)
 {
     int i;
     for (i = 0; i < p->novr; ++i)
         if (p->ovr[i].fn == hook_view) return;
-    /* addiu s0,v1,-1488; sh a0,-1488(v1); sh v0,12(s0); lbu a0,4(s0);
-     * lw v1,0(s0); sw v1,0(v0) */
-    if (psx_ram_r32(p, 0x80016A88u) != 0x2470FA30u || psx_ram_r32(p, 0x80016A94u) != 0xA464FA30u ||
-        psx_ram_r32(p, 0x80016A98u) != 0xA602000Cu || psx_ram_r32(p, WS_HOOK) != 0x92040004u ||
-        psx_ram_r32(p, 0x80016B6Cu) != 0x8E030000u || psx_ram_r32(p, 0x80016B7Cu) != 0xAC430000u) {
+    psx_override_add(p, WS_HOOK, hook_view, "Camera view (widescreen field of view)", true);
+}
+
+void nr_widescreen_register(psx *p)
+{
+    /* the camera setup from the copy to 800AFA30 to the scratchpad copy */
+    if (!psx_code_matches(p, 0x80016A88u, 0xF8u, 0x34937CF1u)) {
         NR_WARN("render", "original code does not match the reference executable; widescreen keeps the 4:3 view tests");
         return;
     }
-    psx_override_add(p, WS_HOOK, hook_view, "Camera view (widescreen field of view)", true);
+    nr_widescreen_register_unchecked(p);
 }

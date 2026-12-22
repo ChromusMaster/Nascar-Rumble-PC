@@ -23,6 +23,13 @@ u8 *psx_ram_ptr(psx *p, u32 addr)
 }
 
 u32 psx_ram_r32(psx *p, u32 addr) { u8 *m = psx_ram_ptr(p, addr); return m ? nr_rd32(m) : 0; }
+
+bool psx_code_matches(psx *p, u32 addr, u32 len, u32 crc)
+{
+    u32 ph = phys_of(addr);
+    if (ph >= 0x00800000u || (ph & (PSX_RAM_SIZE - 1)) + len > PSX_RAM_SIZE) return false;
+    return nr_crc32(0, p->ram + (ph & (PSX_RAM_SIZE - 1)), len) == crc;
+}
 void psx_ram_w32(psx *p, u32 addr, u32 v) { u8 *m = psx_ram_ptr(p, addr); if (m) nr_wr32(m, v); }
 u16 psx_ram_r16(psx *p, u32 addr) { u8 *m = psx_ram_ptr(p, addr); return m ? nr_rd16(m) : 0; }
 void psx_ram_w16(psx *p, u32 addr, u16 v) { u8 *m = psx_ram_ptr(p, addr); if (m) nr_wr16(m, v); }

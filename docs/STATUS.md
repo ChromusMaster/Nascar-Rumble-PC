@@ -346,6 +346,15 @@ exit). None of these was triggered by the game in the tests.
 
 ## 5. Pending (next steps)
 
+00. **Possible serious bug (2026-12-22, not investigated yet):**
+   `--verify-natives` with the native trials, started from a snapshot of
+   frame 5000 of the single-player script, stops progressing after the
+   warning `read past the end of the disc` (`src/psx/cdrom.c`), with or
+   without widescreen. Before that it reports 9 mismatches, all in device
+   routines (PadStart, SerialTimeout, VideoTimer), none in geometry.
+   Unconfirmed hypothesis: verification runs both the native and the
+   original routine, so device side effects (CD reads, timers) may happen
+   twice. Reproduce first, then decide the fix.
 0. Run a crash on Linux; test Direct3D device loss on real hardware.
 0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
    rows exist; the renderer integration (SDKs, depth and motion vectors,

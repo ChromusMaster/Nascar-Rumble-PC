@@ -129,16 +129,10 @@ void audit_decline(psx *p, const psx_override *o, u64 until)
     if (p->cpu.pc > 0x8009ab20u && p->cpu.pc <= 0x8009ad80u &&
         (sp & 0x1fffffffu) <= PSX_RAM_SIZE - 40 && !(sp & 3))
         ra = psx_ram_r32(p, sp + 32);
-    /* Geometry paths reuse the link register as a packet pointer.
-     * The two epilogues restore it from distinct stack layouts. */
     u32 saved = 0;
-    if ((p->cpu.pc > 0x80062de0u && p->cpu.pc < 0x8006327cu)) saved = 56;
     if (p->cpu.pc == 0x80015c0cu || p->cpu.pc == 0x80015c80u ||
         p->cpu.pc == 0x80015f10u) saved = 36;
     u32 pc = p->cpu.pc;
-    if (pc > 0x8003b8c4u && pc <= 0x8003bd30u) saved = 164;
-    if (pc > 0x80039e80u && pc < 0x8003b000u && !strcmp(o->name,"ObjectEffects")) saved = 164;
-    if (pc > 0x80038208u && pc <= 0x80038780u) saved = 172;
     if (pc == 0x8004483cu) saved = 32;
     if (pc == 0x80058ac0u || pc == 0x80058bc4u || pc == 0x800584d0u ||
         pc == 0x800584d8u || pc == 0x80059510u) saved = 220;

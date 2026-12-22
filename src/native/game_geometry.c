@@ -3729,7 +3729,10 @@ void nr_register_geometry_trials(psx *p)
             psx_override_add(p, 0x800636d4u, project_sector, "SectorSimpleLoop", false);
         }
     }
-    nr_register_geometry_paths(p);
+    /* ObjectVisibility (8003B8C4), ObjectDispatch (80038208), ObjectEffects
+     * (80039E80), SubdivideFace (80062970) and SectorFaces (80062DE0) run
+     * through the instruction models (step_ranges.c), decoded from the
+     * user's disc: the repository holds no translation of them. */
     if (nr_crc32(0, psx_ram_ptr(p, 0x8001a3a8u), 20) == 0xde1dee0au)
         psx_override_add(p, 0x8001a3a8u, wait_for_flag, "WaitForFlag", false);
     if (nr_crc32(0, psx_ram_ptr(p, 0x800a0b30u), 96) == 0xb3d9fb3eu)

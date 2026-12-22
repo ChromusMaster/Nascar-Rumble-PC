@@ -436,6 +436,10 @@ void bus_write16(psx *p, u32 addr, u16 v);
 void bus_write8(psx *p, u32 addr, u8 v);
 /* Direct RAM helpers for HLE code (KUSEG/KSEG0/KSEG1 addresses). */
 u8 *psx_ram_ptr(psx *p, u32 addr);   /* NULL if not RAM */
+/* True when the len bytes of main RAM at addr have this CRC32: the check
+ * that the code is the expected one before a routine is replaced or
+ * observed (only the CRC is kept, never the code). */
+bool psx_code_matches(psx *p, u32 addr, u32 len, u32 crc);
 u32 psx_ram_r32(psx *p, u32 addr);
 void psx_ram_w32(psx *p, u32 addr, u32 v);
 u16 psx_ram_r16(psx *p, u32 addr);

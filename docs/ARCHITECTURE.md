@@ -59,7 +59,7 @@ replaced without touching the core.
 | `src/native/native.c` | registry of SLUS-01068 native routines |
 | `src/native/pace.c` | steady physics step (two observers in the game's frame-timing routine) |
 | `src/native/widescreen.c` | widescreen view tests (one observer in the game's camera setup) |
-| `src/native/race.c`, `game_geometry.c`, `geometry_paths.c` | native race routines (`engine.native_trials`) |
+| `src/native/race.c`, `game_geometry.c` | native race routines (`engine.native_trials`) |
 | `src/native/step.c`, `step_ranges.c` | instruction-level models: continue declined native calls in C, decoded at run time from the user's disc |
 | `src/formats` | decoders of the game's formats, used by native routines and `nrtool` |
 | `src/app` | integration: options, identification, loading, captures, WAV audio, audio rate control |

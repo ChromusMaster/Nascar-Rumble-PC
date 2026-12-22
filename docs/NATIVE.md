@@ -30,9 +30,11 @@ goes through a phase where "almost everything works".
 
 ## Safety against different executables
 
-`src/native/native.c` (and `src/native/pace.c`, `src/native/widescreen.c`)
-keep, for every routine, the instruction words expected at the address. If
-they do not match (another executable, another region, a modified version)
+`src/native/native.c` (and `src/native/pace.c`, `src/native/widescreen.c`,
+`src/native/step_ranges.c`) keep, for every routine, the CRC32 of a range of
+the code expected at the address (`psx_code_matches`); no instruction word
+is kept. If it does not match (another executable, another region, a
+modified version)
 the routine is **not enabled** and the original runs. The disc
 identification also requires the reference SHA-1 of the executable unless
 the user passes `--allow-modified`.

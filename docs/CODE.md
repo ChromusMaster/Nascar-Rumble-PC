@@ -387,7 +387,7 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 | --- | --- |
 | `src/app/main_headless.c` | Profile selection, scripted runs and diagnostics |
 | `src/native/race.c` | Game-specific entries and bounded continuations |
-| `src/native/geometry.c`, `geometry_paths.c`, `game_geometry.c` | Geometry operations and game call paths |
+| `src/native/geometry.c`, `game_geometry.c` | Geometry operations and game call paths |
 | `src/native/step.h`, `step.c`, `step_ranges.c` | Instruction-level models that continue declined native calls in C, decoded at run time from the user's game; `scripts/gen_steps.py` recomputes the covered ranges and `tests/step_check.c` (`nr_step_check`) compares the models with the interpreter |
 | `scripts/race_metrics.py` | Paired execution counts and coverage against the saved baseline |
 | `scripts/race_audit.py`, `scripts/race_unmapped.py` | Refusal analysis and candidate ownership of unmapped addresses |

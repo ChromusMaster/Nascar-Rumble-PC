@@ -41,6 +41,17 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   movies) are shown at 4:3 with the GTE not narrowed meanwhile. Every
   presenter honours the 4:3 frames (`nr_video_frame_rect`); widescreen
   forces the 16:9 aspect. New unit test `pgxp frame`.
+- No game instruction words in the repository: routine signatures are the
+  CRC32 of a range of the expected code (`psx_code_matches`), in
+  `native.c`, `pace.c`, `widescreen.c` and `mods.c`; mnemonics removed from
+  comments.
+- `src/native/geometry_paths.c` removed: it was a register-level translation
+  of five game routines (ObjectVisibility, ObjectDispatch, ObjectEffects,
+  SubdivideFace, SectorFaces). Those routines now run through the
+  instruction-level models decoded from the user's disc (their ranges were
+  already in `step_ranges.c`, unchanged). With `--native-trials` the
+  5 600-frame race gives byte-identical frames and the same speed (12.3 s
+  against 12.4 s).
 - Widescreen: no more missing terrain or objects at the left and right edges.
   The game tested points against its own 4:3 view before projecting them,
   so everything only inside the wider view was dropped. An observer in the

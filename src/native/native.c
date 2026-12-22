@@ -55,15 +55,15 @@ static bool nat_decode_bs(psx *p, u64 *cycles)
 
 typedef struct {
     u32 addr;
-    u32 words[4];
+    u32 crc; /* CRC32 of the first 32 bytes of the routine */
     psx_native_fn fn;
     const char *name;
     bool observe;
 } native_entry;
 
 static const native_entry k_natives[] = {
-    { 0x80098F28u, { 0xAF840448u, 0xAF85044Cu, 0x10800048u, 0x2402FFFFu }, nat_init_vlc, "InitVLC (table capture)", true },
-    { 0x8009905Cu, { 0x00804821u, 0x00004021u, 0x8F8C0448u, 0x8F8B044Cu }, nat_decode_bs, "DecodeBS (MDEC decoder)", false },
+    { 0x80098F28u, 0x906FA3ABu, nat_init_vlc, "InitVLC (table capture)", true },
+    { 0x8009905Cu, 0xFA7F7FD3u, nat_decode_bs, "DecodeBS (MDEC decoder)", false },
 };
 
 /* After a snapshot: the captured table may belong to another moment of the
@@ -75,10 +75,7 @@ void nr_native_register_all(psx *p)
     size_t i;
     for (i = 0; i < NR_ARRAY_COUNT(k_natives); i++) {
         const native_entry *e = &k_natives[i];
-        int k;
-        bool match = true;
-        for (k = 0; k < 4; k++) if (psx_ram_r32(p, e->addr + (u32)k * 4) != e->words[k]) match = false;
-        if (!match) {
+        if (!psx_code_matches(p, e->addr, 32, e->crc)) {
             NR_WARN("native", "%s: original code at %08X does not match; native routine not enabled", e->name, e->addr);
             continue;
         }

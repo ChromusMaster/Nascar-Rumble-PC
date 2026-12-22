@@ -213,7 +213,7 @@ static void apply_config(nr_options *o, const nr_config *c)
     if ((v = nr_config_get(c, "video.renderer", NULL))) nr_strlcpy(o->renderer, v, sizeof(o->renderer));
     {
         static const char *const audio_keys[] = { "output_rate", "channels", "interpolation", "game_reverb", "spatial",
-                                                   "raytracing", "engine", "upmix", "reverb" };
+                                                   "raytracing", "engine", "upmix", "reverb", "thread" };
         for (k = 0; k < NR_ARRAY_COUNT(audio_keys); k++) {
             char key[64];
             snprintf(key, sizeof(key), "audio.%s", audio_keys[k]);
@@ -774,8 +774,8 @@ void nr_app_frame(nr_app *a)
         u32 n, ch = (u32)nr_audio_out_channels(a->aout);
         s16 drop[2048 * 2];
         while (spu_pull_audio(a->p, drop, 2048) > 0) { }
-        n = nr_audio_out_pull(a->aout, a, 0, pbuf, 4096);
-        if (a->wav && n) { fwrite(pbuf, 2 * ch, n, (FILE *)a->wav); a->wav_frames += n; }
+        while ((n = nr_audio_out_pull(a->aout, a, 0, pbuf, 4096)) > 0)
+            if (a->wav) { fwrite(pbuf, 2 * ch, n, (FILE *)a->wav); a->wav_frames += n; }
     } else if (a->wav) {
         s16 buf[2048 * 2];
         u32 n;
@@ -852,6 +852,13 @@ void nr_app_frame(nr_app *a)
 void nr_app_shutdown(nr_app *a)
 {
     u32 wav_ch = a->aout ? (u32)nr_audio_out_channels(a->aout) : 2, wav_rate = a->aout ? (u32)nr_audio_out_rate(a->aout) : 44100;
+    if (a->aout && a->wav) {
+        /* the audio thread runs behind the emulation: the rest of its output */
+        static s16 pbuf[4096 * 8];
+        u32 n;
+        nr_audio_out_sync(a->aout);
+        while ((n = nr_audio_out_pull(a->aout, a, 0, pbuf, 4096)) > 0) { fwrite(pbuf, 2 * wav_ch, n, (FILE *)a->wav); a->wav_frames += n; }
+    }
     nr_audio_out_destroy(a->aout, a);
     a->aout = NULL;
     if (a->p) {

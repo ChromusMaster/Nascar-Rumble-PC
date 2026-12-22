@@ -101,6 +101,15 @@ replaced without touching the core.
 
 ## Execution
 
+Threads: the emulated machine (CPU, GTE, GPU, SPU, CD-ROM, timers) runs on
+one thread, on purpose: its parts interact every few hundred cycles and any
+change of order would change the game. Host work runs elsewhere: the
+software renderer and the post-processing split each picture across a pool
+of threads (`src/common/thread.c`, `nr_pool`), the GPU renderers hand their
+work to the graphics card, and the processed audio has a thread of its own
+(`nr_worker`, [AUDIO.md](AUDIO.md)) that receives each frame's samples and
+scene through a queue.
+
 - `nr_app_frame` runs the machine up to the next VBlank (one NTSC field of
   263 lines × 3413 video cycles × 33 868 800 / 53 693 175 ≈ 566 204 CPU
   cycles, i.e. 59.817 Hz).

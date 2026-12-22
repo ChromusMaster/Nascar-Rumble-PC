@@ -17,4 +17,16 @@ int nr_pool_size(const nr_pool *p);
  * returns when all calls have finished. */
 void nr_pool_run(nr_pool *p, int n, nr_job_fn fn, void *ctx);
 
+/* One long-lived thread for a stream of work (the audio processing): fn(ctx)
+ * runs on it after each kick and returns when it has nothing left to do.
+ * The lock protects the data shared with fn. */
+typedef struct nr_worker nr_worker;
+typedef void (*nr_worker_fn)(void *ctx);
+nr_worker *nr_worker_new(nr_worker_fn fn, void *ctx);   /* NULL if no thread can start */
+void nr_worker_kick(nr_worker *w);                      /* new work: fn runs again */
+void nr_worker_sync(nr_worker *w);                      /* returns once fn ran after the last kick */
+void nr_worker_free(nr_worker *w);                      /* finishes the work, stops the thread */
+void nr_worker_lock(nr_worker *w);
+void nr_worker_unlock(nr_worker *w);
+
 #endif

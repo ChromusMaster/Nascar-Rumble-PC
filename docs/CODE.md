@@ -569,7 +569,10 @@ at its default (the console's stereo output is then used as before);
 otherwise it configures the SPU's output path and a `nr_spatial`, watches
 the disc reads for the `.TRK` the game loads and builds its mesh.
 `nr_audio_out_frame` (after each emulated frame) reads cars, camera and sound
-records; `nr_audio_out_pull` returns device frames.
+records and queues the frame's samples for the audio thread;
+`nr_audio_out_pull` returns the device frames finished so far;
+`nr_audio_out_sync` waits for the audio thread (used before writing the end
+of a WAV).
 
 ## psx/psx.h — SPU output path
 
@@ -594,3 +597,12 @@ split, faces with an index beyond their vertices dropped);
 speed, position), `nr_gamestate_camera(p, player, &cam)` (position and the
 view record's right/up/forward, or a look-at fallback),
 `nr_gamestate_voices(p, &cam, out[24])` (placed or not, owner id, position).
+
+## common/thread.h — worker thread
+
+`nr_worker_new(fn, ctx)` starts one thread that runs `fn(ctx)` after each
+`nr_worker_kick` until `fn` returns (nothing left to do);
+`nr_worker_sync` waits until `fn` has run after the last kick;
+`nr_worker_lock`/`nr_worker_unlock` guard the data shared with `fn`;
+`nr_worker_free` lets the queued work finish and stops the thread. Used by
+the audio output; the software renderer uses the pool (`nr_pool_*`).

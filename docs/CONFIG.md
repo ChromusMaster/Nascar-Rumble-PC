@@ -112,7 +112,7 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `game.verify` | 0 | 1 = check the CRC32 of every disc file at start |
 | `mods.load` | — | other folders of `mods/`, comma separated (the launcher's Advanced tab switches them) |
 | `mods.dump_assets` | — | folder where the textures and sounds the game uses are written ([MODS.md](MODS.md#asset-packs)) |
-| `audio.spatial`, `audio.raytracing`, `audio.engine`, `audio.output_rate`, `audio.channels`, `audio.upmix`, `audio.interpolation`, `audio.game_reverb`, `audio.reverb` | see [AUDIO.md](AUDIO.md) | 3D sound, ray tracing and output quality (launcher: Audio tab) |
+| `audio.spatial`, `audio.raytracing`, `audio.engine`, `audio.output_rate`, `audio.channels`, `audio.upmix`, `audio.interpolation`, `audio.game_reverb`, `audio.reverb`, `audio.thread` | see [AUDIO.md](AUDIO.md) | 3D sound, ray tracing and output quality (launcher: Audio tab) |
 | `memcard.slot1` | `memcard1.mcd` | memory card in slot 1 (empty = no card) |
 | `memcard.slot2` | — | memory card in slot 2 |
 | `video.renderer` | `auto` | `auto`, `opengl`, `d3d12`, `d3d11`, `d3d10`, `d3d9`, `software` |

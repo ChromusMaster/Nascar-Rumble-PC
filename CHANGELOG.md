@@ -106,6 +106,11 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   head-shadow filter without divisions, silent voices skipped, a plain copy
   when no rate conversion is needed (-20 % in Debug). Release builds with
   `-O3` and warnings as errors build again (three new warnings fixed).
+- The audio processing runs on a thread of its own (`audio.thread`,
+  default on; `nr_worker` in `src/common/thread.c`): the emulation thread
+  only hands each frame's samples and scene over. The scripted race takes
+  21.7–22.2 s instead of 24.2 s (Release), no longer than with the console's
+  audio; the own engine's output is identical byte for byte.
 - Diagnostics: `--gte-log` (every perspective transform of a frame),
   `--voice-log` (sounding SPU voices), `--ram-at` also writes the
   scratchpad; `--watch-pc` prints more registers.

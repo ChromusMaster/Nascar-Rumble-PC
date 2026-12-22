@@ -155,7 +155,12 @@ seems to need one, stop and ask the user.
   and `dumpbin -headers` reads them all; building again **without**
   deleting it linked and CTest passed. So the file was not corrupt: the two
   links most likely read it while MSBuild was still writing it (parallel
-  projects). Copies kept outside the repository.
+  projects). Copies kept outside the repository. Fourth occurrence
+  (2026-12-22, `build-msvc`, 4 programs, the first MSVC build after the
+  audio thread change): the same picture (63 members, headers and linker
+  members readable, a second build links). Since 2026-12-22 the
+  development PC's antivirus no longer scans the repository's folder (the
+  user's decision): a new occurrence rules the antivirus out.
 - **Prepared, not active features:** DLSS, FSR 2/3/4, MSAA and anisotropic
   filtering have settings, GPU detection (`src/render/gpucaps.c`) and
   launcher rows, but no renderer runs them; their SDKs stay outside the

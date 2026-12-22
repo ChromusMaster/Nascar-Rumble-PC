@@ -39,6 +39,7 @@ on the command line):
 | `interpolation` | `gaussian`, `cubic` | `gaussian` | how samples are read between their points |
 | `game_reverb` | 0–200 (%) | 100 | the console's reverb |
 | `reverb` | 0–200 (%) | 100 | the ray-traced reverb |
+| `thread` | `0`, `1` | `1` | process on a thread of its own (off the emulation's core) |
 
 With every key at its default the console's stereo output is played as
 before.
@@ -77,6 +78,12 @@ before.
    cost below).
 5. **Output**: resampled to the device rate; the same resampler follows
    the drift between the emulated and the device clocks (at most ±0.5 %).
+6. **Its own thread.** After each emulated frame the emulation thread only
+   reads the game's state and hands the frame's samples and the scene to the
+   audio thread (a queue of 16 frames); the rays, the placement and the
+   resampling run there, about one frame behind, and the window takes what
+   it has finished. The output is the same byte for byte as on one thread
+   (own engine). `thread = 0` processes on the emulation thread instead.
 
 ## Steam Audio
 
@@ -180,4 +187,20 @@ takes the same time; the processing only uses about 1 % more of one core
 head-shadow filter without divisions, silent voices skipped, a plain copy
 when no rate conversion is needed, the voice level cached in the SPU's
 output path) took 4.33–4.43 s in Debug; now 3.48 s (-20 %). The rest could
-move to a worker thread, off the emulation's core.
+move to a worker thread, off the emulation's core: done the same day.
+
+With the audio thread (Release, the same race, headphones and full ray
+tracing, wall time of the whole run):
+
+| | Wall time | CPU time (all threads) |
+|---|---:|---:|
+| Console audio (no processing) | 23.2 s | 22.9 s |
+| 3D audio on the emulation thread (`thread = 0`) | 24.2 s | 24.0 s |
+| 3D audio on its own thread | **21.7–22.2 s** | 22.7–23.0 s |
+| Steam Audio, emulation thread / own thread | 24.0 s / **21.6 s** | 24.4 s |
+
+The race now takes no longer than with the console's audio: the audio work
+runs on another core. The own engine's output is identical byte for byte
+with and without the thread; Steam Audio's reflections differ slightly
+between any two runs, even on one thread (its simulation samples rays at
+random on its own threads).

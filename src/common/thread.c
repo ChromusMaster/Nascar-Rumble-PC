@@ -157,3 +157,99 @@ void nr_pool_run(nr_pool *p, int n, nr_job_fn fn, void *ctx)
     while (p->finished < p->n) CND_WAIT(&p->done, &p->m);
     MTX_UNLOCK(&p->m);
 }
+
+/* ------------------------------------------------------------------ worker */
+
+struct nr_worker {
+    nr_thr thr;
+    nr_mtx m;           /* kicks, done, quit */
+    nr_mtx data;        /* the user's shared data (nr_worker_lock) */
+    nr_cnd wake, idle;
+    nr_worker_fn fn;
+    void *ctx;
+    unsigned kicks, done;
+    bool quit;
+};
+
+#ifdef _WIN32
+static DWORD WINAPI worker_main(LPVOID arg)
+#else
+static void *worker_main(void *arg)
+#endif
+{
+    nr_worker *w = (nr_worker *)arg;
+    MTX_LOCK(&w->m);
+    for (;;) {
+        unsigned target;
+        while (!w->quit && w->done == w->kicks) CND_WAIT(&w->wake, &w->m);
+        if (w->quit && w->done == w->kicks) break;
+        target = w->kicks;
+        MTX_UNLOCK(&w->m);
+        w->fn(w->ctx);
+        MTX_LOCK(&w->m);
+        w->done = target;
+        CND_BCAST(&w->idle);
+    }
+    MTX_UNLOCK(&w->m);
+    return 0;
+}
+
+nr_worker *nr_worker_new(nr_worker_fn fn, void *ctx)
+{
+    nr_worker *w = (nr_worker *)calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->fn = fn;
+    w->ctx = ctx;
+    MTX_INIT(&w->m);
+    MTX_INIT(&w->data);
+    CND_INIT(&w->wake);
+    CND_INIT(&w->idle);
+#ifdef _WIN32
+    w->thr = CreateThread(NULL, 0, worker_main, w, 0, NULL);
+    if (!w->thr) { MTX_FREE(&w->m); MTX_FREE(&w->data); free(w); return NULL; }
+#else
+    if (pthread_create(&w->thr, NULL, worker_main, w) != 0) {
+        MTX_FREE(&w->m); MTX_FREE(&w->data); CND_FREE(&w->wake); CND_FREE(&w->idle); free(w);
+        return NULL;
+    }
+#endif
+    return w;
+}
+
+void nr_worker_kick(nr_worker *w)
+{
+    MTX_LOCK(&w->m);
+    w->kicks++;
+    CND_BCAST(&w->wake);
+    MTX_UNLOCK(&w->m);
+}
+
+void nr_worker_sync(nr_worker *w)
+{
+    MTX_LOCK(&w->m);
+    while (w->done != w->kicks) CND_WAIT(&w->idle, &w->m);
+    MTX_UNLOCK(&w->m);
+}
+
+void nr_worker_free(nr_worker *w)
+{
+    if (!w) return;
+    MTX_LOCK(&w->m);
+    w->quit = true;
+    CND_BCAST(&w->wake);
+    MTX_UNLOCK(&w->m);
+#ifdef _WIN32
+    WaitForSingleObject(w->thr, INFINITE);
+    CloseHandle(w->thr);
+#else
+    pthread_join(w->thr, NULL);
+#endif
+    MTX_FREE(&w->m);
+    MTX_FREE(&w->data);
+    CND_FREE(&w->wake);
+    CND_FREE(&w->idle);
+    free(w);
+}
+
+void nr_worker_lock(nr_worker *w) { MTX_LOCK(&w->data); }
+void nr_worker_unlock(nr_worker *w) { MTX_UNLOCK(&w->data); }

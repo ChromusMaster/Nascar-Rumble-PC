@@ -26,7 +26,10 @@ enum {
     RF_SET_MASK = 1u << 5,
     RF_CHECK_MASK = 1u << 6,
     RF_SPRITE = 1u << 7,      /* rectangle: UVs map 1:1 to pixels */
-    RF_PRECISE = 1u << 8      /* vertices carry sub-pixel positions (PGXP) */
+    RF_PRECISE = 1u << 8,     /* vertices carry sub-pixel positions (PGXP) */
+    RF_PROJECTED = 1u << 9,   /* two or more vertices came from the GTE projection (3D) */
+    RF_PROJECTED_ALL = 1u << 10, /* all three did */
+    RF_BILLBOARD = 1u << 11   /* rectangle placed at a projected position (widescreen) */
 };
 
 typedef struct {
@@ -60,6 +63,7 @@ typedef struct {
     bool enabled;
     bool rgb24;
     bool interlaced480;
+    bool pillarbox;      /* widescreen: a 2D-only frame (menu, movie) shown at 4:3 */
     u64 frame;           /* emulated vblank number */
 } nr_rdisplay;
 
@@ -72,6 +76,7 @@ typedef struct nr_rlist {
     u16 *disp24;         /* snapshot of the native display rows for 24-bit mode */
     u32 disp24_cap;
     bool overflow;
+    u32 sorted;          /* commands already sorted for PGXP/widescreen */
 } nr_rlist;
 
 nr_rlist *nr_rlist_new(void);

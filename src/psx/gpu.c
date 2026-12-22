@@ -450,11 +450,107 @@ static void pgxp_line_end(psx_gpu *g, nr_rvtx *o, const vtx *v)
     if (pgxp_candidates(g, v, c)) { o->fx = c[0].x; o->fy = c[0].y; }
 }
 
+/* Widescreen. The GTE narrows the 3D picture by 3/4 and the frontend shows
+ * it at 16:9. 2D drawing (the HUD, menu text) and billboards whose size the
+ * game computes in 4:3 pixels would be stretched: billboards are narrowed
+ * around their centre when recorded, the HUD of a 3D frame around the screen
+ * centre when the frame is complete, and a frame without 3D (a menu, a
+ * movie) is shown at 4:3 instead. Presentation only: the console VRAM keeps
+ * what the game drew. */
+#define NR_WS_NUM 3.0f
+#define NR_WS_DEN 4.0f
+#define NR_WS_MIN_3D 16u /* projected triangles that make a frame 3D */
+
+static void ws_narrow(nr_rvtx *v, unsigned n, float centre)
+{
+    unsigned i;
+    for (i = 0; i < n; i++) {
+        float f = centre + (v[i].fx - centre) * NR_WS_NUM / NR_WS_DEN;
+        v[i].fx = f;
+        v[i].x = (s16)(f < 0.0f ? f - 0.5f : f + 0.5f);
+    }
+}
+
+/* Called when the display state of a frame is recorded. */
+static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
+{
+    nr_pgxp *c = g->pgxp;
+    u32 i, from = l->sorted <= l->n ? l->sorted : 0, n3d = 0, end3d = from;
+    float area2d = 0.0f, screen = 0.0f;
+    for (i = from; i < l->n; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        if (r->type == R_TRI && (r->flags & RF_PROJECTED_ALL) && !(r->flags & RF_SPRITE)) { n3d++; end3d = i + 1; }
+    }
+    /* What is drawn after the last projected triangle is 2D over the 3D (the
+     * HUD): a vertex there that matched a projected one is a coincidence
+     * (thousands of projected pixels per frame), so it is drawn as the game
+     * placed it. */
+    for (i = end3d; i < l->n; i++) {
+        nr_rcmd *r = &l->cmd[i];
+        unsigned n = r->type == R_TRI ? 3u : r->type == R_LINE ? 2u : 0u, k;
+        bool moved = false;
+        if (!n || !(r->flags & (RF_PROJECTED | RF_PRECISE | RF_BILLBOARD))) continue;
+        for (k = 0; k < n; k++) {
+            if (r->v[k].fx != (float)r->v[k].x || r->v[k].fy != (float)r->v[k].y) moved = true;
+            r->v[k].fx = r->v[k].x; r->v[k].fy = r->v[k].y; r->v[k].fw = 0.0f;
+        }
+        if (moved || (r->flags & (RF_PROJECTED | RF_BILLBOARD))) c->overlay++;
+        r->flags &= ~(RF_PROJECTED | RF_PROJECTED_ALL | RF_PRECISE | RF_BILLBOARD);
+    }
+    l->sorted = l->n;
+    if (!c->widescreen) return;
+    for (i = from; i < l->n; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        if (r->type != R_TRI) continue;
+        if (!(r->flags & (RF_PROJECTED | RF_BILLBOARD))) {
+            float a = ((float)r->v[1].x - r->v[0].x) * ((float)r->v[2].y - r->v[0].y) -
+                      ((float)r->v[1].y - r->v[0].y) * ((float)r->v[2].x - r->v[0].x);
+            area2d += (a < 0.0f ? -a : a) * 0.5f;
+            screen = (float)(r->clip_x2 - r->clip_x1 + 1) * (float)(r->clip_y2 - r->clip_y1 + 1);
+        }
+    }
+    /* The drawing of one vblank is 3D with enough projected triangles and 2D
+     * when 2D covers half the screen (a menu or a loading picture, even with
+     * a 3D model on it). Anything else (the HUD drawn on its own, a vblank
+     * without drawing at 30 fps) keeps the last choice. */
+    if (n3d >= NR_WS_MIN_3D) c->ws_pillarbox = false;
+    else if (screen > 0.0f && area2d >= screen * 0.5f) c->ws_pillarbox = true;
+    l->display.pillarbox = c->ws_pillarbox;
+    if (!l->display.pillarbox) {
+        for (i = from; i < l->n; i++) {
+            nr_rcmd *r = &l->cmd[i];
+            unsigned n = r->type == R_TRI ? 3u : r->type == R_LINE ? 2u : 0u, k;
+            float lo, hi, width = (float)(r->clip_x2 - r->clip_x1 + 1);
+            if (!n || (r->flags & RF_PROJECTED) || width <= 0.0f) continue;
+            lo = hi = r->v[0].fx;
+            for (k = 1; k < n; k++) {
+                if (r->v[k].fx < lo) lo = r->v[k].fx;
+                if (r->v[k].fx > hi) hi = r->v[k].fx;
+            }
+            if (r->flags & RF_BILLBOARD) {
+                /* a billboard among the 3D keeps its place (the projection
+                 * already moved it); only its width is narrowed */
+                ws_narrow(r->v, n, (lo + hi) * 0.5f);
+                r->flags |= RF_PROJECTED | RF_PRECISE;
+                for (k = 0; k < n; k++) r->v[k].fw = 0.0f;
+                c->ws_billboards++;
+                continue;
+            }
+            /* a backdrop or a fade covers the whole width: keep it */
+            if (hi - lo >= width * 0.9f) continue;
+            ws_narrow(r->v, n, (float)r->clip_x1 + width * 0.5f);
+            r->flags |= RF_PRECISE;
+            for (k = 0; k < n; k++) r->v[k].fw = 0.0f;
+            c->ws_hud++;
+        }
+    }
+}
+
 /* Sub-pixel positions and depths for a triangle. Each vertex keeps its own
  * precise position (shared vertices stay identical between neighbouring
  * polygons: no cracks); the depth is used only when all three are known
  * (fw = 0 marks the triangle as affine). */
-static void pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
+static unsigned pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
 {
     nr_pgxp_vtx c[3][NR_PGXP_CAND];
     unsigned n[3], pick[3] = {0, 0, 0}, i, known = 0;
@@ -462,11 +558,12 @@ static void pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
         n[i] = pgxp_candidates(g, v[i], c[i]);
         if (n[i]) known++;
     }
+    if (!g->pgxp->render) return known; /* widescreen only: just 3D or 2D */
     if (known == 3 && nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])c, n, pick)) {
         if (n[0] > 1 || n[1] > 1 || n[2] > 1) g->pgxp->ambiguous_resolved++;
         for (i = 0; i < 3; i++) { o[i].fx = c[i][pick[i]].x; o[i].fy = c[i][pick[i]].y; o[i].fw = c[i][pick[i]].w; }
         g->pgxp->tri_full++;
-        return;
+        return known;
     }
     /* Partial: only positions within a pixel (a 2D polygon may share a pixel
      * with a projected vertex by chance). */
@@ -484,7 +581,7 @@ static void pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
             if (!sum || c[i][0].w > hi) hi = c[i][0].w;
             sum += c[i][0].w;
         }
-        if (!known) { g->pgxp->tri_none++; return; }
+        if (!known) { g->pgxp->tri_none++; return 0; }
         g->pgxp->tri_partial++;
         /* The vertices the CPU made in a way not followed (tiny objects) get
          * the depth of the known ones, when those agree: perspective stays
@@ -496,6 +593,7 @@ static void pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
             g->pgxp->tri_estimated++;
         }
     }
+    return known;
 }
 
 static u16 prim_flags(const prim_state *ps)
@@ -521,8 +619,12 @@ static void rec_tri(psx_gpu *g, const vtx *a, const vtx *b, const vtx *c, const 
     rec_vtx(&r->v[2], c);
     if (g->pgxp && !(extra & RF_SPRITE)) {
         const vtx *const in[3] = {a, b, c};
-        r->flags |= RF_PRECISE;
-        pgxp_triangle(g, r->v, in);
+        if (g->pgxp->render) r->flags |= RF_PRECISE;
+        unsigned known = pgxp_triangle(g, r->v, in);
+        /* one vertex on a projected pixel may be chance (a 2D polygon); two
+         * or more make it 3D, three make it count for the frame */
+        if (known >= 2) r->flags |= RF_PROJECTED;
+        if (known == 3) r->flags |= RF_PROJECTED_ALL;
     }
     r->uv_min_u = uvb[0]; r->uv_min_v = uvb[1]; r->uv_max_u = uvb[2]; r->uv_max_v = uvb[3];
 }
@@ -619,7 +721,15 @@ static void draw_line(psx *p, vtx a, vtx b, bool gouraud, bool semi)
     if (!gouraud) { b.r = a.r; b.g = a.g; b.b = a.b; }
     if (g->rec) {
         nr_rcmd *c = rec_begin(g, R_LINE, &ps, (u16)((semi ? RF_SEMI : 0) | (gouraud ? RF_GOURAUD : 0) | (((g->texpage >> 9) & 1) ? RF_DITHER : 0)));
-        if (c) { rec_vtx(&c->v[0], &a); rec_vtx(&c->v[1], &b); if (g->pgxp) { pgxp_line_end(g, &c->v[0], &a); pgxp_line_end(g, &c->v[1], &b); } }
+        if (c) {
+            rec_vtx(&c->v[0], &a);
+            rec_vtx(&c->v[1], &b);
+            if (g->pgxp) {
+                nr_pgxp_vtx cand[NR_PGXP_CAND];
+                if (pgxp_candidates(g, &a, cand) || pgxp_candidates(g, &b, cand)) c->flags |= RF_PROJECTED;
+                if (g->pgxp->render) { pgxp_line_end(g, &c->v[0], &a); pgxp_line_end(g, &c->v[1], &b); }
+            }
+        }
     }
     x = ((s64)a.x << 16) + 0x8000; y = ((s64)a.y << 16) + 0x8000;
     r = (s64)a.r << 16; gg = (s64)a.g << 16; bl = (s64)a.b << 16;
@@ -689,8 +799,29 @@ static void cmd_rect(psx *p)
         uvb[2] = (s16)(g->rect_flip_x ? (s32)u0 : (s32)u0 + wd - 1);
         uvb[3] = (s16)(g->rect_flip_y ? (s32)v0 : (s32)v0 + ht - 1);
         ps.dither = false;
-        rec_tri(g, &q[0], &q[1], &q[2], &ps, RF_SPRITE, uvb);
-        rec_tri(g, &q[1], &q[3], &q[2], &ps, RF_SPRITE, uvb);
+        {
+            u32 first = g->rec->n, k2;
+            rec_tri(g, &q[0], &q[1], &q[2], &ps, RF_SPRITE, uvb);
+            rec_tri(g, &q[1], &q[3], &q[2], &ps, RF_SPRITE, uvb);
+            /* A rectangle placed at a projected position (a derived vertex)
+             * may be a billboard: it gets the sub-pixel position (PGXP) and
+             * is decided on when the frame is sorted. */
+            if (g->pgxp && first <= g->rec->n) {
+                nr_pgxp_vtx cand[NR_PGXP_CAND];
+                if (nr_pgxp_peek(g->pgxp, xy, cand)) {
+                    float dx = cand[0].x + (float)g->off_x - (float)x0, dy = cand[0].y + (float)g->off_y - (float)y0;
+                    bool sub = g->pgxp->render && dx > -1.0f && dx < 1.0f && dy > -1.0f && dy < 1.0f;
+                    for (k2 = first; k2 < g->rec->n; k2++) {
+                        nr_rcmd *rc = &g->rec->cmd[k2];
+                        rc->flags |= RF_BILLBOARD;
+                        if (sub) {
+                            for (k = 0; k < 3; k++) { rc->v[k].fx += dx; rc->v[k].fy += dy; rc->v[k].fw = 0.0f; }
+                            rc->flags |= RF_PRECISE;
+                        }
+                    }
+                }
+            }
+        }
     }
     {
         s32 r = c0 & 0xFF, gc = (c0 >> 8) & 0xFF, b = (c0 >> 16) & 0xFF;
@@ -952,7 +1083,7 @@ void gpu_write_gp1(psx *p, u32 v)
     case 0x03: g->disp_enabled = !(v & 1); break;
     case 0x04: g->dma_dir = v & 3; break;
     case 0x05:
-        if ((v & 0x7FFFF) != (((u32)g->disp_y << 10) | g->disp_x)) { g->flips++; if (g->pgxp) nr_pgxp_tick(g->pgxp); NR_TRACE("flip", "vblank %llu prims %llu", (unsigned long long)g->frame_count, (unsigned long long)g->prims); }
+        if ((v & 0x7FFFF) != (((u32)g->disp_y << 10) | g->disp_x)) { g->flips++; if (g->pgxp) { nr_pgxp_tick(g->pgxp); nr_pgxp_frame_done(g->pgxp); } NR_TRACE("flip", "vblank %llu prims %llu", (unsigned long long)g->frame_count, (unsigned long long)g->prims); }
         g->disp_x = v & 0x3FF; g->disp_y = (v >> 10) & 0x1FF; NR_TRACE("gpu", "display start %u,%u frame=%llu", g->disp_x, g->disp_y, (unsigned long long)g->frame_count); break;
     case 0x06: g->hrange1 = v & 0xFFF; g->hrange2 = (v >> 12) & 0xFFF; break;
     case 0x07: g->vrange1 = v & 0x3FF; g->vrange2 = (v >> 10) & 0x3FF; break;
@@ -998,6 +1129,14 @@ void gpu_record_display(psx *p)
     d->rgb24 = (g->disp_mode & 0x10) != 0;
     d->interlaced480 = (g->disp_mode & 0x24) == 0x24;
     d->frame = g->frame_count;
+    d->pillarbox = false;
+    if (g->pgxp) pgxp_sort_frame(g, l);
+    if (g->pgxp && g->pgxp->widescreen) {
+        /* Menus and loading screens place 2D with the GTE too: narrow the
+         * projection only while 3D is shown. */
+        p->gte.ws_num = d->pillarbox ? 0 : 3;
+        p->gte.ws_den = d->pillarbox ? 1 : 4;
+    }
     if (l->overflow) {
         /* the list was truncated: resynchronise with a full VRAM upload */
         nr_rlist_clear(l);

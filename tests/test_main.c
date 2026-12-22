@@ -1969,6 +1969,82 @@ static void test_pgxp(void)
     free(c);
 }
 
+/* One frame through the recorder: a rectangle placed at a projected position
+ * among the 3D is a billboard (keeps its place, narrowed around its centre);
+ * 2D drawn after the 3D is the HUD (narrowed around the screen centre) and
+ * keeps the game's integer positions even where vertices matched projected
+ * ones by chance; a frame of 2D only is shown at 4:3. */
+static void pgxp_frame_tri(psx *p, nr_pgxp *c, u32 x, u32 y, bool projected)
+{
+    u32 v[3], k;
+    v[0] = (y << 16) | x; v[1] = (y << 16) | (x + 10u); v[2] = ((y + 10u) << 16) | x;
+    gpu_write_gp0(p, 0x200000FFu);
+    for (k = 0; k < 3; k++) {
+        if (projected) nr_pgxp_store(c, v[k], (float)(v[k] & 0xFFFFu) + 0.25f, (float)(v[k] >> 16) + 0.25f, 500.0f);
+        gpu_write_gp0(p, v[k]);
+    }
+}
+
+static void test_pgxp_frame(void)
+{
+    psx *p = new_machine();
+    nr_pgxp *c = (nr_pgxp *)calloc(1, sizeof(nr_pgxp));
+    nr_rlist *l = nr_rlist_new();
+    u32 i, sprite = 0, hud = 0, n3d = 0;
+    fprintf(stderr, "[pgxp frame]\n");
+    CHECK(c != NULL && l != NULL);
+    if (!c || !l) { free(c); nr_rlist_free(l); psx_destroy(p); return; }
+    c->render = c->widescreen = true;
+    p->gte.pgxp = c; p->gpu.pgxp = c; p->gpu.rec = l;
+    gpu_write_gp0(p, 0xE3000000u);                      /* draw area 0,0 - 319,239 */
+    gpu_write_gp0(p, 0xE4000000u | (239u << 10) | 319u);
+    gpu_write_gp0(p, 0xE5000000u);
+    for (i = 0; i < 20; i++) {
+        pgxp_frame_tri(p, c, 100u + i, 100u, true);
+        if (i == 9) {                                   /* a 16x16 billboard at (60,50) */
+            nr_pgxp_store(c, (50u << 16) | 60u, 60.0f, 50.0f, 400.0f);
+            gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, (50u << 16) | 60u); gpu_write_gp0(p, (16u << 16) | 16u);
+        }
+    }
+    /* the HUD: two of its vertices fall on projected pixels by chance */
+    nr_pgxp_store(c, (20u << 16) | 10u, 10.5f, 20.5f, 300.0f);
+    nr_pgxp_store(c, (20u << 16) | 20u, 20.5f, 20.5f, 300.0f);
+    pgxp_frame_tri(p, c, 10u, 20u, false);
+    gpu_record_display(p);
+    CHECK(!l->display.pillarbox);
+    for (i = 0; i < l->n; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        if (r->type != R_TRI) continue;
+        if (r->flags & RF_SPRITE) {
+            float lo = r->v[0].fx < r->v[1].fx ? r->v[0].fx : r->v[1].fx;
+            lo = r->v[2].fx < lo ? r->v[2].fx : lo;
+            CHECK(r->flags & RF_PROJECTED);
+            CHECK(lo == 62.0f);                         /* 68 - 8 * 3/4 */
+            sprite++;
+        } else if (r->v[0].y == 20) {
+            CHECK(!(r->flags & RF_PROJECTED));
+            CHECK(r->v[0].fx == 47.5f && r->v[0].fy == 20.0f); /* 160 + (10 - 160) * 3/4 */
+            hud++;
+        } else {
+            CHECK((r->flags & RF_PROJECTED_ALL) && r->v[0].fx == (float)r->v[0].x + 0.25f);
+            n3d++;
+        }
+    }
+    CHECK_EQ(sprite, 2);
+    CHECK_EQ(hud, 1);
+    CHECK_EQ(n3d, 20);
+    CHECK(c->overlay >= 1);
+    /* the next frame is a full-screen picture: shown at 4:3 */
+    nr_rlist_clear(l);
+    gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, 0); gpu_write_gp0(p, (240u << 16) | 320u);
+    gpu_record_display(p);
+    CHECK(l->display.pillarbox);
+    p->gte.pgxp = NULL; p->gpu.pgxp = NULL; p->gpu.rec = NULL;
+    nr_rlist_free(l);
+    free(c);
+    psx_destroy(p);
+}
+
 static float color_hue_ratio(const float c[3]) { float r = nr_gfx_srgb_to_linear(c[0]); return r > 0.0f ? nr_gfx_srgb_to_linear(c[1]) / r : 0.0f; }
 
 static void test_color(void)
@@ -2041,6 +2117,7 @@ int main(int argc, char **argv)
     test_swr();
     test_color();
     test_pgxp();
+    test_pgxp_frame();
     test_gfx_budget();
     test_discsel();
     test_hid();

@@ -51,6 +51,13 @@ typedef struct {
 typedef struct nr_pgxp_s {
     nr_pgxp_entry e[NR_PGXP_SIZE];
     u32 now;
+    /* The cache also tells 3D from 2D for widescreen: `render` is set only
+     * when the precise positions are drawn (video.pgxp). */
+    bool render, widescreen;
+    bool ws_on;            /* widescreen already set up (app) */
+    bool ws_pillarbox;     /* the last choice (starts 2D: the game starts in menus) */
+    u64 ws_frames_3d, ws_frames_2d, ws_hud, ws_billboards;
+    u64 overlay;           /* triangles drawn after the 3D whose match was a coincidence */
     nr_pgxp_reg reg[32];
     nr_pgxp_half half[NR_PGXP_HALVES];
     u64 derived; /* vertices the CPU built from projected ones */
@@ -68,6 +75,12 @@ typedef struct {
 static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 13; }
 
 static inline void nr_pgxp_tick(nr_pgxp *c) { c->now++; }
+
+/* At a display flip: count how the finished frame was shown. */
+static inline void nr_pgxp_frame_done(nr_pgxp *c)
+{
+    if (c->widescreen) { if (c->ws_pillarbox) c->ws_frames_2d++; else c->ws_frames_3d++; }
+}
 
 static inline bool nr_pgxp_live(const nr_pgxp *c, const nr_pgxp_entry *e)
 {

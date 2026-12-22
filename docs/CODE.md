@@ -82,40 +82,82 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   warning when it reduced anything.
 - Tests: `gfx budget`.
 
-## render/pgxp.h — sub-pixel vertex cache (experimental)
+## render/pgxp.h — sub-pixel vertex cache
 
 ### `nr_pgxp`
 
-- Fields: per slot `key` (packed screen coordinate as sent to the GPU),
-  precise `x`, `y`, depth `w`, generation `gen`, `valid`, `ambiguous`;
-  current generation `now`; statistics `hits`, `misses`, `conflicts`,
-  `expired`.
-- `NR_PGXP_SIZE` 8192 slots; `NR_PGXP_MAX_AGE` 2 display flips.
+- Fields: `e[NR_PGXP_SIZE]` entries `{key, gen, x, y, w}` (key = packed
+  screen coordinate as sent to the GPU); current generation `now`; CPU
+  shadows `reg[32]` and `half[NR_PGXP_HALVES]`; `render` (PGXP on),
+  `widescreen` and its state; statistics `hits`, `misses`, `conflicts`,
+  `expired`, `dropped`, `derived`, `tri_full`, `tri_partial`,
+  `tri_estimated`, `tri_none`, `ambiguous_resolved`, `overlay`,
+  `ws_frames_3d`, `ws_frames_2d`, `ws_hud`, `ws_billboards`.
+- `NR_PGXP_SIZE` 524 288 entries (open addressing, `NR_PGXP_PROBE` 64
+  probes); `NR_PGXP_MAX_AGE` 4 display flips; `NR_PGXP_CAND` 4 depths per
+  pixel.
+- Allocated by the app when `pgxp` or `widescreen` is on; shared by the GTE,
+  the CPU tracking and the GPU recorder.
 
-### `void nr_pgxp_tick(nr_pgxp *c)`
+### `void nr_pgxp_tick(nr_pgxp *c)` / `void nr_pgxp_frame_done(nr_pgxp *c)`
 
-- Purpose: advances the generation. Called by the GPU on every display flip
-  (`src/psx/gpu.c`, display area change).
-
-### `bool nr_pgxp_same_depth(float a, float b)`
-
-- Purpose: depths within 1 unit or 2 % are treated as the same vertex.
+- Purpose: advance the generation and count how the finished frame was
+  shown (widescreen). Called by the GPU on every display flip.
 
 ### `void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)`
 
-- Purpose: records the unrounded projection of a GTE RTPS/RTPT result.
-- Behaviour: a second store of the same key in the same generation with a
-  different depth marks the slot ambiguous (counted in `conflicts`) and keeps
-  it ambiguous until the next generation.
+- Purpose: records the unrounded projection of a GTE RTPS/RTPT result, or a
+  vertex derived by the CPU.
+- Behaviour: the same key with a similar depth (`nr_pgxp_same_depth`: 1 unit
+  or 2 %) updates its entry; a different depth adds an entry (counted in
+  `conflicts`). A live entry is never replaced while the probe window has
+  room; otherwise the oldest is (counted in `dropped`).
+
+### `unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[])` / `nr_pgxp_peek`
+
+- Purpose: the candidates of a key from the most recent generation that
+  projected it (up to `NR_PGXP_CAND`). `find` counts hits/misses/expired,
+  `peek` does not.
+
+### `bool nr_pgxp_choose(const nr_pgxp_vtx c[3][NR_PGXP_CAND], const unsigned n[3], unsigned pick[3])`
+
+- Purpose: picks one candidate per vertex so the polygon's depths agree best
+  (smallest ratio between the largest and smallest depth).
 
 ### `bool nr_pgxp_lookup(nr_pgxp *c, u32 key, float *x, float *y, float *w)`
 
-- Purpose: returns the precise values for a vertex sent to the GPU.
-- Fails (miss) for unknown keys, ambiguous slots and entries older than
-  `NR_PGXP_MAX_AGE` generations (also counted in `expired`).
-- Invariant: only the enhanced renderers use the result; console VRAM is
-  produced from the integer coordinates. GRAPHICS.md "Known limitations".
-- Tests: `pgxp`.
+- Purpose: single answer, only when the key has exactly one candidate.
+- Invariant: only the enhanced renderers use these values; console VRAM is
+  produced from the integer coordinates. Tests: `pgxp`, `pgxp frame`.
+
+## psx/pgxp_cpu.c — derived vertices
+
+### `void pgxp_cpu(psx *p, u32 instr)`
+
+- Purpose: called before each interpreted instruction (and each
+  instruction-level native model) while the cache exists. Follows precise
+  vertices through LW/LH/LHU (lookup by value), MFC2 SXY, shifts,
+  ADD/ADDU/SUB/SUBU, OR packing, ADDIU, ANDI 0xFFFF, and adds derived
+  vertices to the cache on SW and on the second half of an SH pair.
+- Invariant: never changes the machine; a shadow is used only while its
+  register still holds the described value.
+
+### `void pgxp_cpu_reset(nr_pgxp *c)`
+
+- Purpose: clears the register and half-word shadows.
+
+## psx/gpu.c — PGXP and widescreen in the recorder
+
+- `pgxp_triangle`: precise positions and depths per polygon (full, partial
+  with estimated depth, or none).
+- `pgxp_sort_frame` (at every vblank with a recorder): commands after the
+  last fully projected polygon are drawn at the game's integer positions;
+  in widescreen, decides 3D or 4:3 for the frame
+  (`nr_rdisplay.pillarbox`), narrows the HUD around the screen centre and
+  billboards (`RF_BILLBOARD`) around their own centre, and sets the GTE
+  narrowing (`gte.ws_num`/`ws_den`) for the next frame.
+- `nr_video_frame_rect` (`src/platform/video.c`): every presenter uses it to
+  show a pillarboxed frame at 4:3.
 
 ## platform/sysinfo.h — host hardware
 

@@ -26,6 +26,7 @@ typedef struct {
     const nr_rdisplay *display;   /* display state of the frame (hires path) */
     const nr_canvas *overlay;     /* may be NULL */
     u32 frame;
+    bool pillarbox;               /* widescreen: show this frame at 4:3 */
 } nr_vpresent;
 
 typedef struct nr_vbackend nr_vbackend;
@@ -59,6 +60,9 @@ struct nr_vbackend {
 /* destination rectangle of the picture inside the window */
 void nr_video_dest_rect(const nr_gfx_settings *s, int win_w, int win_h, int pic_w, int pic_h,
                         int native_w, int native_h, int *x, int *y, int *w, int *h);
+/* the same for a presented frame: a 2D-only frame in widescreen keeps 4:3 */
+void nr_video_frame_rect(const nr_gfx_settings *s, const nr_vpresent *p, int win_w, int win_h, int pic_w, int pic_h,
+                         int *x, int *y, int *w, int *h);
 
 bool nr_vb_software_create(nr_vbackend *b);
 bool nr_vb_opengl_create(nr_vbackend *b);

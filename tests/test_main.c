@@ -2045,6 +2045,63 @@ static void test_pgxp_frame(void)
     psx_destroy(p);
 }
 
+/* Widescreen: the camera view observer widens only the horizontal view
+ * test, and only while the GTE narrows the projection. */
+static void test_widescreen_view(void)
+{
+    static const u32 code[][2] = {
+        {0x80016A88u, 0x2470FA30u}, {0x80016A94u, 0xA464FA30u}, {0x80016A98u, 0xA602000Cu},
+        {0x80016B54u, 0x92040004u}, {0x80016B6Cu, 0x8E030000u}, {0x80016B7Cu, 0xAC430000u}};
+    const u32 view = 0x800AFA30u;
+    u8 s[2];
+    u16 m;
+    unsigned i;
+    psx *p;
+    fprintf(stderr, "[widescreen view]\n");
+    /* 2^s0 + 2^s1 = 9 (focal length 180): the largest value <= 9 * 3/4 is 6 */
+    s[0] = 3; s[1] = 0; m = 12;
+    CHECK(nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 2); CHECK_EQ(s[1], 1); CHECK_EQ(m, 10);
+    s[0] = 2; s[1] = 1; m = 10;                 /* 6 -> 4 = 2 + 2 */
+    CHECK(nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 1); CHECK_EQ(s[1], 1); CHECK_EQ(m, 9);
+    s[0] = 3; s[1] = 2; m = 14;                 /* 12 -> 9 = 8 + 1, margin rounded up */
+    CHECK(nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 3); CHECK_EQ(s[1], 0); CHECK_EQ(m, 13);
+    s[0] = 0; s[1] = 0; m = 8;                  /* 2 cannot be made smaller */
+    CHECK(!nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 0); CHECK_EQ(m, 8);
+    s[0] = 3; s[1] = 0; m = 12;
+    CHECK(!nr_widescreen_lens(s, &m, 1, 1));
+    CHECK(!nr_widescreen_lens(s, &m, 0, 1));
+    s[0] = 16;
+    CHECK(!nr_widescreen_lens(s, &m, 3, 4));
+
+    /* another executable: no observer */
+    p = new_machine();
+    if (!p) { CHECK(p != NULL); return; }
+    nr_widescreen_register(p);
+    CHECK_EQ(p->novr, 0);
+    for (i = 0; i < sizeof(code) / sizeof(code[0]); i++) psx_ram_w32(p, code[i][0], code[i][1]);
+    nr_widescreen_register(p);
+    nr_widescreen_register(p);
+    CHECK_EQ(p->novr, 1);
+    psx_ram_w8(p, view, 3); psx_ram_w8(p, view + 1, 0); psx_ram_w8(p, view + 2, 3); psx_ram_w8(p, view + 3, 2);
+    psx_ram_w16(p, view + 12, 12); psx_ram_w16(p, view + 14, 14);
+    p->cpu.cop0[C0_SR] = 0x40000000u;
+    for (i = 0; i < 2; i++) {
+        p->gte.ws_num = i ? 3 : 0;
+        p->gte.ws_den = i ? 4 : 1;
+        p->cpu.r[16] = view;
+        cpu_set_pc(p, 0x80016B54u);
+        cpu_run(p, p->cycles + 1);
+        CHECK_EQ(psx_ram_r32(p, view), i ? 0x02030102u : 0x02030003u);
+        CHECK_EQ(psx_ram_r16(p, view + 12), i ? 10 : 12);
+        CHECK_EQ(psx_ram_r16(p, view + 14), 14);
+    }
+    psx_destroy(p);
+}
+
 static float color_hue_ratio(const float c[3]) { float r = nr_gfx_srgb_to_linear(c[0]); return r > 0.0f ? nr_gfx_srgb_to_linear(c[1]) / r : 0.0f; }
 
 static void test_color(void)
@@ -2118,6 +2175,7 @@ int main(int argc, char **argv)
     test_color();
     test_pgxp();
     test_pgxp_frame();
+    test_widescreen_view();
     test_gfx_budget();
     test_discsel();
     test_hid();

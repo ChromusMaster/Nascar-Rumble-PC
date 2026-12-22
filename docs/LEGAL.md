@@ -47,9 +47,10 @@ only **non-expressive metadata**:
   (`src/disc/manifest_slus01068.c`);
 - the SHA-1 of the executable;
 - routine addresses and a few instruction words per routine as a signature
-  (`src/native/native.c`, `src/native/pace.c`, `src/mods/mods.c`), used only
-  to check that the code in memory is the expected one before replacing or
-  observing it;
+  (`src/native/native.c`, `src/native/pace.c`, `src/native/widescreen.c`,
+  `src/mods/mods.c`, and the widescreen unit test in `tests/test_main.c`),
+  used only to check that the code in memory is the expected one before
+  replacing or observing it;
 - VRAM CRC32 values for regression (`tests/golden_slus01068.txt`).
 
 None of these values allows rebuilding game content.

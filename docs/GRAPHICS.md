@@ -253,6 +253,21 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   with bars at the sides, and the GTE is not narrowed meanwhile, so 2D that
   the game places with the GTE stays in place. A frame with neither (the
   same frame shown twice by a 30 fps game) keeps the last choice.
+- **Edges**. The game also tests points in camera space against its own
+  4:3 view, which the GTE narrowing does not touch, so terrain and objects
+  at the left and right edges were dropped (holes showing the sky). The
+  camera setup (`80016A50`) copies two shift values and a sphere margin from
+  the active lens to `800AFA30`; the object and terrain-sector sphere tests
+  read them there and the terrain vertex outcodes read the scratchpad copy.
+  An observer (`src/native/widescreen.c`) replaces them, while the GTE is
+  narrowed, with those of a view at least 4/3 wider. The test can only
+  multiply by a sum of two powers of two, so the race camera keeps
+  everything up to about 20 pixels past each edge, where the GPU clips it
+  (about 1 % more primitives). Native routines read the same values. No game
+  code or lens data is changed.
+- Widescreen changes what the game computes (the projection, the view tests
+  and, through the extra drawing, the pace): a scripted race diverges from
+  the 4:3 run, so it is not used for fidelity tests.
 
 Measured on the same race (`--widescreen`): 747 frames shown at 16:9, 2 003
 at 4:3 (menus and loading), 120 606 HUD primitives and 7 250 billboards

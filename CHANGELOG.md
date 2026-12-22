@@ -15,6 +15,20 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - Version 0.0.5-alpha (Debian `1:0.0.5~alpha`). It covers every change
   below since 0.0.4-alpha01, above all the exact event dispatch (new golden
   values) and the native race routines with zero refused calls.
+- Widescreen: no more missing terrain or objects at the left and right edges.
+  The game tested points against its own 4:3 view before projecting them,
+  so everything only inside the wider view was dropped. An observer in the
+  camera setup (`80016B54`, `src/native/widescreen.c`) now replaces, while
+  widescreen is on, the lens values that every horizontal view test reads
+  at `800AFA30` (object and terrain-sector sphere tests, terrain vertex
+  outcodes through the scratchpad copy) with those of a view at least 4/3
+  wider. In ten race moments compared at the same game state, 29.5 % of the
+  pixels in the outer eighths of the picture filled in, a much wider test
+  changed none of them, and about 1 % more GPU primitives are drawn. The
+  native routines read the same values (identical frames with
+  `--native-trials`). Widescreen off is unchanged (all golden values hold);
+  a unit test checks the lens calculation and that the observer changes
+  nothing while widescreen is off.
 
 ## Unreleased (main)
 

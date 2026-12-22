@@ -586,6 +586,8 @@ static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
     }
     if (a->pgxp) a->pgxp->ws_on = s->widescreen;
     if (!s->widescreen) { a->p->gte.ws_num = 0; a->p->gte.ws_den = 1; }
+    /* The game's view tests follow the wider view (src/native/widescreen.c). */
+    if (s->widescreen && a->report.exe_sha1_match) nr_widescreen_register(a->p);
 }
 
 void nr_app_enable_recording(nr_app *a, bool on)

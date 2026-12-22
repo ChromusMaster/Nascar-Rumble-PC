@@ -34,7 +34,7 @@ u8 nr_adpcm_decode_block(const u8 *blk, bool has_flags, nr_adpcm_state *st, s16 
  * accumulate); the pair with the smallest squared error is kept. */
 void nr_adpcm_encode_block(const s16 in[28], u8 flags, nr_adpcm_state *st, u8 out[16])
 {
-    u8 best[16];
+    u8 best[16] = { 0 };
     s64 best_err = -1;
     nr_adpcm_state best_st = *st;
     int filter, shift, i;

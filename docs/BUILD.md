@@ -387,6 +387,7 @@ licence, see `THIRD_PARTY_NOTICES.md`) together with the `.exe` files.
 | `OpenGL 3.3 core context: ...` in the log | the driver has no OpenGL 3.3; the engine falls back to the software renderer automatically. Update the driver or choose "Software" |
 | `permission denied for /dev/hidrawN` | install the udev rule (see [CONTROLLERS.md](CONTROLLERS.md)) or use the controller through the system driver |
 | `dpkg-shlibdeps: error: no dependency information found` | build from a clean folder with the distribution's own compiler and SDL package |
+| MSVC: `LNK1235` (corrupt or invalid COFF symbol table) in `nrcore.lib`, now and then | build again (the file was found intact each time, so a link most likely read it while it was being written). Two tests of the cause: build `--target nrcore` first and then the rest; or exclude the MSVC build folders (only those) from the antivirus' real-time scan. The exclusion lowers the protection of those folders: it is the user's decision, and if the error comes back anyway the antivirus was not the cause and the exclusion should be removed |
 
 ## 8. Reproducibility
 

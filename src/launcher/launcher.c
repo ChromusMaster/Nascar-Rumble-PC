@@ -262,7 +262,7 @@ static void mod_name_cb(void *user, const char *name, bool is_dir)
     char rel[96];
     int i;
     if (!is_dir || c->L->nmods >= 16 || strlen(c->cat) + strlen(name) + 2 > sizeof(rel)) return;
-    snprintf(rel, sizeof(rel), "%s/%s", c->cat, name);
+    if (snprintf(rel, sizeof(rel), "%s/%s", c->cat, name) >= (int)sizeof(rel)) return;
     for (i = 0; i < c->L->nmods; i++) if (strcmp(c->L->mods[i], rel) == 0) return;
     nr_strlcpy(c->L->mods[c->L->nmods++], rel, sizeof(c->L->mods[0]));
 }

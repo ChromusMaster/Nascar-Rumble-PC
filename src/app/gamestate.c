@@ -117,7 +117,7 @@ bool nr_gamestate_camera(psx *p, int player, nr_gs_camera *c)
      * a metre, while the other player's view is far away */
     {
         double best = 4000.0 * 4000.0;
-        float bm[9];
+        float bm[9] = { 0 };
         for (i = 0; i < 2; i++) {
             u32 v;
             s32 q[3];

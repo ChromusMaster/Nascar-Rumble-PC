@@ -57,6 +57,17 @@ void nr_spatial_update(nr_spatial *s, const nr_spatial_listener *l, const nr_spa
  * waiting at the device, for the clock drift control (pass 0 offline). */
 u32 nr_spatial_process(nr_spatial *s, const nr_spu_frame *in, u32 n, u32 queued, s16 *out, u32 cap);
 
+/* measurements since creation (wall-clock time of this process) */
+typedef struct {
+    u64 frames;              /* nr_spatial_update calls */
+    u64 samples;             /* input samples processed (44.1 kHz) */
+    u64 rays_occlusion, rays_reflection, rays_environment;
+    u64 ns_rays;             /* time inside the ray queries' callers */
+    u64 ns_update;           /* whole nr_spatial_update */
+    u64 ns_process;          /* whole nr_spatial_process (blocks + resampler) */
+} nr_spatial_stats;
+void nr_spatial_get_stats(const nr_spatial *s, nr_spatial_stats *out);
+
 /* building blocks, exposed for the tests */
 void nr_spatial_pan_speakers(int channels, float azimuth_deg, float gains[8]);
 void nr_spatial_itd_ild(float azimuth_deg, float itd_s[2], float shadow_alpha[2]);

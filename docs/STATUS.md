@@ -153,7 +153,7 @@ with AMD's code (`-DNR_FSR=ON`, `-DNR_CAS=ON`; see
 | CHD images | the user's disc converted with MAME `chdman` 0.289 (default codecs `cdlz,cdzl,cdfl`, and `cdzl` only): all 111,075 raw sectors equal to the `.bin`, ECC rebuilt on 110,921 data sectors; `nrtool verify` 108/108; the game tests from the CHD: 1,014 ok, golden values reproduced; synthetic CHD (LZMA, FLAC, stored pregap) equal to its `.cue`/`.bin`; a window race from the CHD (Direct3D 11, texture pack) equal to the same race from the `.bin` pixel for pixel |
 | Texture packs | dump of a scripted race: 259 pictures; a red player car (`<index>.png`) drawn on the software renderer and in windows on OpenGL, Direct3D 9, 10, 11 and 12 (frame 5,590: the GPU renderers equal to each other, Direct3D 9 within 0.03/255) |
 | Sound and music packs | 29 sound effects replaced from the menus on; all 7 `.AV` music streams replaced; test tones of 440 / 660 Hz came out at 439.75 / 659.75 Hz (music rate measured: 14,262 Hz) |
-| 3D audio | unit tests (`audio3d`); scripted race with headphones and full ray tracing on both engines (own, Steam Audio 4.8.1): menus identical to the console's output, ears decorrelated in the race (0.94 → 0.77–0.85), no non-finite samples; 5.1 with upmix fills six channels; window run on Direct3D 11 at 48 kHz; the race took 82 s instead of 79 s headless |
+| 3D audio | unit tests (`audio3d`); scripted race with headphones and full ray tracing on both engines (own, Steam Audio 4.8.1): menus identical to the console's output, ears decorrelated in the race (0.94 → 0.77–0.85), no non-finite samples; 5.1 with upmix fills six channels; window run on Direct3D 11 at 48 kHz; measured cost (Release): 159 rays per racing frame at 0.69 µs each, whole processing 1.13 % of one core, see [AUDIO.md](AUDIO.md#measured-cost-2026-12-22) |
 | RAM: cars, cameras, sound | six cars in the object pool, camera position and orientation (equal to the rotation the game sends to the geometry coprocessor; the car on the camera's axis), 660 voices mapped to their records, 217/217 placed voices panned to the emitter's side; two-player race: both cameras |
 | Track mesh | `TSEG` decoded on all 21 race tracks; drawn vertices match decoded ones exactly; projection on the screenshot lands on road edges and rails |
 | Launcher | Advanced tab lists the mods found (English and Portuguese screenshots); switching two on and one off and saving writes `mods.load` and keeps the other entries |
@@ -476,7 +476,8 @@ exit). None of these was triggered by the game in the tests.
 10. Audio: option D of the audio plan (recreating treble with an AI
    super-resolution model, as an asset pack) was set aside by the user on
    2026-12-22. Ideas left: a measured HRTF for the own engine (Steam Audio
-   already uses one), the materials of the track faces (`TTEX`) for the
+   already uses one; set aside by the user, open for forks: what it takes
+   is in [AUDIO.md](AUDIO.md#measured-hrtfs-open-for-forks)), the materials of the track faces (`TTEX`) for the
    rays, the listener of the second player in split screen (the first
    player's camera is used), shipping `phonon.dll` in packages (its licence
    and notices would have to go with it).

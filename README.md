@@ -30,6 +30,7 @@
 
 - [What is this?](#what-is-this)
 - [Current status](#current-status)
+- [Why is there still a MIPS interpreter?](#why-is-there-still-a-mips-interpreter)
 - [Repository layout](#repository-layout)
 - [Requirements](#requirements)
 - [Building and running](#building-and-running)
@@ -129,6 +130,30 @@ and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 | Linux (x86-64) | GCC and Clang, SDL3 or SDL2; unit tests and sanitizers pass in CI (2026-12-15); boot to race verified with OpenGL (Mesa) in earlier builds |
 | Debian 13 / Ubuntu 26.04 | `.deb` built for both; not yet installed on a clean system |
 | macOS | not supported |
+
+## Why is there still a MIPS interpreter?
+
+1. **The law.** Translating, decompiling or recompiling the game's
+   executable produces a work derived from the game's code. So the
+   repository never holds the game's code, its disassembly or any
+   translation of it ([docs/LEGAL.md](docs/LEGAL.md)); two files that were
+   register-level translations were removed on 2026-12-22.
+2. **What is already native.** Routines rewritten from what they do (never
+   from their instructions) and checked bit for bit against the original,
+   plus instruction-level models that decode the user's own disc at run
+   time. With them, a single-player race needs 89.5 % fewer interpreted
+   instructions from boot to the start of the race, with zero refused calls
+   and identical frames ([measurements](docs/STATUS.md#native-race-checkpoint)).
+3. **What is left, and why.** Rare routines, device routines (CD, pads,
+   timers, sound) and code the game loads from the disc while it runs. A
+   routine is replaced only when it is proven to behave exactly like the
+   original; until then the interpreter runs it, and it stays as the safety
+   net for anything not yet covered.
+4. **The way forward.** Cover the rest routine by routine, with input scripts
+   that reach every mode, until 100 %. A recompilation generated on the
+   user's PC from the user's own disc (like the local, private race map
+   already used for profiling) would stay in the build folder and never be
+   committed; whether to do it is the user's decision.
 
 ## Repository layout
 

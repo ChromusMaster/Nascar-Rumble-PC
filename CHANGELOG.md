@@ -101,6 +101,11 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - Track mesh: the `TSEG` chunks of `Ctrk` decoded (packed vertices, faces);
   checked against the vertices the game transforms; all 21 race tracks
   decode (`nrtool ctrk-obj` exports OBJ).
+- Audio cost measured and reduced (`docs/AUDIO.md`): rays counted and timed
+  (0.69 µs per ray in Release), whole processing 1.13 % of one core; the
+  head-shadow filter without divisions, silent voices skipped, a plain copy
+  when no rate conversion is needed (-20 % in Debug). Release builds with
+  `-O3` and warnings as errors build again (three new warnings fixed).
 - Diagnostics: `--gte-log` (every perspective transform of a frame),
   `--voice-log` (sounding SPU voices), `--ram-at` also writes the
   scratchpad; `--watch-pc` prints more registers.

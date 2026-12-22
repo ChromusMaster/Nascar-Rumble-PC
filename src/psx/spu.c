@@ -129,6 +129,8 @@ typedef struct {
     u32 mask;           /* voices delivered apart */
     s32 rev_gain;       /* Q15: share of the SPU reverb in the bed */
     s32 rl[24], rr[24]; /* this sample's share of the bed, per voice */
+    s16 gvl[24], gvr[24]; /* volumes of the cached level below */
+    float g[24];        /* power of the two volumes, per voice */
     nr_spu_frame *ring;
     u32 cap, w, r;
 } spu_render;
@@ -464,8 +466,11 @@ static s16 voice_sample(psx *p, int vi, s32 *outl, s32 *outr, s32 *rend)
              * apart gets one level, the power of the game's two volumes */
             spu_render *rd = RND(p);
             if (rd->mask & (1u << vi)) {
-                float g = sqrtf(((float)vl * vl + (float)vr * vr) * 0.5f);
-                rd->ring[rd->w].v[vi] = clamp16v((s32)((float)*rend * g / 32768.0f));
+                if (vl != rd->gvl[vi] || vr != rd->gvr[vi] || rd->g[vi] == 0.0f) {
+                    rd->gvl[vi] = vl; rd->gvr[vi] = vr;
+                    rd->g[vi] = sqrtf(((float)vl * vl + (float)vr * vr) * 0.5f) / 32768.0f;
+                }
+                rd->ring[rd->w].v[vi] = clamp16v((s32)((float)*rend * rd->g[vi]));
                 *rend = 0;
             } else {
                 rd->ring[rd->w].v[vi] = 0;

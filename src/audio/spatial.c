@@ -59,6 +59,7 @@ typedef struct {
     float occ_gain, tocc_gain, occ_a, tocc_a, occ_z[2];
     tap taps[NTAPS];
     float energy;
+    u32 quiet;                   /* consecutive silent blocks */
 } voice;
 
 struct nr_spatial {
@@ -92,6 +93,7 @@ struct nr_spatial {
     float lfe_z;
     float block_mono[24][BLOCK];
     float block_out[BLOCK * 8];
+    nr_spatial_stats st;
 };
 
 /* ------------------------------------------------------------------ helpers */
@@ -304,7 +306,9 @@ static void occlusion(nr_spatial *s, voice *v)
         for (j = 0; j < 3; j++) tgt[j] = v->pos[j] + (rndf(s) - 0.5f) * 1.6f;
         for (j = 0; j < 3; j++) d[j] = tgt[j] - s->lis.pos[j];
         len = sqrtf(dot3(d, d));
-        if (len < 0.5f || !nr_rt_occluded(s->rt, s->lis.pos, d, 0.02f, 0.98f)) vis++;
+        if (len < 0.5f) { vis++; continue; }
+        s->st.rays_occlusion++;
+        if (!nr_rt_occluded(s->rt, s->lis.pos, d, 0.02f, 0.98f)) vis++;
     }
     {
         float f = (float)vis / (float)n;
@@ -324,11 +328,13 @@ static void reflections(nr_spatial *s, voice *v)
     for (k = 0; k < n; k++) {
         float d[3], t, nrm[3], h[3], toL[3], l2, path;
         fib_dir(k, n, rot, d);
+        s->st.rays_reflection++;
         if (!nr_rt_closest(s->rt, v->pos, d, 0.05f, 80.0f, &t, nrm)) continue;
         for (j = 0; j < 3; j++) h[j] = v->pos[j] + d[j] * t + nrm[j] * 0.05f;
         for (j = 0; j < 3; j++) toL[j] = s->lis.pos[j] - h[j];
         l2 = sqrtf(dot3(toL, toL));
         if (l2 < 0.2f || dot3(toL, nrm) <= 0) continue;
+        s->st.rays_reflection++;
         if (nr_rt_occluded(s->rt, h, toL, 0.001f, 0.999f)) continue;
         path = t + l2;
         if (path < direct + 0.7f || nc >= 16) continue;
@@ -374,6 +380,7 @@ static void environment(nr_spatial *s)
     for (k = 0; k < n; k++) {
         float d[3], t, nrm[3];
         fib_dir(k, n, rot, d);
+        s->st.rays_environment++;
         if (nr_rt_closest(s->rt, s->lis.pos, d, 0.05f, 60.0f, &t, nrm)) { hits++; sum += t; }
     }
     {
@@ -387,7 +394,19 @@ static void environment(nr_spatial *s)
     }
 }
 
+static void update_inner(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24]);
+
 void nr_spatial_update(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24])
+{
+    u64 t0 = nr_time_ns();
+    update_inner(s, l, src);
+    s->st.frames++;
+    s->st.ns_update += nr_time_ns() - t0;
+}
+
+void nr_spatial_get_stats(const nr_spatial *s, nr_spatial_stats *out) { *out = s->st; }
+
+static void update_inner(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24])
 {
     int i;
     if (!l || !l->valid || s->cfg.mode == NR_SPATIAL_OFF) {
@@ -415,14 +434,24 @@ void nr_spatial_update(nr_spatial *s, const nr_spatial_listener *l, const nr_spa
             v->rear = v->trear;
             v->primed = true;
         }
-        if (s->rt && s->cfg.raytrace >= NR_RT_OCCLUSION && v->energy > 1e-7f) occlusion(s, v);
-        else { v->tocc_gain = 1.0f; v->tocc_a = 1.0f; }
-        if (s->rt && s->cfg.raytrace == NR_RT_FULL && v->energy > 1e-7f) reflections(s, v);
-        else for (k = 0; k < NTAPS; k++) v->taps[k].tgain = 0.0f;
+        {
+            u64 t0 = nr_time_ns();
+            if (s->rt && s->cfg.raytrace >= NR_RT_OCCLUSION && v->energy > 1e-7f) occlusion(s, v);
+            else { v->tocc_gain = 1.0f; v->tocc_a = 1.0f; }
+            if (s->rt && s->cfg.raytrace == NR_RT_FULL && v->energy > 1e-7f) reflections(s, v);
+            else for (k = 0; k < NTAPS; k++) v->taps[k].tgain = 0.0f;
+            s->st.ns_rays += nr_time_ns() - t0;
+        }
     }
-    if (s->steam) nr_steam_update(s->steam, l, src);
-    else if (s->rt && s->cfg.raytrace == NR_RT_FULL) environment(s);
-    else { s->twet = 0.0f; }
+    if (s->steam) {
+        u64 t0 = nr_time_ns();
+        nr_steam_update(s->steam, l, src);
+        s->st.ns_rays += nr_time_ns() - t0;      /* Steam Audio's simulation */
+    } else if (s->rt && s->cfg.raytrace == NR_RT_FULL) {
+        u64 t0 = nr_time_ns();
+        environment(s);
+        s->st.ns_rays += nr_time_ns() - t0;
+    } else { s->twet = 0.0f; }
 }
 
 /* ------------------------------------------------------------------ per block */
@@ -438,11 +467,15 @@ static float dl_read(const float *dl, u32 w, float delay)
 }
 
 /* Brown-Duda head shadow (bilinear transform), one ear */
+/* r = K / beta with K = 2 fs (bilinear transform) and beta = 2c/a; the
+ * coefficients are linear in alpha, so only multiplications per sample */
+#define SH_R ((2.0f * (float)FS) / (2.0f * SPEED_OF_SOUND / HEAD_RADIUS))
+#define SH_INV (1.0f / (SH_R + 1.0f))
+#define SH_A1 ((1.0f - SH_R) * SH_INV)
 static float shadow(float x, float alpha, float *x1, float *y1)
 {
-    const float beta = 2.0f * SPEED_OF_SOUND / HEAD_RADIUS, K = 2.0f * FS, r = K / beta;
-    float b0 = (alpha * r + 1.0f) / (r + 1.0f), b1 = (1.0f - alpha * r) / (r + 1.0f), a1 = (1.0f - r) / (r + 1.0f);
-    float y = b0 * x + b1 * *x1 - a1 * *y1;
+    float b0 = (alpha * SH_R + 1.0f) * SH_INV, b1 = (1.0f - alpha * SH_R) * SH_INV;
+    float y = b0 * x + b1 * *x1 - SH_A1 * *y1;
     *x1 = x;
     *y1 = y;
     return y;
@@ -613,6 +646,9 @@ static void process_block(nr_spatial *s)
             if (s->pend[i].v[vi]) any = true;
         }
         if (!any && !s->v[vi].placed) continue;
+        /* silent for longer than the delay line: nothing left to sound */
+        if (!any) { if (++s->v[vi].quiet > DL / BLOCK + 1) { s->v[vi].energy = 0; continue; } }
+        else s->v[vi].quiet = 0;
         if (s->cfg.mode == NR_SPATIAL_OFF) {
             /* not placed: the voice is centred (cannot happen: the mask is empty) */
             for (i = 0; i < BLOCK; i++) { out[i * s->nch] += s->block_mono[vi][i] * 0.7071f; out[i * s->nch + 1] += s->block_mono[vi][i] * 0.7071f; }
@@ -634,7 +670,18 @@ static void process_block(nr_spatial *s)
     s->post_w += BLOCK;
 }
 
+static u32 process_inner(nr_spatial *s, const nr_spu_frame *in, u32 n, u32 queued, s16 *out, u32 cap);
+
 u32 nr_spatial_process(nr_spatial *s, const nr_spu_frame *in, u32 n, u32 queued, s16 *out, u32 cap)
+{
+    u64 t0 = nr_time_ns();
+    u32 r = process_inner(s, in, n, queued, out, cap);
+    s->st.samples += n;
+    s->st.ns_process += nr_time_ns() - t0;
+    return r;
+}
+
+static u32 process_inner(nr_spatial *s, const nr_spu_frame *in, u32 n, u32 queued, s16 *out, u32 cap)
 {
     u32 i, o = 0;
     double target = (double)s->cfg.out_rate * 0.05;   /* ~50 ms queued */
@@ -651,6 +698,22 @@ u32 nr_spatial_process(nr_spatial *s, const nr_spu_frame *in, u32 n, u32 queued,
     for (i = 0; i < n; i++) {
         s->pend[s->npend++] = in[i];
         if (s->npend == BLOCK) { process_block(s); s->npend = 0; }
+    }
+    /* exactly 1:1 (44.1 kHz offline): a copy */
+    if (s->step == 1.0 && s->ratio == 1.0 && s->rpos == floor(s->rpos)) {
+        while (o < cap && (u64)s->rpos < s->post_w) {
+            const float *f = s->post + ((u64)s->rpos % POST_CAP) * (u64)s->nch;
+            int c;
+            for (c = 0; c < s->nch; c++) {
+                float x = f[c], ax = fabsf(x), v;
+                if (ax > 0.89f) x = (x < 0 ? -1.0f : 1.0f) * (0.89f + 0.11f * tanhf((ax - 0.89f) / 0.11f));
+                v = x * 32767.0f;
+                out[o * (u32)s->nch + (u32)c] = (s16)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : (int)lrintf(v));
+            }
+            o++;
+            s->rpos += 1.0;
+        }
+        return o;
     }
     /* resample: output frame at input position rpos (absolute) */
     while (o < cap) {

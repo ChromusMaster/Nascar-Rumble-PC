@@ -73,8 +73,8 @@ before.
    - reverb: 16 rays from the listener measure how enclosed it is and the
      mean free path; Sabine's formula gives the reverb time and level of an
      8-line feedback delay network.
-   The rays run on the processor (about 45,000 per second, a few percent of
-   one core); no graphics card is involved.
+   The rays run on the processor; no graphics card is involved (measured
+   cost below).
 5. **Output**: resampled to the device rate; the same resampler follows
    the drift between the emulated and the device clocks (at most ±0.5 %).
 
@@ -90,6 +90,56 @@ bounces). The SDK is not part of this repository: build with
 `libphonon.so` (Linux) next to the programs. Without them the engine says
 so in the log and uses its own processing.
 
+## Measured HRTFs (open for forks)
+
+The own engine models the head with formulas (Woodworth's time difference,
+Brown and Duda's head shadow). It needs no data and runs everywhere, but it
+is generic: elevation and front/back cues are weak. Steam Audio uses a
+measured HRTF (its default set) and can load another one from a SOFA file
+(`IPL_HRTFTYPE_SOFA`). A measured HRTF in the own engine was set aside on
+2026-12-22: at this stage of the project it does not pay off. **Anyone who
+forks the project and wants to work on it is welcome to**; what it takes is
+written here.
+
+**Measuring one** (a personal HRTF) is laboratory work:
+
+- an anechoic or very dry room;
+- small microphones at the entrance of both ear canals (or a dummy head);
+- a loudspeaker moved to hundreds of directions around the head (an arc and
+  a turntable), playing exponential sine sweeps;
+- an audio interface with known latency;
+- processing: deconvolution of the sweeps into impulse responses, time
+  windowing (to remove room reflections), diffuse-field equalisation,
+  headphone compensation, and storage in the AES69 "SOFA" format.
+
+**Without a laboratory:**
+
+- public measured sets: MIT KEMAR (a dummy head), CIPIC (UC Davis, dozens of
+  subjects), ARI (Acoustics Research Institute, Vienna), SADIE II (University
+  of York), LISTEN (IRCAM). Each has its own licence and attribution terms:
+  read them before shipping any file with the engine, and keep the files
+  outside the repository if the licence does not allow redistribution;
+- a numerically simulated HRTF from a 3D scan of the head and ears (for
+  example the open-source Mesh2HRTF project).
+
+**What the own engine would need:**
+
+1. A SOFA reader. SOFA files are netCDF-4/HDF5: either a library (a new
+   dependency, to be listed in `THIRD_PARTY_NOTICES.md`) or an offline
+   converter to a small project format (impulse responses per direction).
+2. Choosing or interpolating the impulse responses of the nearest measured
+   directions for each voice, every frame, without clicks (crossfade).
+3. Convolution per voice and ear: partitioned FFT convolution of 128–512
+   taps for up to 24 voices, or minimum-phase filters plus a separate time
+   difference (cheaper).
+4. A setting (`audio.hrtf = model | <file.sofa>`) and tests like those of
+   `nr_audio3d_tests` (direction, time difference, level) with a synthetic
+   SOFA file.
+
+The quickest path is to pass a SOFA file to Steam Audio
+(`src/audio/steamaudio.c`, `IPLHRTFSettings.sofaFileName`), which needs no
+new code in the own engine.
+
 ## Validation (2026-12-22)
 
 - Unit tests (`nr_audio3d_tests`): panning laws, the head model, ray queries,
@@ -102,4 +152,32 @@ so in the log and uses its own processing.
   between the ears falls from 0.94 to 0.77–0.85 (the cars are placed); no
   non-finite samples; 5.1 with upmix fills all six channels. Window run on
   Direct3D 11 with 48 kHz headphone output.
-- The time of the scripted race rose from 79 to 82 s with full ray tracing.
+
+## Measured cost (2026-12-22)
+
+Scripted race of 5,600 frames (93.4 s of game, of which 1,198 frames,
+about 20 s, are racing), headless, one x86-64 core of the development PC,
+headphones with full ray tracing. The engine counts every ray and times the
+processing (`audio measured:` lines in the log at exit); the totals are the
+process's CPU time (`time:` line), which other programs on the PC do not
+distort the way wall time does.
+
+| | Release (`-O3`) | Debug |
+|---|---:|---:|
+| Rays (own engine) | 189,995: occlusion 40,182, reflections 130,645, environment 19,168 | same |
+| Rays per frame while racing | 159 (about 9,500 per second) | same |
+| Time per ray (BVH over 27,784 triangles) | **0.69 µs** | 2.92 µs |
+| All rays | 0.13 s (0.66 % of one core while racing) | 0.55 s |
+| Sample processing (placement, echoes, reverb, output) | 0.93 s | 2.92 s |
+| Whole audio processing, own engine | **1.06 s = 1.13 % of one core** (0.19 ms per frame of 16.7 ms) | 3.48 s = 3.72 % |
+| The same at 48 kHz | 1.39 s = 1.49 % | 4.20 s = 4.49 % |
+| Steam Audio (its simulation 1.30 s) | 2.11 s = 2.26 % | 2.67 s = 2.86 % |
+| CPU time of the race: console audio → own engine | 20.8–21.2 s → 22.1–22.6 s | 74.5 s → 79.4 s |
+
+In a window the emulation is paced at 59.8 frames per second, so the race
+takes the same time; the processing only uses about 1 % more of one core
+(Release). The first version (before the optimisation of 2026-12-22:
+head-shadow filter without divisions, silent voices skipped, a plain copy
+when no rate conversion is needed, the voice level cached in the SPU's
+output path) took 4.33–4.43 s in Debug; now 3.48 s (-20 %). The rest could
+move to a worker thread, off the emulation's core.

@@ -136,6 +136,12 @@ seems to need one, stop and ask the user.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
   state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, `AUDIO.md`, `RAM_MAP.md`,
   `FORMATS.md`, …) and `CHANGELOG.md`.
+- **No recompilation of the executable in the repository:** translating,
+  decompiling or recompiling `SLUS_010.68` makes a derived work; never
+  propose committing one. Native code is written from behaviour and checked
+  bit for bit; a recompilation could only be generated locally from the
+  user's disc, never committed, and only if the user decides so. See
+  README "[Why is there still a MIPS interpreter?](README.md#why-is-there-still-a-mips-interpreter)".
 - **Known limits:** see `docs/STATUS.md` ("Known differences"). A possible
   serious bug in `--verify-natives` (stall from a frame-5000 snapshot) is
   recorded as item 00 of "Pending"; it is to be investigated later.
@@ -266,3 +272,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-22 — Claude (claude-features) — CHD v5 reader, asset packs (textures, sounds, music/speech), cheats, verified RAM map and telemetry, Cpag/Ctrk/roster formats; RecompOne and nascar-rumble-modsdk credited (ideas only, no code copied).
 - 2026-12-22 — Claude (claude-features) — 3D audio with ray tracing (own engine and optional Steam Audio), launcher Audio tab, RAM map of cars/cameras/sound, TSEG track mesh decoded.
 - 2026-12-22 — Claude (claude-features) — documents refreshed; claude-features merged into main; Claude's next branch is claude-features-v2.
+- 2026-12-22 — Claude (claude-features-v2) — README section on why a MIPS interpreter remains; working fact against recompiling the executable in the repository.

@@ -156,7 +156,18 @@ nr_audio_out *nr_audio_out_create(nr_app *a)
 
 void nr_audio_out_destroy(nr_audio_out *o, nr_app *a)
 {
+    nr_spatial_stats st;
     if (!o) return;
+    nr_spatial_get_stats(o->sp, &st);
+    if (st.frames) {
+        double game_s = (double)st.frames / 59.94, rays = (double)(st.rays_occlusion + st.rays_reflection + st.rays_environment);
+        double ms_rays = st.ns_rays / 1e6, ms_upd = st.ns_update / 1e6, ms_proc = st.ns_process / 1e6;
+        NR_INFO("audio", "measured: %llu frames (%.1f s of game), %.0f rays (occlusion %llu, reflections %llu, environment %llu) = %.0f per frame, %.0f per second",
+                (unsigned long long)st.frames, game_s, rays, (unsigned long long)st.rays_occlusion, (unsigned long long)st.rays_reflection,
+                (unsigned long long)st.rays_environment, rays / (double)st.frames, rays / game_s);
+        NR_INFO("audio", "measured: rays %.1f ms (%.2f us per ray), per-frame update %.1f ms, sample processing %.1f ms; total %.1f ms = %.2f %% of one core over the game time",
+                ms_rays, rays > 0 ? st.ns_rays / 1e3 / rays : 0.0, ms_upd, ms_proc, ms_upd + ms_proc, (ms_upd + ms_proc) / (game_s * 10.0));
+    }
     if (a && a->disc) nr_disc_set_read_hook(a->disc, NULL, NULL);
     if (a && a->p) spu_render_config(a->p, false, 0, 100);
     nr_spatial_destroy(o->sp);

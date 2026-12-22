@@ -61,7 +61,7 @@ Do not redistribute that extracted template. Fill only the entries you intend to
 
 Accepted escapes are `\n`, `\\` and `\xNN` with two hexadecimal digits. `\x00`, malformed escapes, invalid UTF-8, surrogates and unsupported characters beyond Latin-1 reject the entry rather than truncating it. Preserve game control sequences when translating. The file limit is 1 MiB, with up to 4,096 front-end entries and 4,096 executable entries. Front-end IDs must be decimal integers from 0 through `INT_MAX`. Duplicate front-end IDs keep the first valid definition.
 
-Front-end strings share the existing 24 KiB reserved RAM area. Entries beyond that space retain the original fallback and generate a warning. The existing GetText hook still requires its instruction signature.
+Front-end strings share the existing 24 KiB reserved RAM area. Entries beyond that space retain the original fallback and generate a warning. The existing GetText hook still requires its code signature (the CRC32 of the routine's first 16 bytes).
 
 Executable translations must fit within the original string's own byte length. Longer translations are skipped with a warning. Adjacent zero bytes are no longer treated as spare string storage. These substitutions still operate on the in-memory executable; safe semantic identification of every string occurrence requires validation with the reference disc.
 

@@ -60,7 +60,7 @@ replaced without touching the core.
 | `src/native/pace.c` | steady physics step (two observers in the game's frame-timing routine) |
 | `src/native/widescreen.c` | widescreen view tests (one observer in the game's camera setup) |
 | `src/native/game_geometry.c` | native race routines (`engine.native_trials`); other race routines run through the instruction-level models |
-| `src/native/step.c`, `step_ranges.c` | instruction-level models: continue declined native calls in C, decoded at run time from the user's disc |
+| `src/native/step.c`, `step_ranges.c` | instruction-level models: continue declined native calls in C and run the model-only routines, decoded at run time from the user's disc |
 | `src/formats` | decoders of the game's formats, used by native routines and `nrtool` |
 | `src/app` | integration: options, identification, loading, captures, WAV audio, audio rate control |
 | `src/mods/mods.c` | `mods/Language` and other mods: texts (native GetText, EXE messages in RAM) and replacement files |

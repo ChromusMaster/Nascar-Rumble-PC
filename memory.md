@@ -41,8 +41,11 @@ Tools that extract data (`nrtool lsc`, `swvr-wav`, `export-text`, `--ram-at`,
 `--save-state-at`, …) write only where the user asks, for personal use.
 Translation mods ship **only text written for this project** (see
 `docs/MODS.md`). `scripts/check_package.py` must pass on every package.
-Identification metadata (file names, sizes, CRC32, SHA-1, routine signatures,
-golden VRAM CRCs) is allowed; it cannot rebuild content. Details:
+Identification metadata (file names, sizes, CRC32, SHA-1, routine signatures
+as CRC32 of code ranges, golden VRAM CRCs) is allowed; it cannot rebuild
+content. No translation of the game's code is kept: on 2026-12-22
+`geometry_paths.c` and `race.c` were removed and replaced by stubs in the
+history; their routines run through the instruction-level models. Details:
 `docs/LEGAL.md`.
 
 ## 3. One branch per LLM; never touch another LLM's work
@@ -169,8 +172,10 @@ Keep both the original before_pad reports and the current reports local.
 ### Last measured checkpoint
 
 See [STATUS.md](docs/STATUS.md#native-race-checkpoint). Current values
-(2026-12-21, `89266c5`): stock 1,388,687,332 interpreted instructions, trials
-145,648,291 (89.5% fewer), 0 refused calls, `race5600=6FA475B2` for both.
+(2026-12-22, `21aac88`): stock 1,388,687,332 interpreted instructions, trials
+145,648,291 (89.5% fewer), 0 refused calls, `race5600=6FA475B2` for both;
+the former `race.c` and `geometry_paths.c` routines run through the models
+(`MODEL_ONLY` in `scripts/gen_steps.py`), about 8 % slower with trials.
 History: on 2026-12-17 at `a34f8af` the private AOT run used 208,932,919
 operations (84.98% manual reduction, 9.66% refusals). Recheck after
 changes to the core. Preserve the original baseline and use fresh outputs.
@@ -218,3 +223,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-22 — Claude (claude-fixes-6) — PGXP and widescreen complete (cache, CPU tracking, frame sorting, view tests).
 - 2026-12-22 — Claude (claude-fixes-6) — signatures are CRC32 only; geometry_paths.c removed (models run those routines); verify-natives bug and LNK1235 procedure recorded.
 - 2026-12-22 — Claude (claude-fixes-6) — race.c removed; history rewritten (geometry_paths.c and race.c replaced by stubs in every commit, all branches including GPT's); cited hashes updated.
+- 2026-12-22 — Claude (main) — merged claude-fixes-6 (`21aac88`) and refreshed every document.

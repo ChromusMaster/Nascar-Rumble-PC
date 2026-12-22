@@ -162,7 +162,13 @@ console VRAM at two frames. They can catch changes in geometry, lighting
 or dithering that affect those frames. Window scaling, presentation,
 post-processing and renderer performance require separate tests.
 
-Current branch (2026-12-15): every renderer builds on Windows with GCC 16.2,
+Version 0.0.5-alpha (2026-12-22): PGXP and widescreen were validated with
+screenshots of the software renderer (single-player and two-player races,
+menus); the GPU renderers use the same command list and the same 4:3
+presentation of menus (`nr_video_frame_rect`), and were built with GCC and
+MSVC but not run in a window for this version.
+
+Earlier (2026-12-15): every renderer builds on Windows with GCC 16.2,
 SDL3 and warnings as errors; the CI builds them too (`windows-gui` job).
 Direct3D 9/10/11/12 now detect a lost or removed device when presenting and
 the frontend starts the renderer again (or the next one that works); this

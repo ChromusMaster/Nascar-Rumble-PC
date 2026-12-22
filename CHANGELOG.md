@@ -10,11 +10,16 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## 0.0.5-alpha (branch `claude-fixes-6`, not released)
+## 0.0.5-alpha (merged into `main` as `21aac88`, 2026-12-22, not released)
 
 - Version 0.0.5-alpha (Debian `1:0.0.5~alpha`). It covers every change
   below since 0.0.4-alpha01, above all the exact event dispatch (new golden
-  values) and the native race routines with zero refused calls.
+  values), the native race routines with zero refused calls, complete PGXP
+  and widescreen, and a repository without any translation of game code.
+- Merge validation (2026-12-22): GCC 16.2 and MSVC build with warnings as
+  errors; CTest 7/7 (GCC) and 6/6 (MSVC); `nrtests` 984 ok without the disc
+  and 3,123 ok with it and `NR_TEST_GEOMETRY=1`, zero failures; golden values
+  unchanged. Documentation refreshed after the merge.
 - PGXP is complete (no longer experimental):
   - the projection cache is open-addressed and keeps every vertex for four
     display flips: the next frame's projections no longer overwrite
@@ -83,7 +88,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   a unit test checks the lens calculation and that the observer changes
   nothing while widescreen is off.
 
-## Unreleased (main)
+## Main after the `claude-fixes-5` merge
 
 - Documentation refreshed after the `claude-fixes-5` merge: current
   measurements, test results and CI status; validation notes no longer name

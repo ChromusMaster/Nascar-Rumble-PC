@@ -78,7 +78,8 @@ deliberately not part of the repository.
 
 The playable engine still uses a MIPS interpreter. With the native race
 routines on (`engine.native_trials`), handwritten C99 and instruction-level
-models built from the user's own disc cut the interpreted instructions by
+models built from the user's own disc (the repository holds no translation
+of the game's code) cut the interpreted instructions by
 **89.5%** from boot through the start of a single-player race, with **zero**
 refused native calls and frames identical to the standard engine. See the
 [measurements and limits](docs/STATUS.md#native-race-checkpoint).
@@ -104,12 +105,14 @@ refused native calls and frames identical to the standard engine. See the
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (software renderer does) | ⏳ |
 
-Last verification (2026-12-21, Windows, GCC 16.2 + SDL3 and MSVC, warnings
+Last verification (2026-12-22, Windows, GCC 16.2 + SDL3 and MSVC, warnings
 as errors): every program builds, all test programs pass (7 with GCC, 6 with
-MSVC), the CI is green, and the game suite with the reference disc
-(12,462 checks) reproduces the golden VRAM checksums (`boot400=9B2E1255`,
-`race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
-`race2p_late5600=B35925F2`). The complete list of differences
+MSVC), and the game suite with the reference disc (3,123 checks with
+`NR_TEST_GEOMETRY=1`) reproduces the golden VRAM checksums
+(`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
+`race2p_late5600=B35925F2`). PGXP and widescreen were checked with
+screenshots of the software renderer; the GPU renderers were built but not
+run in a window for this version. The complete list of differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
 

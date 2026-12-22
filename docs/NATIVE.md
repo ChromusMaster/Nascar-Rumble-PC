@@ -130,8 +130,9 @@ always enables them. They are timed for the console CPU speed: with
 x1 before the [event horizon](#event-horizon-2026-12-21) (1.22% after it,
 0 with the [instruction-level models](#instruction-level-models-passo-2026-12-21)).
 The test build therefore fixes the CPU at x1, the original fps and GPU
-timing. The measured run registered
-273 entries including an observer. A single routine may have several
+timing. Since 2026-12-22 the trials register 127 entries (the removed
+`race.c` and `geometry_paths.c` registered 144 more; their routines now run
+through the instruction-level models). A single routine may have several
 entries. A successful partial path can resume inside the original function.
 
 | Mode | What happens at an uncovered instruction |
@@ -145,10 +146,10 @@ register `80001CA0`. A live link register alone cannot prove the caller.
 For the next conversion, check both the entry and the continuation, then
 compare the paired traces as described in [FORMATS.md](FORMATS.md).
 
-The controller wait now yields at device deadlines. The measured
-`PadWait` path declined zero of 148,224 attempts. CD and serial helpers
-also check the cycles available inside interrupted calls. A short window
-must leave the outer stall available to resume unchanged.
+The controller, CD and serial helpers of `race.c` skipped their wait loops
+to the next device deadline. Since 2026-12-22 they run through the
+instruction-level models, which execute those loops instruction by
+instruction: identical frames, about 8 % more time with `--native-trials`.
 
 ## Event horizon (2026-12-21)
 
@@ -176,7 +177,8 @@ changes remove that limit without changing any result.
    `DiscTransfer`, SIO for the controller paths, every event for
    `VideoTimer`.
 
-Smaller changes: a load still in its delay slot completes before the native
+Smaller changes (the `race.c` ones are history: that file was removed on
+2026-12-22): a load still in its delay slot completes before the native
 routine when the routine's first instruction does not use its register;
 `SpritePacket` accepts a stack frame in the scratchpad; `TerrainSides` checks
 the actual SUB overflow instead of a coordinate range; `ShadeTriples`
@@ -255,12 +257,30 @@ the models.
 
 Limit: the models require the CPU at x1 (no overclock).
 
+### Model-only routines (2026-12-22)
+
+Some routines have no routine-level native code at all: ObjectVisibility,
+ObjectDispatch, ObjectEffects, SubdivideFace and SectorFaces (formerly
+`geometry_paths.c`) and the 23 race paths (formerly `race.c`: terrain edges
+and sides, CD-ROM command and status, pad and serial I/O, text lookup,
+sprite packets, dithering, disc transfer). Both files were register-level
+translations of game code and were removed. `MODEL_ONLY` in
+`scripts/gen_steps.py` keeps their address ranges so that `step_ranges.c`
+still covers them; the models run them with the interpreter's exact
+semantics and timing. Frames are byte-identical; see the
+[checkpoint](STATUS.md#model-only-routines-2026-12-22-merged-as-21aac88).
+
 ## Adding a routine
 
 1. Locate and understand the function (`nrtool disasm`, `--watch-pc`,
    `--trace`, `--profile-pc`).
-2. Implement it in C in `src/native/` (or as a decoder in `src/formats/`).
-3. Add the entry to `k_natives` with its signature words.
+2. Implement it in C in `src/native/` (or as a decoder in `src/formats/`),
+   written from what the routine does, never as an instruction-by-instruction
+   or register-level translation ([LEGAL.md](LEGAL.md)). A routine that needs
+   no native code can run through the instruction-level models instead: add
+   its range to `MODEL_ONLY` in `scripts/gen_steps.py`.
+3. Add the entry to `k_natives` with the CRC32 of its first 32 bytes
+   (`psx_code_matches`).
 4. Run `--verify-natives` through every part of the game that calls the
    routine; require zero mismatches.
 5. Calibrate the cycle cost with the printed ratio.

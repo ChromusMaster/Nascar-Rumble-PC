@@ -49,6 +49,7 @@ packaging.
 | `session` | launcher session token: 32 hex digits, unique, accepted only when the command line and the environment match |
 | `color` | sRGB round trip; every tone curve keeps black and white, is monotonic and neutral on greys, keeps the hue of saturated yellow and does not crush dark purple; colour grade keeps grey luminance, does not clip saturated yellow and cyan, and is the identity at strength 0 |
 | `pgxp` | precision cache hit/miss, one entry for the same vertex, several depths kept on one pixel and chosen per polygon, 20 000 vertices without replacement, expiry after `NR_PGXP_MAX_AGE` flips |
+| `widescreen view` | the lens calculation of the widescreen view tests and the camera observer, which changes nothing while the GTE is not narrowed |
 | `pgxp frame` | one recorded frame: projected polygons precise, a rectangle at a projected position among the 3D narrowed around its centre (billboard), 2D after the 3D narrowed around the screen centre at the game's integer positions despite chance matches, a full-screen 2D frame shown at 4:3 |
 | `gfx budget` | memory budget → per-axis limit, render budget for GPU/software, `nr_gfx_fit` lowering AA first and then the internal resolution under a memory limit |
 
@@ -75,7 +76,8 @@ intended, validated change alters the output, update them with
 `build/nrtests --update-golden` (with `NR_DISC` set) and record the reason in
 `docs/STATUS.md`.
 
-The native progress ceilings were measured on 2026-12-21 and match
+The native progress ceilings were measured on 2026-12-21 (unchanged on
+2026-12-22, when the race paths moved to the instruction-level models) and match
 [the native race checkpoint](STATUS.md#native-race-checkpoint). A change that
 raises either count fails. When a validated conversion lowers them, lower the
 ceilings in the same change.
@@ -83,8 +85,10 @@ ceilings in the same change.
 Typical time: about 2 s without data; about 16 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
-`NR_TEST_GEOMETRY=1`. Last result at `89266c5` (2026-12-21): 920 ok
-without the disc and 12,462 ok with `NR_TEST_GEOMETRY=1`, zero failures.
+`NR_TEST_GEOMETRY=1`. Last result at `21aac88` (2026-12-22): 984 ok
+without the disc and 3,123 ok with `NR_TEST_GEOMETRY=1`, zero failures
+(fewer checks than before because the direct tests of the removed
+`race.c` and `geometry_paths.c` routines went with them).
 
 The game data test also runs the instruction-level model check on the race
 RAM: every covered instruction must match the interpreter. For a quick check

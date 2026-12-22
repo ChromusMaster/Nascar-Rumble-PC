@@ -60,6 +60,13 @@ None of these values allows rebuilding game content.
 
 The documented formats and routines were found by observing the original
 program running on the engine, from the user's copy, for interoperability.
+Native routines are written from what a routine does, never as an
+instruction-by-instruction or register-level translation of its code.
+Routines without native code run through the instruction-level models,
+which decode the code of the user's own disc at run time. On 2026-12-22 two
+files that were register-level translations (`src/native/geometry_paths.c`
+and `src/native/race.c`) were removed, and the repository history was
+rewritten to replace them with stubs in every commit.
 The hardware tables (SPU Gaussian interpolation, GTE division, BS Huffman
 codes, MDEC tables) follow public technical documentation of the PlayStation
 (see `THIRD_PARTY_NOTICES.md`).

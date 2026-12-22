@@ -7,7 +7,9 @@ known differences from the original hardware/game and what is missing.
 Current version: **0.0.5-alpha** (alpha, in development). Versions 0.1.0
 to 0.3.2 were internal development builds; the numbering restarted at
 0.0.4-alpha01 to make the project's stage clear, and 0.0.5-alpha follows the
-exact event dispatch and the native race work of 2026-12-21. The Debian
+exact event dispatch and the native race work of 2026-12-21, then complete
+PGXP and widescreen and the removal of every translation of game code
+(2026-12-22, merged as `21aac88`). The Debian
 package uses the epoch `1:` so that `1:0.0.5~alpha` replaces an installed
 0.3.x or 0.0.4 package.
 
@@ -16,6 +18,27 @@ image of 111 075 sectors, executable SHA-1
 `2726ac3e6f3d756f78982f7c66e507fc3aaf7aff`.
 
 ## Native race checkpoint
+
+### Model-only routines (2026-12-22, merged as `21aac88`)
+
+`src/native/geometry_paths.c` and `src/native/race.c` were register-level
+translations of 28 game routines; they were removed (and replaced by stubs
+in the history). Those routines now run through the instruction-level
+models decoded from the user's disc (`MODEL_ONLY` in `scripts/gen_steps.py`;
+`step_ranges.c` unchanged). Same scripts:
+
+| Script (5,600 frames) | Trial instructions | Calls | Refused | Frame 5,600 |
+| --- | ---: | ---: | ---: | --- |
+| Single player | 145,648,291 | 2,989,691 | **0** | `6FA475B2` |
+| Two players, earlier start | 148,277,699 | 2,980,078 | **0** | `EB4EC43C` |
+| Two players, later start | 145,657,319 | 2,935,267 | **0** | `B35925F2` |
+
+Interpreted instructions are unchanged (stepped instructions are not
+counted); fewer calls because the removed routines no longer register
+entries. Frames are byte-identical with `--native-trials` in the
+single-player and two-player races. The headless single-player race takes
+13.2 s instead of 12.2 s (about 8 % slower): the models run the wait loops
+that race.c skipped to the next event.
 
 ### Event horizon (2026-12-21, merged as `89266c5`)
 
@@ -113,6 +136,18 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Determinism | two identical runs produce the same VRAM (automated test) |
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
+
+### Validated on the branch `claude-fixes-6` (2026-12-22, merged as `21aac88`)
+
+| Item | How it was validated |
+|---|---|
+| Tests | GCC 16.2 Debug with warnings as errors: CTest 7/7, `nrtests` 984 ok without the disc and 3,123 ok with `NR_TEST_GEOMETRY=1` (the direct tests of the removed routines went with them), zero failures; MSVC Debug: CTest 6/6, `nrtests` 984 ok |
+| Golden values | unchanged: `boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2` |
+| PGXP | 5,600-frame race: 1,413,742 polygons precise, 2,849 partial (2,596 with an estimated depth); 99.87 % of the textured 3D area drawn with precise positions and perspective; 33.2 s headless against 25.1 s without PGXP; console VRAM unchanged (data test) |
+| Widescreen | screenshots of the single-player and two-player races and of menus: HUD in proportion, billboards narrowed, menus and loading at 4:3, no holes at the edges (29.5 % of the outer-eighth pixels filled in against the 4:3 view tests) |
+| No game code | routine signatures are CRC32 only; `geometry_paths.c` and `race.c` removed with byte-identical frames; history rewritten with stubs |
+| Renderers | built with GCC and MSVC; PGXP and widescreen checked with the software renderer only; the GPU renderers were not run in a window for this version |
+| Performance | 5,600 frames headless: 23.2 s (241 frames/s) without enhancements |
 
 ### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `89266c5`)
 
@@ -288,6 +323,16 @@ Each item may produce behaviour different from the real hardware.
   depths from other vertices or from earlier frames. Entries now expire after
   two display flips and conflicting depths in the same frame disable the
   entry. Golden values unchanged.
+- *PGXP and widescreen (0.0.5-alpha)*: the direct-mapped cache let the next
+  frame's projections overwrite vertices still being drawn and dropped
+  pixels with two depths; it is now open-addressed, keeps every vertex for
+  four flips and several depths per pixel, follows derived vertices through
+  the CPU and leaves 2D drawn over the 3D at the game's positions.
+  Widescreen narrowed only the projection: the HUD was stretched, menus were
+  distorted and the game's 4:3 view tests left holes at the edges; the HUD
+  and billboards are now narrowed, menus shown at 4:3 and the view tests
+  widened. Presentation only, except widescreen, which changes what the game
+  computes. Golden values unchanged.
 - *Audio output (0.0.4-alpha01, diagnostics)*: the opened output device and audio
   driver are logged. Investigation of a "no sound" report found the SPU
   producing sound, SDL3 consuming it at the device rate and the stream routed

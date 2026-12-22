@@ -82,6 +82,8 @@ void nr_native_register_all(psx *p)
             NR_WARN("native", "%s: original code at %08X does not match; native routine not enabled", e->name, e->addr);
             continue;
         }
+        int before = p->novr;
         psx_override_add(p, e->addr, e->fn, e->name, e->observe);
+        if (p->novr > before && !e->observe) p->ovr[before].interruptible = true;
     }
 }

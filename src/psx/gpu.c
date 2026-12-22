@@ -54,6 +54,32 @@ static void schedule_line(psx *p)
     psx_schedule_periodic(p, EV_GPU_LINE, cyc);
 }
 
+/* Each line event first advances the line, then compares the vblank state
+ * with the stored one. After the next line the state can only change where
+ * a line reaches the vblank start, the vblank end or wraps to 0. Later line
+ * events are at least the shorter line length apart. */
+u64 gpu_vblank_change_bound(const psx *p)
+{
+    const psx_gpu *g = &p->gpu;
+    u32 lines = (g->disp_mode & 8) ? LINES_PAL : LINES_NTSC;
+    u32 vb_start = g->vrange2 > lines ? lines : g->vrange2, vb_end = g->vrange1;
+    u32 next = g->line + 1 >= lines ? 0 : g->line + 1, k = lines, i;
+    u32 target[3];
+    u64 first = p->ev_time[EV_GPU_LINE];
+    if (first == UINT64_MAX) return UINT64_MAX;
+    if ((next >= vb_start || next < vb_end) != g->in_vblank) return first;
+    target[0] = vb_start;
+    target[1] = vb_end;
+    target[2] = 0;
+    for (i = 0; i < 3; i++) {
+        u32 d;
+        if (target[i] >= lines) continue;
+        d = (target[i] + lines - next) % lines;
+        if (d && d < k) k = d;
+    }
+    return first + (u64)k * (LINE_CYCLES_NUM / LINE_CYCLES_DEN);
+}
+
 static void soft_reset(psx *p)
 {
     psx_gpu *g = &p->gpu;

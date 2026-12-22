@@ -41,7 +41,7 @@ bool aot_next(psx *p, u64 until, u32 pc)
 {
     psx_cpu *c = &p->cpu;
     u32 phys = c->pc & 0x1fffffffu;
-    if (phys != pc || p->stop || p->cycles >= until) return false;
+    if (phys != pc || p->stop || p->cycles >= until || p->cycles >= p->next_event) return false;
     if ((c->cop0[C0_SR] & 1) && (c->cop0[C0_SR] & c->cop0[C0_CAUSE] & 0xff00u)) return false;
 #ifdef NR_AUDIT
     audit_pc(p);

@@ -74,7 +74,7 @@ intended, validated change alters the output, update them with
 `build/nrtests --update-golden` (with `NR_DISC` set) and record the reason in
 `docs/STATUS.md`.
 
-The native progress ceilings were measured on 2026-12-18 and match
+The native progress ceilings were measured on 2026-12-21 and match
 [the native race checkpoint](STATUS.md#native-race-checkpoint). A change that
 raises either count fails. When a validated conversion lowers them, lower the
 ceilings in the same change.
@@ -82,8 +82,16 @@ ceilings in the same change.
 Typical time: about 2 s without data; about 16 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
-`NR_TEST_GEOMETRY=1`. Last result: 880 ok with the reference disc, golden values
-unchanged (see [STATUS.md](STATUS.md)).
+`NR_TEST_GEOMETRY=1`. Last result on `claude-fixes-5` (2026-12-21): 920 ok
+without the disc and 12,462 ok with `NR_TEST_GEOMETRY=1`, zero failures.
+
+The game data test also runs the instruction-level model check on the race
+RAM: every covered instruction must match the interpreter. For a quick check
+without the full suite, dump a RAM image with
+`nrengine_headless --ram-at 5600 --screenshot-dir DIR ...` and run
+`build/nr_step_check DIR/ram_005600.bin` (keep the image local).
+The exact event dispatch of that branch changed `race5600` and both
+two-player golden values (see [STATUS.md](STATUS.md#event-horizon-2026-12-21-branch-claude-fixes-5)).
 
 The CI (`.github/workflows/security.yml`) runs the tests without game data on
 Linux and Windows, a Windows build with SDL3 and every renderer
@@ -104,8 +112,9 @@ done locally.
 ## Race regression procedure
 
 1. Run the normal suite with `NR_DISC` set to the local CUE and
-   `NR_TEST_GEOMETRY=1`. The Windows GCC checkpoint at `8659652` passed
-   12,384 checks with zero skipped groups and five additional CTest tests.
+   `NR_TEST_GEOMETRY=1`. The Windows GCC checkpoint at `daf7a15` passed
+   12,398 checks with zero skipped groups, including the two-player
+   checksums and the native progress ceilings.
 2. Run the same single-player script with `--profile-stock` and
    `--profile-race`. Verify both checksums against
    [the golden file](../tests/golden_slus01068.txt).

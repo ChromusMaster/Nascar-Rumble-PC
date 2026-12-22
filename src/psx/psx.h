@@ -40,6 +40,7 @@ enum {
     EV_SIO,            /* SIO0 transfer completion */
     EV_COUNT
 };
+#define PSX_EV_ALL ((1u << EV_COUNT) - 1u)
 
 /* ---------------------------------------------------------------- CPU --- */
 typedef struct {
@@ -296,6 +297,14 @@ typedef struct {
     u64 verified_ok, verified_bad;
     u64 orig_cycles, native_cycles; /* totals measured in verify mode */
     bool observe_only;   /* runs before the original (e.g. captures a table) */
+    /* Routines may run across the events that psx_native_horizon allows.
+     * One that reads device state also stops at the events that change
+     * it: one bit per EV_* (PSX_EV_ALL: every event). */
+    u32 watch;
+    /* Ignores events and may run across interrupts (DecodeBS): its time
+     * is always a stall, so interrupts are serviced during it. */
+    bool interruptible;
+    u64 stepped;         /* declined calls run by the instruction-level models */
 } psx_override;
 #ifdef NR_AUDIT
 bool nr_reject(const char *);
@@ -410,6 +419,9 @@ void psx_unschedule(psx *p, int ev);
 void psx_schedule_periodic(psx *p, int ev, u64 delta);
 void psx_update_next_event(psx *p);
 void psx_dispatch(psx *p);   /* process all due scheduler events */
+/* Lower bound of the first event a RAM-only native routine must not run
+ * across (never before next_event). See psx.c. */
+u64 psx_native_horizon(const psx *p);
 
 /* interrupts */
 void psx_irq(psx *p, int line);
@@ -436,6 +448,11 @@ bool psx_ram_strcpy_out(psx *p, u32 addr, char *out, size_t n);
 void cpu_reset(psx *p);
 u64 cpu_native_block(psx *p, u32 first, u32 end);
 u32 cpu_native_mult_cost(u32 value);
+u32 cpu_step_load_cost(u32 addr, int width);
+u32 cpu_step_mult_cost(u32 rs_value, bool sign);
+void cpu_step_wait_muldiv(psx *p);
+u32 cpu_step_cop0_read(psx *p, u32 r);
+void cpu_step_cop0_write(psx *p, u32 r, u32 v);
 void cpu_run(psx *p, u64 until);
 void cpu_exception(psx *p, u32 code);
 void cpu_set_pc(psx *p, u32 pc);   /* jump (clears delay state) */
@@ -484,6 +501,8 @@ u32 gpu_read(psx *p, u32 reg);
 void gpu_write_gp0(psx *p, u32 v);
 void gpu_write_gp1(psx *p, u32 v);
 void gpu_event(psx *p);
+/* Lower bound of the cycle at which a line event enters or leaves vblank. */
+u64 gpu_vblank_change_bound(const psx *p);
 bool gpu_busy(psx *p);
 u64 gpu_busy_remaining(psx *p);
 u32 gpu_dma_read(psx *p);
@@ -556,5 +575,8 @@ void hle_call_capture(psx *p, u32 func, psx_cpu *after);
 void psx_override_add(psx *p, u32 addr, psx_native_fn fn, const char *name, bool observe_only);
 bool psx_override_try(psx *p, u32 pc, u64 until);
 void psx_override_report(psx *p);
+/* Instruction-level models (src/native/step.c) for covered code: runs from
+ * the current PC up to `until`; false when nothing could run. */
+extern bool (*psx_step_hook)(psx *p, u64 until);
 
 #endif

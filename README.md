@@ -106,7 +106,8 @@ limits](docs/STATUS.md#native-race-checkpoint).
 Last verification (2026-12-15, Windows 10, GCC 16.2 + SDL3, warnings as
 errors): every program builds, all 7 test programs pass, and the game suite
 with the reference disc reproduces the golden VRAM checksums
-(`boot400=9B2E1255`, `race5600=50A0F62F`). The complete list of differences
+(`boot400=9B2E1255`, `race5600=50A0F62F` then; `6FA475B2` since the exact
+event dispatch of 2026-12-21). The complete list of differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
 
@@ -190,7 +191,7 @@ screen, F12 = screenshot (local, personal use). Controllers:
 `sudo apt install ./dist/nrengine_*.deb` and run `nrlauncher`.
 
 **Game tests:** `NR_DISC=<your .cue> build/nrtests` adds the regression tests
-with your disc (about 10 minutes). Everything else, including the CMake
+with your disc (about 16 minutes). Everything else, including the CMake
 options, is in [docs/BUILD.md](docs/BUILD.md) and [docs/TESTS.md](docs/TESTS.md).
 
 ## How it works

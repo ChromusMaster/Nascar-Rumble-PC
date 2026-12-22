@@ -17,6 +17,8 @@ static const char *reason;
 static u32 active;
 static u64 frame;
 static bool failed;
+/* Instructions the interpreter executed while a refused call was active. */
+static u32 *refused_hits;
 static u64 hw[8192][6];
 
 bool nr_reject(const char *site)
@@ -97,6 +99,7 @@ static void trace_close(void)
 bool audit_open(void)
 {
     const char *a = getenv("NR_REFUSALS"), *b = getenv("NR_HARDWARE");
+    if (getenv("NR_REFUSED_PCS") && !(refused_hits = calloc(PSX_RAM_SIZE / 4, sizeof(u32)))) return false;
     if (!a && !b) return true;
     if (!a || !b || !(events = nr_fopen(a, "wb")) || !(devices = nr_fopen(b, "wb"))) {
         if (events) fclose(events);
@@ -180,6 +183,7 @@ void audit_pc(psx *p)
 {
     if (!active) return;
     u32 pc = p->cpu.pc;
+    if (refused_hits && (pc & 0x1fffffffu) < PSX_RAM_SIZE) ++refused_hits[(pc & 0x1fffffu) >> 2];
     refusal **slot = &pending[(pc >> 2) & 65535];
     while (*slot) {
         refusal *e = *slot;
@@ -198,6 +202,19 @@ void audit_io(u32 ph, int width, bool write)
 
 bool audit_close(u64 steps)
 {
+    const char *cover = getenv("NR_REFUSED_PCS");
+    if (refused_hits && cover) {
+        FILE *f = nr_fopen(cover, "wb");
+        if (!f) failed = true;
+        else {
+            for (unsigned i = 0; i < PSX_RAM_SIZE / 4; i++)
+                if (refused_hits[i]) fprintf(f, "%08X\t%u\n", 0x80000000u + i * 4, refused_hits[i]);
+            failed |= ferror(f) != 0;
+            failed |= fclose(f) != 0;
+        }
+    }
+    free(refused_hits);
+    refused_hits = NULL;
     if (!events) return true;
     trace_close();
     for (unsigned i=0; i<65536; i++) {

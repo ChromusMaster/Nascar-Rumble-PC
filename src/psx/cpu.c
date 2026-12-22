@@ -193,6 +193,13 @@ u32 cpu_native_mult_cost(u32 value)
     return (u32)mult_cycles(value, true);
 }
 
+/* Exact pieces of the interpreter timing for instruction-level models. */
+u32 cpu_step_load_cost(u32 addr, int width) { return load_cost(addr, width); }
+u32 cpu_step_mult_cost(u32 rs_value, bool sign) { return (u32)mult_cycles(rs_value, sign); }
+void cpu_step_wait_muldiv(psx *p) { stall_muldiv(p); }
+u32 cpu_step_cop0_read(psx *p, u32 r) { return cop0_read(p, r); }
+void cpu_step_cop0_write(psx *p, u32 r, u32 v) { cop0_write(p, r, v); }
+
 #ifdef NR_RACE_AOT
 #include "aot_runtime.inc"
 #endif
@@ -200,15 +207,22 @@ u32 cpu_native_mult_cost(u32 value)
 void cpu_run(psx *p, u64 until)
 {
     psx_cpu *c = &p->cpu;
+    const u64 entry = p->cycles;
 #ifndef NR_RACE_AOT
     u32 ld_now_reg, ld_now_val;
     const u32 cpi = p->cycles_per_instr ? p->cycles_per_instr : 1;
 #endif
 
-    while (p->cycles < until && !p->stop) {
+    while (!p->stop) {
 #ifndef NR_RACE_AOT
         u32 instr, op;
 #endif
+        /* An event scheduled during the slice ends it as well, so every
+         * event is dispatched right after the instruction that reaches it,
+         * whatever the slicing. Native routines rely on this. An event that
+         * was already due on entry is left to the caller. */
+        u64 lim = p->next_event < until && p->next_event > entry ? p->next_event : until;
+        if (p->cycles >= lim) break;
         /* Interrupt check (before executing the instruction at pc). */
         if ((c->cop0[C0_SR] & 1) && (c->cop0[C0_SR] & c->cop0[C0_CAUSE] & 0xFF00u)) {
             c->cur_pc = c->pc;
@@ -220,7 +234,7 @@ void cpu_run(psx *p, u64 until)
             continue;
         }
         if (NR_UNLIKELY(p->stall != 0) && c->pc == p->stall_pc && !c->branch) {
-            u64 n = until - p->cycles;
+            u64 n = lim - p->cycles;
             if (n > p->stall) n = p->stall;
             p->cycles += n;
             p->stall -= n;
@@ -232,7 +246,7 @@ void cpu_run(psx *p, u64 until)
         if (NR_UNLIKELY(p->ovr_bitmap != NULL)) {
             u32 phys = c->pc & 0x1FFFFFFFu;
             if (phys < PSX_RAM_SIZE && (p->ovr_bitmap[phys >> 5] & (1u << ((phys >> 2) & 7)))) {
-                if (psx_override_try(p, c->pc, until)) continue;
+                if (psx_override_try(p, c->pc, lim)) continue;
             }
         }
         if (p->pcprof && p->pcprof->strict_manual) {
@@ -243,7 +257,7 @@ void cpu_run(psx *p, u64 until)
             return;
         }
 #ifdef NR_RACE_AOT
-        aot_dispatch(p, until);
+        aot_dispatch(p, lim);
 #else
         if (NR_UNLIKELY(!fetch(p, c->pc, &instr))) {
             c->cur_pc = c->pc;
@@ -652,6 +666,7 @@ void cpu_disasm(u32 pc, u32 in, char *out, size_t n)
         return;
     }
     if (op == OP_HLE) { snprintf(out, n, "hle_trap 0x%X", in & 0x3FFFFFF); return; }
-    if (prim[op]) { snprintf(out, n, "%s %s,%d(%s)", prim[op], (op == 0x32 || op == 0x3A) ? "gte" : k_regnames[rt], simm, k_regnames[rs]); return; }
+    if (op == 0x32 || op == 0x3A) { snprintf(out, n, "%s gd%u,%d(%s)", prim[op], rt, simm, k_regnames[rs]); return; }
+    if (prim[op]) { snprintf(out, n, "%s %s,%d(%s)", prim[op], k_regnames[rt], simm, k_regnames[rs]); return; }
     snprintf(out, n, "??? %08X", in);
 }

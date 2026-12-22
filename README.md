@@ -4,7 +4,7 @@
 
 **A from-scratch C99 engine that runs NASCAR Rumble (PlayStation, 2000) natively on Windows and Linux, from your own copy of the game.**
 
-![Version](https://img.shields.io/badge/version-0.0.4--alpha01-orange)
+![Version](https://img.shields.io/badge/version-0.0.5--alpha-orange)
 ![Stage](https://img.shields.io/badge/stage-alpha-red)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%207--11%20%7C%20Linux-blue)
 ![Language](https://img.shields.io/badge/language-C99-lightgrey)
@@ -22,7 +22,7 @@
 > **NASCAR Rumble (USA, SLUS-01068)**. See [docs/LEGAL.md](docs/LEGAL.md).
 
 > [!WARNING]
-> **Alpha software (0.0.4-alpha01).** The game boots and plays a race, but
+> **Alpha software (0.0.5-alpha).** The game boots and plays a race, but
 > behaviour can still differ from the console. Full compatibility is not
 > claimed. Read [Current status](#current-status) before reporting a problem.
 
@@ -94,7 +94,7 @@ refused native calls and frames identical to the standard engine. See the
 | Keyboard and generic USB controllers (system driver or direct HID), remapping | ✅ |
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | Crash and error reports that say where to report | ✅ |
-| PGXP and widescreen | 🔧 experimental |
+| PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
 | Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
 | MSAA 2x/4x/8x next to SSAA (GPU renderers): settings ready; renderer integration pending | 🔧 prepared |
 | Anisotropic filtering up to 16x and AMD FidelityFX CAS (GPU renderers): settings ready; shaders pending | 🔧 prepared |
@@ -189,7 +189,7 @@ screen, F12 = screenshot (local, personal use). Controllers:
 
 **Debian/Ubuntu package:** `scripts/build_deb.sh` (or
 `scripts\build_deb_docker.bat` on Windows with Docker) writes
-`dist/nrengine_0.0.4~alpha01_<arch>.deb`; install it with
+`dist/nrengine_0.0.5~alpha_<arch>.deb`; install it with
 `sudo apt install ./dist/nrengine_*.deb` and run `nrlauncher`.
 
 **Game tests:** `NR_DISC=<your .cue> build/nrtests` adds the regression tests

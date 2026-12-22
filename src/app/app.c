@@ -71,8 +71,8 @@ static void usage(void)
         "  --fsr-sharpness S     FSR 1.0 sharpening, 0 (sharpest) .. 2\n"
         "  --postfx M            off | crt | scanlines | vignette | colorgrade | grain | sharpen | cinematic\n"
         "  --tonemap M           off | reinhard | aces | filmic\n"
-        "  --pgxp                sub-pixel vertices + perspective-correct textures (experimental)\n"
-        "  --widescreen          16:9 projection (experimental; changes what the game computes)\n"
+        "  --pgxp                sub-pixel vertices + perspective-correct textures\n"
+        "  --widescreen          16:9 picture (narrows the projection the game computes)\n"
         "  --msaa N              multisampling 1, 2, 4, 8 (prepared: no renderer uses it yet)\n"
         "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (prepared)\n"
         "  --cas S               AMD CAS sharpening 0..1 (0 = off; prepared)\n"
@@ -560,23 +560,34 @@ void nr_app_set_fps_mode(nr_app *a, int mode)
 
 bool nr_gfx_needs_hires(const nr_gfx_settings *s)
 {
-    return s->internal_scale > 1 || s->antialias > 1 || s->true_color || !s->dithering || s->texture_filter > 0 || s->pgxp;
+    return s->internal_scale > 1 || s->antialias > 1 || s->true_color || !s->dithering || s->texture_filter > 0 || s->pgxp ||
+           s->widescreen;
 }
 
 static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
 {
-    if (s->pgxp && !a->pgxp) {
+    /* the projection cache also tells 3D from 2D for widescreen */
+    bool cache = s->pgxp || s->widescreen;
+    if (cache && !a->pgxp) {
         a->pgxp = (struct nr_pgxp_s *)calloc(1, sizeof(nr_pgxp));
-        if (a->pgxp) NR_INFO("render", "PGXP (sub-pixel vertices) enabled - experimental");
-        else NR_ERR("render", "PGXP disabled: out of memory");
+        if (!a->pgxp) NR_ERR("render", "PGXP and widescreen presentation disabled: out of memory");
     }
-    a->p->gte.pgxp = s->pgxp ? a->pgxp : NULL;
-    a->p->gpu.pgxp = s->pgxp ? a->pgxp : NULL;
-    if (s->widescreen != (a->p->gte.ws_num != 0)) {
-        a->p->gte.ws_num = s->widescreen ? 3 : 0;
-        a->p->gte.ws_den = s->widescreen ? 4 : 1;
-        NR_INFO("render", "widescreen %s (experimental enhancement: changes the projection computed by the game)", s->widescreen ? "enabled" : "disabled");
+    if (a->pgxp) {
+        if (s->pgxp && !a->pgxp->render) NR_INFO("render", "PGXP (sub-pixel vertices, perspective-correct textures) enabled");
+        a->pgxp->render = s->pgxp;
+        a->pgxp->widescreen = s->widescreen;
     }
+    a->p->gte.pgxp = cache ? a->pgxp : NULL;
+    a->p->gpu.pgxp = cache ? a->pgxp : NULL;
+    if (a->pgxp && s->widescreen && !a->pgxp->ws_on) {
+        /* the GPU recorder narrows the projection while 3D is shown */
+        a->pgxp->ws_pillarbox = true;
+        NR_INFO("render", "widescreen enabled (enhancement: narrows the projection computed by the game while 3D is shown)");
+    }
+    if (a->pgxp) a->pgxp->ws_on = s->widescreen;
+    if (!s->widescreen) { a->p->gte.ws_num = 0; a->p->gte.ws_den = 1; }
+    /* The game's view tests follow the wider view (src/native/widescreen.c). */
+    if (s->widescreen && a->report.exe_sha1_match) nr_widescreen_register(a->p);
 }
 
 void nr_app_enable_recording(nr_app *a, bool on)
@@ -595,6 +606,7 @@ void nr_app_set_gfx(nr_app *a, const nr_gfx_settings *s)
 {
     bool want = nr_gfx_needs_hires(s), sync = false;
     a->opt.gfx = *s;
+    if (s->widescreen) a->opt.gfx.aspect = GFX_AR_16_9; /* the 3D is drawn for 16:9 */
     apply_gte_enhancements(a, s);
     if (a->gpu_backend) {
         nr_app_enable_recording(a, want);
@@ -783,9 +795,24 @@ void nr_app_shutdown(nr_app *a)
     nr_swr_free(a->swr);
     nr_rlist_free(a->rec);
     nr_mods_close(a->mods);
-    if (a->pgxp) NR_INFO("render", "PGXP: %llu hits, %llu misses, %llu depth conflicts, %llu expired",
-                         (unsigned long long)a->pgxp->hits, (unsigned long long)a->pgxp->misses,
-                         (unsigned long long)a->pgxp->conflicts, (unsigned long long)a->pgxp->expired);
+    if (a->pgxp && a->pgxp->widescreen)
+        NR_INFO("render", "widescreen: %llu 3D frames, %llu 2D frames shown at 4:3, %llu HUD primitives and %llu billboards narrowed",
+                (unsigned long long)a->pgxp->ws_frames_3d, (unsigned long long)a->pgxp->ws_frames_2d,
+                (unsigned long long)a->pgxp->ws_hud, (unsigned long long)a->pgxp->ws_billboards / 2u);
+    if (a->pgxp && a->pgxp->render) {
+        NR_INFO("render", "PGXP: %llu vertex hits, %llu misses (%llu expired), %llu same-pixel depths kept, %llu dropped",
+                (unsigned long long)a->pgxp->hits, (unsigned long long)a->pgxp->misses,
+                (unsigned long long)a->pgxp->expired, (unsigned long long)a->pgxp->conflicts,
+                (unsigned long long)a->pgxp->dropped);
+        NR_INFO("render", "PGXP: %llu vertices built by the CPU from projected ones", (unsigned long long)a->pgxp->derived);
+        NR_INFO("render", "PGXP: triangles %llu precise (%llu after choosing among same-pixel depths), %llu partial "
+                "(%llu with estimated depth), %llu 2D",
+                (unsigned long long)a->pgxp->tri_full, (unsigned long long)a->pgxp->ambiguous_resolved,
+                (unsigned long long)a->pgxp->tri_partial, (unsigned long long)a->pgxp->tri_estimated,
+                (unsigned long long)a->pgxp->tri_none);
+        NR_INFO("render", "PGXP: %llu primitives drawn over the 3D kept as the game placed them",
+                (unsigned long long)a->pgxp->overlay);
+    }
     free(a->pgxp);
     free(a->post);
     free(a->script);

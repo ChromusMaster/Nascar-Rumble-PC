@@ -29,7 +29,7 @@ Windows and Linux from the **user's own disc image**.
 - Programs: `nrlauncher` (start here), `nrengine` (window, started by the
   launcher), `nrengine_headless` (tests/diagnostics), `nrtool` (disc tools),
   `nrtests` and the other `nr_*` test programs.
-- Version: `0.0.4-alpha01` (alpha). See `CHANGELOG.md` and `docs/STATUS.md`.
+- Version: `0.0.5-alpha` (alpha). See `CHANGELOG.md` and `docs/STATUS.md`.
 
 ## 2. Assets are never distributed
 
@@ -132,7 +132,14 @@ seems to need one, stop and ask the user.
   the existing style of each file.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
   state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, …) and `CHANGELOG.md`.
-- **Known limits:** see `docs/STATUS.md` ("Known differences").
+- **Known limits:** see `docs/STATUS.md` ("Known differences"). A possible
+  serious bug in `--verify-natives` (stall from a frame-5000 snapshot) is
+  recorded as item 00 of "Pending"; it is to be investigated later.
+- **MSVC `LNK1235` (corrupt COFF symbol table in `nrcore.lib`):** seen twice
+  after incremental builds, cause unknown. If it happens again, keep a copy
+  of the broken lib and inspect it (`lib /list`, `dumpbin /headers`) to find
+  the bad member before changing the build; deleting
+  `build-msvc/Debug/nrcore.lib` and building again works around it.
 - **Prepared, not active features:** DLSS, FSR 1/2/3/4, MSAA, anisotropic
   filtering and CAS have settings, GPU detection (`src/render/gpucaps.c`) and
   launcher rows, but no renderer runs them; their SDKs stay outside the
@@ -162,9 +169,9 @@ Keep both the original before_pad reports and the current reports local.
 ### Last measured checkpoint
 
 See [STATUS.md](docs/STATUS.md#native-race-checkpoint). Current values
-(2026-12-21, `eca2133`): stock 1,388,687,332 interpreted instructions, trials
+(2026-12-21, `89266c5`): stock 1,388,687,332 interpreted instructions, trials
 145,648,291 (89.5% fewer), 0 refused calls, `race5600=6FA475B2` for both.
-History: on 2026-12-17 at `8659652` the private AOT run used 208,932,919
+History: on 2026-12-17 at `a34f8af` the private AOT run used 208,932,919
 operations (84.98% manual reduction, 9.66% refusals). Recheck after
 changes to the core. Preserve the original baseline and use fresh outputs.
 Two scripted split-screen runs have separate observations. Keep C99
@@ -178,7 +185,7 @@ ran with 76.3% fewer interpreted instructions and identical frames. The
 native routines need the CPU at x1: at x4 they declined 97.8% of calls.
 For player tests, build with `NR_NATIVE_TEST_BUILD=ON` (docs/BUILD.md).
 
-Since 2026-12-21 (`claude-fixes-5`, merged as `eca2133`) `cpu_run` ends a slice at an
+Since 2026-12-21 (`claude-fixes-5`, merged as `89266c5`) `cpu_run` ends a slice at an
 event scheduled during it, and native routines that touch only memory run
 across events that `psx_native_horizon` allows; device readers list their
 events in `psx_override.watch`. Instruction-level models
@@ -206,4 +213,8 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-19 — Claude (claude-fixes-5) — recorded the regression ceilings, the x1 CPU rule for native routines and the player test build.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the exact event dispatch, the new golden values and the event horizon for native routines.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the instruction-level models and the zero-refusal ceilings.
-- 2026-12-21 — Claude (main) — refreshed the checkpoint after the claude-fixes-5 merge (eca2133).
+- 2026-12-21 — Claude (main) — refreshed the checkpoint after the claude-fixes-5 merge (89266c5).
+- 2026-12-21 — Claude (claude-fixes-6) — set the version to 0.0.5-alpha.
+- 2026-12-22 — Claude (claude-fixes-6) — PGXP and widescreen complete (cache, CPU tracking, frame sorting, view tests).
+- 2026-12-22 — Claude (claude-fixes-6) — signatures are CRC32 only; geometry_paths.c removed (models run those routines); verify-natives bug and LNK1235 procedure recorded.
+- 2026-12-22 — Claude (claude-fixes-6) — race.c removed; history rewritten (geometry_paths.c and race.c replaced by stubs in every commit, all branches including GPT's); cited hashes updated.

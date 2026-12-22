@@ -11,8 +11,9 @@ Verification: with `--internal-res 2 --aa 4` (and the other options) the
 console VRAM stays identical, CRC for CRC, to a run without enhancements (the
 `[swr]` group of `nrtests` with a synthetic scene, and the "enhanced render"
 check of the game-data tests). The exceptions, which **do change** what the
-game computes, are marked as experimental (widescreen) or only change the pace
-(frame-rate modes and the physics step, see [CONFIG.md](CONFIG.md)).
+game computes, are widescreen (it narrows the projection, see "Widescreen") and
+the options that only change the pace (frame-rate modes and the physics step,
+see [CONFIG.md](CONFIG.md)).
 
 All options are set in the **launcher** (Graphics and Effects tabs) or in
 `nrengine.ini`; they are no longer changed while the game is running.
@@ -39,8 +40,8 @@ widescreen). The implementation is this engine's own.
 | `tonemap` | `off`, `reinhard`, `aces`, `filmic` | tone curve applied to luminance in linear light (see "Tone mapping and grading") |
 | `brightness`, `contrast`, `saturation`, `gamma` | −1..1, 0.5..1.5, 0..2, 0.5..2 | picture adjustment |
 | `vsync` | 0/1 | vertical sync |
-| `pgxp` | 0/1 | **experimental**: sub-pixel vertex precision and perspective-correct textures |
-| `widescreen` | 0/1 | **experimental**: 16:9 projection |
+| `pgxp` | 0/1 | sub-pixel vertex precision and perspective-correct textures (see "PGXP") |
+| `widescreen` | 0/1 | 16:9 picture: wider field of view, HUD kept in proportion, menus at 4:3 (see "Widescreen") |
 | `fps` | `original`, 20, 30, 60 | see "Frame rate" |
 | `show_fps` | 0/1 | shows the game and display frame rates in a corner |
 
@@ -188,20 +189,100 @@ Known limitations of the enhanced renderers:
   it, but it was not proven that it never does;
 - 24-bit with dithering off gives smoother gradients than the console — that
   is the intended enhancement, but it is not the original picture;
-- PGXP: entries of the precision cache are valid for two display flips; a
-  screen position computed twice in the same frame with depths that differ by
-  more than 2 % (or 1 unit) is marked ambiguous and not used, because the
-  cache cannot tell which polygon the game meant. Before 0.0.4-alpha01 stale entries
-  from earlier frames and the last of several conflicting depths were used,
-  which gave wrong perspective to some polygons (textures flickering or
-  sliding over each other). The log shows hits, misses, conflicts and expired
-  entries on exit. In a 5 600-frame race at 8× the old cache would have used
-  about 111 000 conflicting and 17 500 stale entries;
-- PGXP: when a vertex is not found in the precision cache the polygon uses the
-  console's integer position (no cracks) and no perspective;
-- widescreen compresses the GTE's horizontal projection. The game still culls
-  objects with its 4:3 field of view, so objects can pop in at the edges. It
-  changes what the game computes (do not use it for fidelity tests).
+- PGXP: a polygon none of whose vertices comes from the projection (2D) is
+  drawn like the console; one with some vertices unknown is drawn affine
+  unless its known depths agree (see "PGXP");
+- widescreen changes what the game computes (the projection): do not use it
+  for fidelity tests.
+
+## PGXP
+
+The console's GTE rounds every projected vertex to a whole pixel and the GPU
+maps textures without perspective: polygons wobble and textures swim. With
+`pgxp = 1` the engine keeps the unrounded projection and gives it to the
+enhanced renderers. The console VRAM is not affected (disc test "enhanced
+render").
+
+- **Projection cache** (`src/render/pgxp.h`). Every RTPS/RTPT stores the
+  precise x, y and depth under the screen coordinate the game will send to
+  the GPU. Entries live for four display flips (`NR_PGXP_MAX_AGE`), so a
+  frame drawn after the next one was projected still finds its vertices.
+  Open addressing never replaces a live entry while there is room. Vertices
+  of different depths on the same pixel are all kept, and each polygon takes
+  the depths that agree with its other vertices (`nr_pgxp_choose`).
+- **CPU tracking** (`src/psx/pgxp_cpu.c`). Vertices that the game computes
+  from projected ones (a billboard corner, a midpoint, a coordinate unpacked,
+  moved and packed again) keep their precision through loads, stores,
+  shifts, additions and packing, and are added to the cache. A register
+  shadow is valid only while the register still holds the value it
+  describes, so code that does not report (routine-level natives, HLE) only
+  makes it stale. Instruction-level models report like the interpreter.
+- **Recorder** (`src/psx/gpu.c`). A polygon with its three vertices found
+  gets precise positions and perspective-correct texturing. With only some
+  found, it keeps the precise positions within one pixel of the integer
+  ones, and gets a depth estimated from the known vertices when they agree
+  within 20 %; otherwise it is affine like on the console. Lines get precise
+  ends.
+- **2D over the 3D**. The HUD is drawn after the last projected polygon of
+  a frame. Thousands of pixels are projected every frame, so a HUD vertex
+  sometimes falls on one by chance: everything drawn after the last
+  projected polygon is drawn where the game placed it.
+
+Measured on the 5 600-frame single-player race (`--pgxp`): 1 413 742
+polygons precise (444 470 after choosing among same-pixel depths), 2 849
+partial (2 596 with an estimated depth), 2.50 million vertices built by the
+CPU, 33 254 entries replaced for lack of room (0.8 % of the 4.25 million
+hits); 99.87 % of the textured 3D area is drawn with precise positions and
+perspective. The log prints these figures on exit.
+
+Cost: a presence filter (one byte per hash) lets most lookups miss without
+touching the table, lookups scan only as far as the stores of the live
+generations went, and the CPU tracking runs only for the instructions it
+follows. The same race takes 33.2 s with PGXP against 25.1 s with the
+enhanced renderer alone (about 1.5 ms per frame on the test machine; 48.3 s
+before these optimisations). Widescreen alone uses the same cache and costs
+the same.
+
+## Widescreen
+
+With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
+16:9):
+
+- **3D**. While 3D is shown the GTE projection is narrowed to 3/4
+  horizontally: the game draws a 4:3 frame that holds a 16:9 field of view,
+  and the window shows it at 16:9.
+- **HUD**. 2D drawn in a 3D frame is narrowed by 3/4 around the screen
+  centre, so the speedometer, map and texts keep their proportions. A
+  backdrop or a fade that covers at least 90 % of the width is kept.
+- **Billboards**. A rectangle placed at a projected position among the 3D
+  (a tree, a particle, an item) keeps its place (the projection already
+  moved it) and is narrowed around its own centre.
+- **Menus**. A frame with fewer than 16 projected polygons whose 2D covers
+  at least half the screen (menus, loading screens, movies) is shown at 4:3
+  with bars at the sides, and the GTE is not narrowed meanwhile, so 2D that
+  the game places with the GTE stays in place. A frame with neither (the
+  same frame shown twice by a 30 fps game) keeps the last choice.
+- **Edges**. The game also tests points in camera space against its own
+  4:3 view, which the GTE narrowing does not touch, so terrain and objects
+  at the left and right edges were dropped (holes showing the sky). The
+  camera setup (`80016A50`) copies two shift values and a sphere margin from
+  the active lens to `800AFA30`; the object and terrain-sector sphere tests
+  read them there and the terrain vertex outcodes read the scratchpad copy.
+  An observer (`src/native/widescreen.c`) replaces them, while the GTE is
+  narrowed, with those of a view at least 4/3 wider. The test can only
+  multiply by a sum of two powers of two, so the race camera keeps
+  everything up to about 20 pixels past each edge, where the GPU clips it
+  (about 1 % more primitives). Native routines read the same values. No game
+  code or lens data is changed.
+- Widescreen changes what the game computes (the projection, the view tests
+  and, through the extra drawing, the pace): a scripted race diverges from
+  the 4:3 run, so it is not used for fidelity tests.
+
+Measured on the same race (`--widescreen`): 714 frames shown at 16:9, 2 003
+at 4:3 (menus and loading), 119 125 HUD primitives and 10 898 billboards
+narrowed; no holes at the edges (29.5 % of the pixels in the outer eighths
+filled in compared with the 4:3 view tests, and a test 4.5 times as wide
+adds nothing).
 
 ## Anti-aliasing: SSAA and MSAA
 

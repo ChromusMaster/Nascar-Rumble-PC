@@ -123,10 +123,11 @@ Not a file format, but documented here for the physics-step work:
 
 ### SLUS-01068 race paths (NTSC-U)
 
-These are runtime addresses and byte offsets, not disc offsets. The six
-paths in `src/native/race.c` are opt-in. A continuation is a point where
-the interpreter can resume, including after a native call yields to an
-event. The findings below describe the 5,600-frame race.
+These are runtime addresses and byte offsets, not disc offsets. These
+routines run through the instruction-level models (`src/native/step.c`),
+decoded from the user's disc; the repository keeps only their addresses
+(`MODEL_ONLY` in `scripts/gen_steps.py`) and the CRC32 of their code. The
+findings below describe the 5,600-frame race.
 
 | Entry | Role | Layout and observed behavior |
 |---|---|---|

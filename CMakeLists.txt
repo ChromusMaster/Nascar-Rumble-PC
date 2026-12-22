@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
-project(nrengine VERSION 0.0.4 LANGUAGES C)
-set(NR_VERSION_PRERELEASE "alpha01")
+project(nrengine VERSION 0.0.5 LANGUAGES C)
+set(NR_VERSION_PRERELEASE "alpha")
 set(NR_VERSION_FULL "${PROJECT_VERSION}-${NR_VERSION_PRERELEASE}")
 
 set(CMAKE_C_STANDARD 99)
@@ -115,11 +115,11 @@ endif()
 set(NR_CORE_SOURCES
   src/common/common.c src/common/image.c src/common/config.c
   src/disc/disc.c src/disc/gameid.c src/disc/manifest_slus01068.c
-  src/psx/psx.c src/psx/cpu.c src/psx/bus.c src/psx/gte.c src/psx/dma.c src/psx/timers.c
+  src/psx/psx.c src/psx/cpu.c src/psx/pgxp_cpu.c src/psx/bus.c src/psx/gte.c src/psx/dma.c src/psx/timers.c
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c src/native/geometry.c src/native/race.c src/native/game_geometry.c src/native/geometry_paths.c src/native/step.c src/native/step_ranges.c
+  src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
   src/render/rlist.c src/render/gfx.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
@@ -163,7 +163,7 @@ set_source_files_properties(src/common/crash.c PROPERTIES COMPILE_DEFINITIONS
 option(NR_AUDIT "Instrument single-threaded headless AOT validation" OFF)
 if(NR_AUDIT)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  foreach(unit race game_geometry geometry_paths pace native)
+  foreach(unit game_geometry pace native)
     set(input "${CMAKE_CURRENT_SOURCE_DIR}/src/native/${unit}.c")
     set(tool "${CMAKE_CURRENT_SOURCE_DIR}/scripts/audit_guards.py")
     set(output "${CMAKE_CURRENT_BINARY_DIR}/audit/${unit}.c")

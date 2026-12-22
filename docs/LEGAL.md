@@ -46,10 +46,12 @@ only **non-expressive metadata**:
 - names, sizes and CRC32 of the files on the disc
   (`src/disc/manifest_slus01068.c`);
 - the SHA-1 of the executable;
-- routine addresses and a few instruction words per routine as a signature
-  (`src/native/native.c`, `src/native/pace.c`, `src/mods/mods.c`), used only
-  to check that the code in memory is the expected one before replacing or
-  observing it;
+- routine addresses and the CRC32 of a range of their code as a signature
+  (`psx_code_matches`, used by `src/native/native.c`, `src/native/pace.c`,
+  `src/native/widescreen.c`, `src/native/step_ranges.c` and
+  `src/mods/mods.c`), only to check that the code in memory is the expected
+  one before replacing or observing it. No instruction word of the game is
+  kept;
 - VRAM CRC32 values for regression (`tests/golden_slus01068.txt`).
 
 None of these values allows rebuilding game content.

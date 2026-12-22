@@ -14,10 +14,10 @@
  * exactly N ticks. The game itself already supports this behaviour: its
  * replay playback path waits for a recorded step in the same way. No game
  * data or code is modified: two observation hooks change registers/RAM at
- * run time only, after checking the original instructions.
+ * run time only, after checking the CRC32 of the original code.
  *
- *   800269E0  blez v0,800269D0   v0 = ticks elapsed since the last frame
- *   80026CF8  lw v0,1636(gp)     the averaged step is final at gp+1532
+ *   800269E0  the wait loop's test: v0 = ticks elapsed since the last frame
+ *   80026CF8  the averaged step is final at gp+1532
  *
  * If a frame takes longer than N ticks (CPU too slow for the chosen step)
  * the game slows down, exactly like console slowdown, instead of taking a
@@ -56,8 +56,7 @@ void nr_pace_register(psx *p, int step_ticks)
     g_step = 0;
     g_normal_path = false;
     if (step_ticks <= 0) return;
-    if (psx_ram_r32(p, 0x800269E0u) != 0x1840FFFBu || psx_ram_r32(p, 0x800269DCu) != 0x00431023u ||
-        psx_ram_r32(p, 0x80026CF8u) != 0x8F820664u || psx_ram_r32(p, 0x80026CFCu) != 0x8F8405FCu) {
+    if (!psx_code_matches(p, 0x800269DCu, 8, 0xF0232CC8u) || !psx_code_matches(p, 0x80026CF8u, 8, 0xDA0E7E88u)) {
         NR_WARN("pace", "original code does not match the reference executable; steady physics step not enabled");
         return;
     }

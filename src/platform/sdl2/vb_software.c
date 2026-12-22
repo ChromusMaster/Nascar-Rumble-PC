@@ -73,7 +73,7 @@ static void sw_present(nr_vbackend *b, const nr_vpresent *p)
     SDL_SetRenderDrawColor(im->ren, 0, 0, 0, 255);
     SDL_RenderClear(im->ren);
     if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
-        nr_video_dest_rect(&im->s, p->win_w, p->win_h, p->pic_w, p->pic_h, p->native_w, p->native_h, &x, &y, &w, &h);
+        nr_video_frame_rect(&im->s, p, p->win_w, p->win_h, p->pic_w, p->pic_h, &x, &y, &w, &h);
         dst.x = x; dst.y = y; dst.w = w; dst.h = h;
         if (nr_postfx_needed(&im->s) && w > 0 && h > 0) {
             size_t need = (size_t)w * h;

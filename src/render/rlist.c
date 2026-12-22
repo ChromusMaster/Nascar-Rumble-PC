@@ -27,6 +27,7 @@ void nr_rlist_clear(nr_rlist *l)
     l->n = 0;
     l->ndata = 0;
     l->overflow = false;
+    l->sorted = 0;
 }
 
 nr_rcmd *nr_rlist_push(nr_rlist *l)

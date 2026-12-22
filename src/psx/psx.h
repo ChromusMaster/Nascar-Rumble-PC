@@ -436,6 +436,10 @@ void bus_write16(psx *p, u32 addr, u16 v);
 void bus_write8(psx *p, u32 addr, u8 v);
 /* Direct RAM helpers for HLE code (KUSEG/KSEG0/KSEG1 addresses). */
 u8 *psx_ram_ptr(psx *p, u32 addr);   /* NULL if not RAM */
+/* True when the len bytes of main RAM at addr have this CRC32: the check
+ * that the code is the expected one before a routine is replaced or
+ * observed (only the CRC is kept, never the code). */
+bool psx_code_matches(psx *p, u32 addr, u32 len, u32 crc);
 u32 psx_ram_r32(psx *p, u32 addr);
 void psx_ram_w32(psx *p, u32 addr, u32 v);
 u16 psx_ram_r16(psx *p, u32 addr);
@@ -451,6 +455,15 @@ u32 cpu_native_mult_cost(u32 value);
 u32 cpu_step_load_cost(u32 addr, int width);
 u32 cpu_step_mult_cost(u32 rs_value, bool sign);
 void cpu_step_wait_muldiv(psx *p);
+/* PGXP precision through the CPU (pgxp_cpu.c): call before an instruction
+ * runs, only while p->gte.pgxp is set. */
+void pgxp_cpu(psx *p, u32 instr);
+/* Primary opcodes pgxp_cpu follows (SPECIAL, ADDI, ADDIU, ANDI, COP2, LH,
+ * LW, LHU, SH, SW). Other instructions need no call: a register shadow is
+ * checked against the register's value, so any other write makes it stale. */
+#define NR_PGXP_OPS ((1ull << 0x00) | (1ull << 0x08) | (1ull << 0x09) | (1ull << 0x0C) | (1ull << 0x12) | \
+                     (1ull << 0x21) | (1ull << 0x23) | (1ull << 0x25) | (1ull << 0x29) | (1ull << 0x2B))
+#define NR_PGXP_FOLLOWS(instr) ((NR_PGXP_OPS >> ((instr) >> 26)) & 1u)
 u32 cpu_step_cop0_read(psx *p, u32 r);
 void cpu_step_cop0_write(psx *p, u32 r, u32 v);
 void cpu_run(psx *p, u64 until);

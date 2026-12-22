@@ -196,6 +196,7 @@ static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui
         pr.native_w = a->swr_active && a->rec ? a->rec->display.width : pr.pic_w;
     }
     pr.frame = (u32)a->frame;
+    pr.pillarbox = a->opt.gfx.widescreen && a->rec && a->rec->display.pillarbox;
     if (nr_ui_render(ui, pr.win_w, pr.win_h, now)) pr.overlay = &ui->cv;
     vb->present(vb, &pr);
 }

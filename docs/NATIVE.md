@@ -25,16 +25,19 @@ goes through a phase where "almost everything works".
 - A native function may **decline** a call (return `false`); the original
   code then runs — used for cases not covered yet.
 - **Observers** only look at or adjust state and let the original
-  instruction execute (e.g. capturing the active VLC table, or the steady
-  physics step).
+  instruction execute (e.g. capturing the active VLC table, the steady
+  physics step, or the widescreen view tests).
 
 ## Safety against different executables
 
-`src/native/native.c` (and `src/native/pace.c`) keep, for every routine, the
-instruction words expected at the address. If they do not match (another
-executable, another region, a modified version) the routine is **not
-enabled** and the original runs. The disc identification also requires the
-reference SHA-1 of the executable unless the user passes `--allow-modified`.
+`src/native/native.c` (and `src/native/pace.c`, `src/native/widescreen.c`,
+`src/native/step_ranges.c`) keep, for every routine, the CRC32 of a range of
+the code expected at the address (`psx_code_matches`); no instruction word
+is kept. If it does not match (another executable, another region, a
+modified version)
+the routine is **not enabled** and the original runs. The disc
+identification also requires the reference SHA-1 of the executable unless
+the user passes `--allow-modified`.
 
 Native state that lives outside the emulated machine (the captured BS
 table, the steady-step flag) is reset when a save state is loaded, so a
@@ -63,6 +66,7 @@ time and the measured time of the original.
 | `80098F28` | VLC table initialisation (builds lookup tables from 0xE0 MDEC values; `0` selects the standard table at `800AC290`) | **observer**: captures the active table; the original keeps running |
 | `8009905C` | EA's BS decoder (bitstream → MDEC RLE), used by the `.WVE` videos, `.LSC` screens and other MDEC pictures | **replaced** by `nr_bs_decode_game` (`src/formats/bs.c`) |
 | `800269E0`, `80026CF8` | game frame timing (wait for the next tick, final averaged step) | **observers** of the steady physics step, see [CONFIG.md](CONFIG.md) |
+| `80016B54` | camera setup, after the lens values are copied to `800AFA30` | **observer** (widescreen only): widens the horizontal view tests, see [GRAPHICS.md](GRAPHICS.md#validation-status) |
 
 Original behaviour reproduced by the native version (including quirks): it
 writes the two header half-words first; DC is `(qscale << 10) | dc` without a
@@ -91,7 +95,7 @@ DecodeBS (MDEC decoder) @ 8009905C calls=498 declined=0 verified_ok=498 mismatch
 
 ### Verification result (race, 2026-12-18)
 
-Run at `dc12d5a` with `--verify-natives`, the original physics step and the
+Run at `bae2aa6` with `--verify-natives`, the original physics step and the
 single-player race script for 5 600 frames. A temporary local print, not
 kept in the code, logged each call:
 

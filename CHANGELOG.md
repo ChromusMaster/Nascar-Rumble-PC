@@ -2,12 +2,86 @@
 
 All notable changes to NR Engine. Dates are YYYY-MM-DD. The numbering
 restarted at 0.0.4-alpha01 (builds 0.1.0 to 0.3.3 were internal); the Debian
-package uses the epoch `1:` so that `1:0.0.4~alpha01` replaces 0.3.x.
+package uses the epoch `1:` so that `1:0.0.5~alpha` replaces 0.3.x and
+0.0.4.
 
 Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 `0.0.4-alpha` points to ce3e705 (the 0.3.3 merge) and `0.0.3-alpha` to
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
+
+## 0.0.5-alpha (branch `claude-fixes-6`, not released)
+
+- Version 0.0.5-alpha (Debian `1:0.0.5~alpha`). It covers every change
+  below since 0.0.4-alpha01, above all the exact event dispatch (new golden
+  values) and the native race routines with zero refused calls.
+- PGXP is complete (no longer experimental):
+  - the projection cache is open-addressed and keeps every vertex for four
+    display flips: the next frame's projections no longer overwrite
+    vertices the GPU is still drawing, and vertices of different depths on
+    the same pixel are all kept, each polygon taking the depths that agree
+    (`nr_pgxp_choose`);
+  - vertices the game derives from projected ones (billboard corners,
+    midpoints, unpacked and repacked coordinates) are followed through the
+    CPU (`src/psx/pgxp_cpu.c`, also called by the instruction-level
+    models) and added to the cache;
+  - polygons with some vertices unknown keep the precise positions within
+    one pixel and get an estimated depth when the known depths agree;
+    billboards get their sub-pixel position; 2D drawn after the last
+    projected polygon (the HUD) is drawn where the game placed it, even
+    where its vertices fall on projected pixels by chance;
+  - 5 600-frame race with `--pgxp`: 99.87 % of the textured 3D area is
+    drawn with precise positions and perspective (0.13 % affine);
+  - cost cut from 48.3 s to 33.2 s for that race (25.1 s without PGXP): a
+    presence filter, lookups bounded by how far the live generations'
+    stores went, and CPU tracking only for the instructions it follows.
+- Widescreen is complete (no longer experimental): the HUD and other 2D of
+  a 3D frame are narrowed around the screen centre, billboards around their
+  own centre, and frames that are mostly 2D (menus, loading screens,
+  movies) are shown at 4:3 with the GTE not narrowed meanwhile. Every
+  presenter honours the 4:3 frames (`nr_video_frame_rect`); widescreen
+  forces the 16:9 aspect. New unit test `pgxp frame`.
+- No game instruction words in the repository: routine signatures are the
+  CRC32 of a range of the expected code (`psx_code_matches`), in
+  `native.c`, `pace.c`, `widescreen.c` and `mods.c`; mnemonics removed from
+  comments.
+- `src/native/geometry_paths.c` removed: it was a register-level translation
+  of five game routines (ObjectVisibility, ObjectDispatch, ObjectEffects,
+  SubdivideFace, SectorFaces). Those routines now run through the
+  instruction-level models decoded from the user's disc (their ranges were
+  already in `step_ranges.c`, unchanged). With `--native-trials` the
+  5 600-frame race gives byte-identical frames and the same speed (12.3 s
+  against 12.4 s).
+- Repository history rewritten (2026-12-22, with the user's approval):
+  `src/native/geometry_paths.c` and `src/native/race.c` are replaced in
+  every past commit by a stub that keeps the build working (the routines
+  run through the instruction models where they exist). Every commit since
+  2026-12-16 has a new hash; the hashes cited in these documents were
+  updated (`eca2133` became `89266c5`, `daf7a15` became `6860830`). Tags are
+  unchanged.
+- `src/native/race.c` removed for the same reason: 23 routines (terrain
+  edges and sides, CD-ROM command and status, pad and serial I/O, text
+  lookup, sprite packets, dithering, disc transfer, ...) written as blocks
+  indexed by game address. They run through the instruction-level models
+  (`MODEL_ONLY` in `scripts/gen_steps.py`; `step_ranges.c` unchanged).
+  Frames are byte-identical in the single-player and two-player races;
+  `--native-trials` is about 8 % slower (13.2 s against 12.2 s for the
+  5 600-frame race), mostly because the models run the wait loops that
+  race.c skipped to the next event.
+- Widescreen: no more missing terrain or objects at the left and right edges.
+  The game tested points against its own 4:3 view before projecting them,
+  so everything only inside the wider view was dropped. An observer in the
+  camera setup (`80016B54`, `src/native/widescreen.c`) now replaces, while
+  widescreen is on, the lens values that every horizontal view test reads
+  at `800AFA30` (object and terrain-sector sphere tests, terrain vertex
+  outcodes through the scratchpad copy) with those of a view at least 4/3
+  wider. In ten race moments compared at the same game state, 29.5 % of the
+  pixels in the outer eighths of the picture filled in, a much wider test
+  changed none of them, and about 1 % more GPU primitives are drawn. The
+  native routines read the same values (identical frames with
+  `--native-trials`). Widescreen off is unchanged (all golden values hold);
+  a unit test checks the lens calculation and that the observer changes
+  nothing while widescreen is off.
 
 ## Unreleased (main)
 
@@ -15,7 +89,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   measurements, test results and CI status; validation notes no longer name
   the test machine's graphics card.
 
-## Merged (branch `claude-fixes-5`, `eca2133`)
+## Merged (branch `claude-fixes-5`, `89266c5`)
 
 - Exact event dispatch: an event scheduled during a CPU slice now ends the
   slice, so every event is dispatched right after the instruction that
@@ -46,10 +120,10 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   idle state-1 wait and `WaitForCounter` models the load that crosses an
   event.
 - Documentation refreshed after the `claude-fixes-4` merge: test results at
-  `daf7a15`, the one-lap race and player test build validation, the x1 CPU
+  `6860830`, the one-lap race and player test build validation, the x1 CPU
   rule for the native race routines and the game test duration.
 
-## Merged (branch `claude-fixes-4`, `daf7a15`)
+## Merged (branch `claude-fixes-4`, `6860830`)
 
 - Game data tests now run the two split-screen scripts and check their
   frame 5,600 VRAM CRCs against new golden values
@@ -70,7 +144,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   the CPU at x1, the original fps and GPU timing, and keeps those routines
   on. With a 4x CPU they declined 97.8% of calls (9.5% at x1).
 
-## Merged (native race diagnostics, GPT-Astra-Features, `378f632`)
+## Merged (native race diagnostics, GPT-Astra-Features, `190db77`)
 
 - Added headless trials for geometry, lighting, terrain, video, timers,
   controller transfers and CD commands. The playable defaults stay unchanged.

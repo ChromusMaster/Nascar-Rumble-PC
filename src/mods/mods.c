@@ -398,17 +398,14 @@ static void patch_exe_strings(nr_mods *m, psx *p, bool quiet)
 
 void nr_mods_attach(nr_mods *m, psx *p)
 {
-    static const u32 sig[4] = { 0x8F83086Cu, 0x00805821u, 0x946201E8u, 0x00000000u };
     u32 at = K_MODSTR_BASE;
-    int i, k;
-    bool ok = true;
+    int i;
     if (!m) return;
     m->p = p;
     g_mods = m;
     patch_exe_strings(m, p, false);
     if (!m->nfe) return;
-    for (k = 0; k < 4; k++) if (psx_ram_r32(p, GETTEXT_ADDR + (u32)k * 4) != sig[k]) ok = false;
-    if (!ok) { NR_WARN("mods", "the game text routine does not match; menu texts not translated"); return; }
+    if (!psx_code_matches(p, GETTEXT_ADDR, 16, 0xF54D5B90u)) { NR_WARN("mods", "the game text routine does not match; menu texts not translated"); return; }
     for (i = 0; i < m->nfe; i++) {
         size_t l = strlen(m->fe[i].text) + 1;
         u8 *dst;

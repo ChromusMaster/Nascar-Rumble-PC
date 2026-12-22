@@ -459,7 +459,7 @@ static void d11_present(nr_vbackend *b, const nr_vpresent *p)
     set_target(d, d->bb_rtv, d->bb_w, d->bb_h);
     ID3D11DeviceContext_ClearRenderTargetView(d->ctx, d->bb_rtv, black);
     if (src) {
-        nr_video_dest_rect(&d->s, d->bb_w, d->bb_h, sw, sh, p->native_w, p->native_h, &x, &y, &w, &h);
+        nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pfx[0] = (float)(p->native_h > 0 ? p->native_h : sh);
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;

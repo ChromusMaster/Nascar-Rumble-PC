@@ -4,10 +4,12 @@ This document records what is implemented, what was validated and how, the
 known differences from the original hardware/game and what is missing.
 **Full compatibility with the original game is not claimed.**
 
-Current version: **0.0.4-alpha01** (alpha, in development). Versions 0.1.0
+Current version: **0.0.5-alpha** (alpha, in development). Versions 0.1.0
 to 0.3.2 were internal development builds; the numbering restarted at
-0.0.4-alpha01 to make the project's stage clear. The Debian package uses the
-epoch `1:` so that `1:0.0.4~alpha01` replaces an installed 0.3.x package.
+0.0.4-alpha01 to make the project's stage clear, and 0.0.5-alpha follows the
+exact event dispatch and the native race work of 2026-12-21. The Debian
+package uses the epoch `1:` so that `1:0.0.5~alpha` replaces an installed
+0.3.x or 0.0.4 package.
 
 Reference used for all validation: NASCAR Rumble (USA), SLUS-01068, CUE/BIN
 image of 111 075 sectors, executable SHA-1
@@ -15,7 +17,7 @@ image of 111 075 sectors, executable SHA-1
 
 ## Native race checkpoint
 
-### Event horizon (2026-12-21, merged as `eca2133`)
+### Event horizon (2026-12-21, merged as `89266c5`)
 
 Same scripts, measured after the [event horizon](NATIVE.md#event-horizon-2026-12-21):
 events are dispatched right after the instruction that reaches them, and
@@ -34,7 +36,7 @@ refusals down from 9.66% to 1.22%. The run without overrides also ends on
 and RAM stay identical at six points; trials interpret 902,612,660
 instructions instead of 3,897,377,486 and refuse 1.06% of calls.
 
-### Zero refusals: instruction-level models (2026-12-21, merged as `eca2133`)
+### Zero refusals: instruction-level models (2026-12-21, merged as `89266c5`)
 
 The [instruction-level models](NATIVE.md#instruction-level-models-passo-2026-12-21)
 continue in C every call a routine-level native declines. Same scripts:
@@ -52,7 +54,7 @@ points, 817,035,585 interpreted instructions instead of 3,897,377,486
 
 ### Before the event horizon
 
-Measured on 2026-12-17 with the work recorded in `8659652`, before the
+Measured on 2026-12-17 with the work recorded in `a34f8af`, before the
 subsequent main-branch fixes. The 5,600 frames include boot, menus and the
 start of racing. Both the stock and trial paths reproduced VRAM checksums
 `9B2E1255` at frame 400 and `50A0F62F` at frame 5,600.
@@ -112,13 +114,13 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
-### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `eca2133`)
+### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `89266c5`)
 
 | Item | How it was validated |
 |---|---|
 | Tests | GCC 16.2 Debug with warnings as errors: `nrtests` 920 ok without the disc and 12,462 ok with `NR_TEST_GEOMETRY=1`, zero failures; MSVC Debug builds without warnings, CTest 6/6 |
 | Instruction-level models | `nr_step_check`: 18,753 covered instructions, zero mismatches against the interpreter; zero refused native calls in all three scripts and over the one-lap race |
-| CI | Security and regression and CodeQL green on `main` at `eca2133` |
+| CI | Security and regression and CodeQL green on `main` at `89266c5` |
 | Golden values | changed by the exact event dispatch: `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2` (`boot400` unchanged). Stock, trial and no-override runs agree on the single-player value |
 | One-lap race to the results | frames and RAM identical with and without the native routines at frames 5,200 to 14,450 |
 
@@ -128,7 +130,7 @@ every track and car, options, help screens and credits, saving/loading a
 championship. These paths use the same core and did not trigger missing
 features, but they were not walked through systematically.
 
-### Validated on the branch `claude-fixes-4` (2026-12-19, merged as `daf7a15`)
+### Validated on the branch `claude-fixes-4` (2026-12-19, merged as `6860830`)
 
 | Item | How it was validated |
 |---|---|
@@ -243,7 +245,7 @@ Each item may produce behaviour different from the real hardware.
 | D11 | Natives | native BS decoder time modelled linearly (+0.2 % aggregate over the 5 600-frame race; individual calls −7.7 % to +16 %, mean error 0.75 %) | slightly different video decoding pace; runs without overrides diverge (`B44C90EC`) |
 | D12 | MDEC/DMA | data transferred at once; completion delayed by a model | — |
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |
-| D14 | Enhanced renderers | mask bit not honoured by the GPU renderers; PGXP and widescreen experimental (widescreen changes what the game computes); 60 fps mode changes the pace | only with enhancements on |
+| D14 | Enhanced renderers | mask bit not honoured by the GPU renderers; widescreen changes what the game computes (the GTE projection while 3D is shown and, to match it, the game's horizontal view tests, which keep up to about 20 pixels past the edges; see [GRAPHICS.md](GRAPHICS.md#widescreen)); PGXP: polygons with unknown vertices drawn affine (0.13 % of the textured 3D area in the race); 60 fps mode changes the pace | only with enhancements on |
 | D15 | Physics step | the steady step (default) changes the game's timing on purpose: heavy scenes run slightly slower instead of taking longer steps | `original` restores the console behaviour |
 
 ### Original behaviour reproduced on purpose
@@ -344,6 +346,15 @@ exit). None of these was triggered by the game in the tests.
 
 ## 5. Pending (next steps)
 
+00. **Possible serious bug (2026-12-22, not investigated yet):**
+   `--verify-natives` with the native trials, started from a snapshot of
+   frame 5000 of the single-player script, stops progressing after the
+   warning `read past the end of the disc` (`src/psx/cdrom.c`), with or
+   without widescreen. Before that it reports 9 mismatches, all in device
+   routines (PadStart, SerialTimeout, VideoTimer), none in geometry.
+   Unconfirmed hypothesis: verification runs both the native and the
+   original routine, so device side effects (CD reads, timers) may happen
+   twice. Reproduce first, then decide the fix.
 0. Run a crash on Linux; test Direct3D device loss on real hardware.
 0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
    rows exist; the renderer integration (SDKs, depth and motion vectors,
@@ -365,7 +376,7 @@ exit). None of these was triggered by the game in the tests.
    adapters, Logitech) on Windows and Linux.
 6. Run on real Windows with a graphics card, especially Direct3D 12; build
    with MSVC.
-7. Mask bit in the GPU renderers; widescreen without edge culling.
+7. Mask bit in the GPU renderers.
 8. Document the CTRL/SHOC resource types and car/track formats for mods.
 
 ### After the first beta: improvements over the original

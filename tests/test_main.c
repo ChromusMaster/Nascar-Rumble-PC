@@ -999,7 +999,7 @@ static void check_native_progress(const psx *p, const native_progress *limit)
                 limit->name);
 }
 
-enum { GEOMETRY_TRIAL_COUNT = 271 }; /* Includes native continuations. */
+enum { GEOMETRY_TRIAL_COUNT = 127 }; /* Includes native continuations. */
 
 static bool camera_case(u32 addr)
 {
@@ -1010,11 +1010,9 @@ static bool geometry_case(u32 addr)
 {
     if (camera_case(addr)) return true;
     switch (addr) {
-    case 0x800382f0u:
     case 0x800a4948u: case 0x800a4958u: case 0x800a49d0u: case 0x80018448u:
     case 0x800151e4u: case 0x8003b7dcu: case 0x80063af4u: case 0x80018ef0u:
-    case 0x80063c08u: case 0x80015b74u: case 0x800395e4u: case 0x80038208u:
-    case 0x8003b8c4u: case 0x80039e80u: case 0x80062970u: case 0x80062de0u:
+    case 0x80063c08u: case 0x80015b74u: case 0x800395e4u:
         return true;
     default: return false;
     }
@@ -1074,17 +1072,6 @@ static void prepare_geometry_case(psx *p, u32 address)
     case 0x80015b74u:
         psx_ram_w32(p, base, base + 256);
         psx_ram_w32(p, base + 292, base + 512);
-        break;
-    case 0x80062970u:
-        r[7] = base + 1536;
-        break;
-    case 0x800382f0u:
-        r[17] = base;
-        r[18] = base + 256;
-        break;
-    case 0x80062de0u: case 0x80038208u: case 0x80039e80u:
-        r[6] = r[7] = 0;
-        psx_ram_w32(p, base, 0);
         break;
     case 0x8001006cu: case 0x8001010cu: case 0x80016784u: case 0x80048490u:
         r[6] = 2;
@@ -1414,276 +1401,6 @@ static u32 golden_get(const char *key)
     return v;
 }
 
-/* Compare one bounded native call with the same interval from the
- * supplied executable, including delay slots and timer read side effects. */
-static u32 race_random(u32 *seed)
-{
-    *seed = *seed * 1664525u + 1013904223u;
-    return *seed;
-}
-
-static void test_race_paths(const psx *game, unsigned iterations)
-{
-    psx *a = psx_create(), *b = psx_create();
-    u32 seed = 0xc99u, base = 0x80100000u;
-    CHECK(a && b);
-    if (!a || !b) goto done;
-    memcpy(a->ram + 0x10000, game->ram + 0x10000, 0xa0000);
-    memcpy(b->ram, a->ram, PSX_RAM_SIZE);
-    enum { RACE_PATHS = 53 };
-    CHECK(game->novr >= RACE_PATHS);
-    if (game->novr < RACE_PATHS) goto done;
-    for (int k = game->novr - RACE_PATHS; k < game->novr; ++k) {
-        const psx_override *o = &game->ovr[k];
-        unsigned accepted = 0;
-        for (unsigned t = 0; t < iterations; ++t) {
-            u32 *r = a->cpu.r, pc = o->addr, gp = base + 4096;
-            u64 cost = 0;
-            cpu_reset(a);
-            a->cycles = b->cycles = 0;
-            a->stop = b->stop = false;
-            a->stall = b->stall = t == 0 ? 17 : 0;
-            a->next_event = b->next_event = t == 1 ? 1 : t == 2 ? 2500 : 10 + race_random(&seed) % 2100;
-            a->cpu.cop0[C0_SR] = 1u << 30;
-            for (int j = 1; j < 32; ++j) r[j] = race_random(&seed);
-            r[28] = gp; r[29] = base + 3904; r[31] = 0x80001000u;
-            for (unsigned j = 0; j < 512; j += 4) {
-                psx_ram_w32(a, base + j, race_random(&seed));
-                psx_ram_w32(a, 0x1f800000u + j, race_random(&seed));
-            }
-            a->i_stat = t % 3 ? 0 : 128;
-            a->dma.chcr[3] = 0;
-            a->dma.dpcr = 0x8000;
-            a->timers[2].counter = race_random(&seed) & 65535;
-            a->timers[2].last_update = 0;
-            a->timers[2].mode = t & 1 ? 0x200 : 0;
-            a->timers[2].target = t % 3 ? 0 : 50000;
-            if (pc == 0x8001ca10u) {
-                psx_ram_w8(a, gp + 0x530, t & 1);
-            } else if (pc == 0x800a3f64u || pc == 0x800a3f74u) {
-                psx_ram_w32(a, 0x800adcacu, t & 1 ? 0 : 100);
-                psx_ram_w32(a, 0x800adcb0u, t % 3 ? t : 0xf0001);
-                r[2] = 12;
-            } else if (pc == 0x8009e5e4u) {
-                r[3] = base + (t & 1 ? 1 : 64); r[4] = t & 7;
-                r[5] = base; r[6] = UINT32_MAX;
-            } else if (pc == 0x80098a80u) {
-                r[18] = base;
-                psx_ram_w32(a, gp + 0x8b4, base);
-                psx_ram_w32(a, base + 0x440, 2);
-                psx_ram_w32(a, base + 0x444, 12);
-                psx_ram_w32(a, base + 0x448, 3);
-                psx_ram_w32(a, base + 0x43c, t % 4 == 0);
-                psx_ram_w32(a, base + 0x414, t % 3);
-                psx_ram_w32(a, base + 0x424, t % 5);
-                r[16] = t & 1 ? 3 : 4000000;
-                if (t & 1) psx_ram_w32(a, base, 4096);
-            } else if (pc == 0x80065b84u) {
-                for (unsigned i = 15; i <= 25; ++i) r[i] &= t % 4 ? 8191 : 0;
-            } else if (pc == 0x8009e1f0u) {
-                psx_ram_w32(a, 0x800ac84cu, 0x1f801800);
-                psx_ram_w32(a, 0x800ac850u, 0x1f801803);
-                a->cd.irq_flags = t & 7;
-            } else if (pc == 0x80059510u) {
-                r[17] = base;
-                r[18] = 0;
-            } else if (pc == 0x800584d0u || pc == 0x800584d8u) {
-                r[23] = base;
-                r[17] = r[30] = base;
-                psx_ram_w16(a, base + 0x33a, 0);
-                psx_ram_w8(a, base + 0x63a, (u8)t);
-                psx_ram_w16(a, base + 0x2dc, (u16)race_random(&seed));
-                if (t & 1) r[29] = 0x1f800100;
-            } else if (pc == 0x80065b18u) {
-                r[2] = r[11] = base;
-                r[7] = 1; r[18] = base + 512;
-                psx_ram_w32(a, r[18], base);
-                if (t & 1) r[29] = 0x1f800100;
-            } else if (pc == 0x8009b7ccu) {
-                psx_ram_w32(a, 0x800b91b4u, race_random(&seed) & 65535);
-                psx_ram_w32(a, 0x800b91b8u, race_random(&seed) & 4095);
-            } else if (pc >= 0x8009eeb8u && pc <= 0x8009f020u) {
-                r[18] = base;
-                psx_ram_w32(a, 0x800bb650u, race_random(&seed));
-                psx_ram_w32(a, 0x800bb654u, t & 1 ? 0x3c0001 : t);
-                psx_ram_w8(a, base, (u8)(t & 1));
-            } else if (pc >= 0x80065a08u && pc <= 0x80065d94u) {
-                if (t & 1) r[29] = 0x1f800180;
-                r[14] = base; r[13] = t % 20; r[18] = base + 512;
-                r[19] &= 255; r[7] = 0; r[12] = 4; r[3] = 3;
-                psx_ram_w32(a, r[18] + 4, base + 1024);
-                psx_ram_w32(a, r[18] + 64, base + 256);
-                psx_ram_w32(a, r[29] + 72, race_random(&seed));
-            } else if (pc == 0x80076bc8u || pc == 0x80076d10u) {
-                if (t & 1) r[29] = 0x1f800100;
-                r[7] = base; r[18] = base + 16; r[8] = base + 512;
-                psx_ram_w32(a, 0x800af6d4u, base + 128);
-            } else if (pc == 0x80058ac0u || pc == 0x80058bc4u) {
-                if (t & 1) r[29] = 0x1f800100;
-                r[5] = r[17] = base + 512; r[6] = base; r[7] = base + 32;
-                r[8] = 4; r[9] = base + 32;
-                psx_ram_w32(a, r[5] + 0x290, race_random(&seed));
-                psx_ram_w32(a, r[5] + 0x400, race_random(&seed));
-                psx_ram_w32(a, r[5] + 0x410, race_random(&seed));
-            } else if (pc == 0x800161ccu) {
-                r[2] = 16 + t % 16; r[4] = base; r[5] = t & 1 ? base + 512 : 0x1f800040;
-                r[6] = 0x1f800000; r[7] = 1 + t % 23; r[12] = 0x01c66000;
-                gte_write_ctrl(&a->gte, 7, t % 3 ? 8192u : (u32)-8);
-            } else if (pc < 0x80050000u) {
-                r[2] = base; r[16] = base + 1024; r[17] &= 0x8007;
-                psx_ram_w32(a, gp + 0x20c, base);
-                psx_ram_w32(a, gp + 0x764, t % 64);
-                psx_ram_w32(a, 0x800af5f0u, base + 1024);
-                psx_ram_w32(a, 0x800af5e8u, base + (t & 1 ? 1024 : 0));
-                psx_ram_w32(a, 0x800af5e0u, base + 1536);
-            } else if (pc < 0x80092000u) {
-                static const char records[] = "12 alpha\0" "345 beta\0" "78 gamma";
-                memcpy(a->ram + 0x100000, records, sizeof(records));
-                psx_ram_w32(a, gp + 0x86c, base + 1024);
-                psx_ram_w32(a, base + 1024 + 0x1e0, base);
-                psx_ram_w16(a, base + 1024 + 0x1e8, sizeof(records));
-                r[3] = r[7] = r[9] = base + 1024;
-                r[4] = r[11] = t & 1 ? 78 : 99; r[5] = 0;
-                r[8] = r[10] = 32;
-                if (pc == 0x80090a48u) r[3] = base;
-                if (pc == 0x800909c8u) r[2] = r[4] = 0;
-            } else if (pc < 0x80095000u) {
-                r[4] = r[15] = base; r[13] = base + 44;
-                r[24] = t & 1 ? base + 512 : base;
-                r[5] = r[24] + 30; r[6] = base;
-                r[14] = t % 2 + 1;
-                r[12] = 0x1f800000; r[25] = r[12] + (t % 3 ? 256 : 16);
-                for (int j = 0; j < 16; ++j) a->scratch[j] &= 7;
-                psx_ram_w32(a, gp + 0x894, r[12]);
-                psx_ram_w32(a, gp + 0x898, 0x1f800100);
-                r[10] = r[11] = 0x1f800100;
-                if (pc == 0x80094534u && t > 2 && t % 3 == 0)
-                    a->next_event = b->next_event = 480;
-            } else if (pc < 0x8009fd20u) {
-                r[4] = r[16] = base;
-                psx_ram_w32(a, base + 60, base + 256);
-                r[3] = 0x1f801040;
-                r[18] = t % 2 ? 128 : 12;
-                psx_ram_w32(a, 0x800ac4bcu, t % 4);
-                if (pc == 0x8009ac2cu) {
-                    r[4] = race_random(&seed) & 65535; r[5] = t % 2 ? 400 : 65536;
-                    r[6] = 0x1f801128; r[7] = 0x1f801124; r[8] = 0x1f801070;
-                    r[9] = 0x1f801120; r[10] = 65536;
-                    if (t % 5 == 0) { a->cpu.pend_reg = 5; a->cpu.pend_val = 60; }
-                }
-            } else {
-                r[3] = pc == 0x8009fdacu ? 0x1f801800 : 0x1f8010b8;
-                r[4] = 0x1000000;
-                if (pc >= 0x8009fdd0u && t % 2) a->dma.chcr[3] = 0x1000000;
-            }
-            if (t & 1) cpu_native_block(a, pc & 0x1fffff, (pc & 0x1fffff) + 128);
-            cpu_set_pc(a, pc);
-            b->cpu = a->cpu; b->gte = a->gte; b->i_stat = a->i_stat;
-            b->dma = a->dma; b->sio = a->sio; b->cd = a->cd;
-            memcpy(b->timers, a->timers, sizeof(a->timers));
-            memcpy(b->scratch, a->scratch, sizeof(a->scratch));
-            memcpy(b->ram + 0x100000, a->ram + 0x100000, 8192);
-            memcpy(b->ram + 0xac000, a->ram + 0xac000, 0x4000);
-            memcpy(b->ram + 0xb9000, a->ram + 0xb9000, 0x3000);
-            b->ovr_resume = 0;
-            bool nested = o->slice_poll && t > 2 && t % 3 == 0;
-            if (nested) {
-                a->stall = b->stall = 91;
-                a->stall_pc = b->stall_pc = 0x80001000u;
-                a->next_event = b->next_event = 0;
-            }
-            u64 deadline = pc == 0x8009b7ccu ? 155 : pc == 0x8009eeb8u ? 62 :
-                           pc == 0x8009ef64u ? 51 : pc == 0x8009f020u ? 25 : 400;
-            if (nested && deadline != 400) {
-                /* One cycle short must leave the interrupted call intact. */
-                CHECK(!o->slice_poll(b, deadline - 1, &cost));
-                CHECK(!cost && !b->ovr_resume && !b->cycles && b->stall == 91);
-                CHECK(!memcmp(&a->cpu, &b->cpu, sizeof(a->cpu)));
-                CHECK(!memcmp(a->timers, b->timers, sizeof(a->timers)));
-                CHECK(!memcmp(a->ram, b->ram, PSX_RAM_SIZE));
-            }
-            bool ok = nested ? o->slice_poll(b, deadline, &cost) : o->fn(b, &cost);
-            if (nested) CHECK(ok && b->stall == 91 && b->stall_pc == a->stall_pc && b->next_event == 0);
-            /* t == 0 has an outer stall, which the dispatcher handles. */
-            if (t == 1) CHECK(!ok);
-            if (ok) {
-                ++accepted;
-                CHECK(cost && cost <= (nested ? deadline : b->next_event));
-                cpu_run(a, cost);
-            }
-            u32 end = ok ? (b->ovr_resume ? b->ovr_resume : b->cpu.r[31]) : pc;
-            bool same = a->cycles == (ok ? cost : 0) && a->cpu.pc == end &&
-                a->cpu.next_pc == end + 4 && !a->cpu.branch &&
-                !memcmp(a->cpu.r, b->cpu.r, sizeof(a->cpu.r)) &&
-                !memcmp(a->cpu.ic_tag, b->cpu.ic_tag, sizeof(a->cpu.ic_tag)) &&
-                !memcmp(a->cpu.ic_valid, b->cpu.ic_valid, sizeof(a->cpu.ic_valid)) &&
-                a->cpu.pend_reg == b->cpu.pend_reg &&
-                (!a->cpu.pend_reg || a->cpu.pend_val == b->cpu.pend_val) &&
-                !memcmp(&a->gte, &b->gte, sizeof(a->gte)) &&
-                !memcmp(a->timers, b->timers, sizeof(a->timers)) &&
-                !memcmp(&a->sio, &b->sio, sizeof(a->sio)) && a->i_stat == b->i_stat &&
-                !memcmp(&a->dma, &b->dma, sizeof(a->dma)) &&
-                !memcmp(&a->cd, &b->cd, sizeof(a->cd)) &&
-                !memcmp(a->mem_ctrl, b->mem_ctrl, sizeof(a->mem_ctrl)) &&
-                !memcmp(a->scratch, b->scratch, sizeof(a->scratch)) &&
-                !memcmp(a->ram, b->ram, PSX_RAM_SIZE);
-            CHECK(same);
-            if (!same) {
-                fprintf(stderr, "race path %08X case %u cost %llu end %08X ref %08X\n",
-                        pc, t, (unsigned long long)cost, end, a->cpu.pc);
-                break;
-            }
-        }
-        CHECK(accepted > 0);
-        if (o->resume_poll) {
-            /* Compare interrupted polls one observable boundary at a time.
-             * Cover cold and warm instruction caches, rollover and timeout. */
-            for (unsigned t = 0; t < 128; ++t) {
-                cpu_reset(a);
-                a->cycles = b->cycles = 0;
-                a->stop = b->stop = false;
-                a->stall = b->stall = 91;
-                a->stall_pc = b->stall_pc = 0x80001000u;
-                a->next_event = b->next_event = 0;
-                memset(a->timers, 0, sizeof(a->timers));
-                a->timers[2].counter = race_random(&seed) & 65535;
-                a->timers[2].mode = 0x1800;
-                memcpy(b->timers, a->timers, sizeof(a->timers));
-                a->i_stat = b->i_stat = (t & 2) ? 128 : 0;
-                u32 *r = a->cpu.r;
-                r[4] = (t & 4) ? 65535 : 0;
-                r[5] = (t & 8) ? 0 : 65536;
-                r[6] = 0x1f801128; r[7] = 0x1f801124; r[8] = 0x1f801070;
-                r[9] = 0x1f801120; r[10] = 65536;
-                if (t & 1) cpu_native_block(a, 0x9ac2c, 0x9acb4);
-                cpu_set_pc(a, o->addr);
-                b->cpu = a->cpu;
-                u64 charge = 0;
-                CHECK(o->slice_poll(b, 1 + t % 12, &charge));
-                b->cycles += charge;
-                cpu_set_pc(b, b->ovr_resume);
-                for (unsigned step = 0; step < 48; ++step) {
-                    cpu_run(a, b->cycles);
-                    bool match = a->cycles == b->cycles && a->cpu.pc == b->cpu.pc &&
-                        a->cpu.next_pc == b->cpu.next_pc && a->cpu.branch == b->cpu.branch &&
-                        a->cpu.pend_reg == b->cpu.pend_reg &&
-                        (!a->cpu.pend_reg || a->cpu.pend_val == b->cpu.pend_val) &&
-                        !memcmp(a->cpu.r, b->cpu.r, sizeof(a->cpu.r)) &&
-                        !memcmp(a->cpu.ic_tag, b->cpu.ic_tag, sizeof(a->cpu.ic_tag)) &&
-                        !memcmp(a->cpu.ic_valid, b->cpu.ic_valid, sizeof(a->cpu.ic_valid)) &&
-                        !memcmp(a->timers, b->timers, sizeof(a->timers)) && b->stall == 91;
-                    CHECK(match);
-                    if (!match || b->cpu.pc <= o->addr || b->cpu.pc >= o->resume_end) break;
-                    CHECK(o->resume_poll(b, b->cycles + 1));
-                }
-            }
-        }
-    }
-done:
-    if (a) psx_destroy(a);
-    if (b) psx_destroy(b);
-}
-
 static void test_data(bool update_golden)
 {
     const char *path = getenv("NR_DISC");
@@ -1781,7 +1498,6 @@ static void test_data(bool update_golden)
         if (getenv("NR_TEST_GEOMETRY")) {
             int j;
             check_native_progress(ra.p, &k_progress_race);   /* before the direct path tests run more code */
-            test_race_paths(ra.p, 32);
             for (j = ra.p->novr >= GEOMETRY_TRIAL_COUNT ? ra.p->novr - GEOMETRY_TRIAL_COUNT : 0; j < ra.p->novr; ++j) {
                 const psx_override *o = &ra.p->ovr[j];
                 if (o->addr == 0x800103e4u) test_cross_wide(o);
@@ -1807,7 +1523,7 @@ static void test_data(bool update_golden)
                 /* These paths have direct tests outside the scripted race. */
                 CHECK(o->declined <= o->calls);
                 /* Continuations may arrive only when the next event is too close. */
-                if (o->addr != 0x800382f0u && (o->calls ||
+                if ((o->calls ||
                     ((index < 65 || geometry_case(o->addr)) && !local && !object &&
                      o->addr != 0x800103e4u && o->addr != 0x80048604u &&
                     o->addr != 0x80018f2cu /* inside Ribbon, which now runs through it */))) {
@@ -1926,7 +1642,9 @@ static void test_gfx_budget(void)
 static void test_pgxp(void)
 {
     nr_pgxp *c = (nr_pgxp *)calloc(1, sizeof(nr_pgxp));
-    float x, y, w;
+    nr_pgxp_vtx v[NR_PGXP_CAND], tri[3][NR_PGXP_CAND];
+    unsigned n[3], pick[3] = {9, 9, 9}, i;
+    float x = 0, y = 0, w = 0;
     fprintf(stderr, "[pgxp]\n");
     CHECK(c != NULL);
     if (!c) return;
@@ -1934,21 +1652,166 @@ static void test_pgxp(void)
     CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     CHECK(x == 32.25f && y == 16.5f && w == 1000.0f);
     CHECK(!nr_pgxp_lookup(c, 0x00100021u, &x, &y, &w));
+    /* the same vertex again: one entry */
     nr_pgxp_store(c, 0x00100020u, 32.3f, 16.4f, 1010.0f);
-    CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
+    CHECK_EQ(nr_pgxp_find(c, 0x00100020u, v), 1);
+    /* another vertex on the same pixel: both kept, no single answer */
     nr_pgxp_store(c, 0x00100020u, 32.1f, 16.2f, 3000.0f);
+    CHECK_EQ(nr_pgxp_find(c, 0x00100020u, v), 2);
     CHECK(!nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     CHECK_EQ(c->conflicts, 1);
+    /* a polygon whose other vertices are near depth 3000 takes the far one */
+    for (i = 0; i < 3; i++) n[i] = 1;
+    n[0] = nr_pgxp_find(c, 0x00100020u, tri[0]);
+    tri[1][0].x = 40; tri[1][0].y = 16; tri[1][0].w = 2990.0f;
+    tri[2][0].x = 36; tri[2][0].y = 24; tri[2][0].w = 3020.0f;
+    CHECK(nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])tri, n, pick));
+    CHECK(tri[0][pick[0]].w == 3000.0f);
+    /* many vertices: each keeps its own entry */
+    for (i = 0; i < 20000; i++) nr_pgxp_store(c, i * 7919u + 1u, (float)i, 0.0f, 100.0f);
+    for (i = 0; i < 20000; i++) if (nr_pgxp_find(c, i * 7919u + 1u, v) != 1 || v[0].x != (float)i) break;
+    CHECK_EQ(i, 20000);
+    CHECK_EQ(c->dropped, 0);
+    /* entries live for NR_PGXP_MAX_AGE display flips */
     nr_pgxp_tick(c);
     nr_pgxp_store(c, 0x00100020u, 32.0f, 16.0f, 500.0f);
     CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     CHECK(w == 500.0f);
-    nr_pgxp_tick(c); nr_pgxp_tick(c);
+    for (i = 0; i < NR_PGXP_MAX_AGE; i++) nr_pgxp_tick(c);
     CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     nr_pgxp_tick(c);
     CHECK(!nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
-    CHECK_EQ(c->expired, 1);
+    CHECK(c->expired >= 1);
     free(c);
+}
+
+/* One frame through the recorder: a rectangle placed at a projected position
+ * among the 3D is a billboard (keeps its place, narrowed around its centre);
+ * 2D drawn after the 3D is the HUD (narrowed around the screen centre) and
+ * keeps the game's integer positions even where vertices matched projected
+ * ones by chance; a frame of 2D only is shown at 4:3. */
+static void pgxp_frame_tri(psx *p, nr_pgxp *c, u32 x, u32 y, bool projected)
+{
+    u32 v[3], k;
+    v[0] = (y << 16) | x; v[1] = (y << 16) | (x + 10u); v[2] = ((y + 10u) << 16) | x;
+    gpu_write_gp0(p, 0x200000FFu);
+    for (k = 0; k < 3; k++) {
+        if (projected) nr_pgxp_store(c, v[k], (float)(v[k] & 0xFFFFu) + 0.25f, (float)(v[k] >> 16) + 0.25f, 500.0f);
+        gpu_write_gp0(p, v[k]);
+    }
+}
+
+static void test_pgxp_frame(void)
+{
+    psx *p = new_machine();
+    nr_pgxp *c = (nr_pgxp *)calloc(1, sizeof(nr_pgxp));
+    nr_rlist *l = nr_rlist_new();
+    u32 i, sprite = 0, hud = 0, n3d = 0;
+    fprintf(stderr, "[pgxp frame]\n");
+    CHECK(c != NULL && l != NULL);
+    if (!c || !l) { free(c); nr_rlist_free(l); psx_destroy(p); return; }
+    c->render = c->widescreen = true;
+    p->gte.pgxp = c; p->gpu.pgxp = c; p->gpu.rec = l;
+    gpu_write_gp0(p, 0xE3000000u);                      /* draw area 0,0 - 319,239 */
+    gpu_write_gp0(p, 0xE4000000u | (239u << 10) | 319u);
+    gpu_write_gp0(p, 0xE5000000u);
+    for (i = 0; i < 20; i++) {
+        pgxp_frame_tri(p, c, 100u + i, 100u, true);
+        if (i == 9) {                                   /* a 16x16 billboard at (60,50) */
+            nr_pgxp_store(c, (50u << 16) | 60u, 60.0f, 50.0f, 400.0f);
+            gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, (50u << 16) | 60u); gpu_write_gp0(p, (16u << 16) | 16u);
+        }
+    }
+    /* the HUD: two of its vertices fall on projected pixels by chance */
+    nr_pgxp_store(c, (20u << 16) | 10u, 10.5f, 20.5f, 300.0f);
+    nr_pgxp_store(c, (20u << 16) | 20u, 20.5f, 20.5f, 300.0f);
+    pgxp_frame_tri(p, c, 10u, 20u, false);
+    gpu_record_display(p);
+    CHECK(!l->display.pillarbox);
+    for (i = 0; i < l->n; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        if (r->type != R_TRI) continue;
+        if (r->flags & RF_SPRITE) {
+            float lo = r->v[0].fx < r->v[1].fx ? r->v[0].fx : r->v[1].fx;
+            lo = r->v[2].fx < lo ? r->v[2].fx : lo;
+            CHECK(r->flags & RF_PROJECTED);
+            CHECK(lo == 62.0f);                         /* 68 - 8 * 3/4 */
+            sprite++;
+        } else if (r->v[0].y == 20) {
+            CHECK(!(r->flags & RF_PROJECTED));
+            CHECK(r->v[0].fx == 47.5f && r->v[0].fy == 20.0f); /* 160 + (10 - 160) * 3/4 */
+            hud++;
+        } else {
+            CHECK((r->flags & RF_PROJECTED_ALL) && r->v[0].fx == (float)r->v[0].x + 0.25f);
+            n3d++;
+        }
+    }
+    CHECK_EQ(sprite, 2);
+    CHECK_EQ(hud, 1);
+    CHECK_EQ(n3d, 20);
+    CHECK(c->overlay >= 1);
+    /* the next frame is a full-screen picture: shown at 4:3 */
+    nr_rlist_clear(l);
+    gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, 0); gpu_write_gp0(p, (240u << 16) | 320u);
+    gpu_record_display(p);
+    CHECK(l->display.pillarbox);
+    p->gte.pgxp = NULL; p->gpu.pgxp = NULL; p->gpu.rec = NULL;
+    nr_rlist_free(l);
+    free(c);
+    psx_destroy(p);
+}
+
+/* Widescreen: the camera view observer widens only the horizontal view
+ * test, and only while the GTE narrows the projection. */
+static void test_widescreen_view(void)
+{
+    const u32 view = 0x800AFA30u;
+    u8 s[2];
+    u16 m;
+    unsigned i;
+    psx *p;
+    fprintf(stderr, "[widescreen view]\n");
+    /* 2^s0 + 2^s1 = 9 (focal length 180): the largest value <= 9 * 3/4 is 6 */
+    s[0] = 3; s[1] = 0; m = 12;
+    CHECK(nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 2); CHECK_EQ(s[1], 1); CHECK_EQ(m, 10);
+    s[0] = 2; s[1] = 1; m = 10;                 /* 6 -> 4 = 2 + 2 */
+    CHECK(nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 1); CHECK_EQ(s[1], 1); CHECK_EQ(m, 9);
+    s[0] = 3; s[1] = 2; m = 14;                 /* 12 -> 9 = 8 + 1, margin rounded up */
+    CHECK(nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 3); CHECK_EQ(s[1], 0); CHECK_EQ(m, 13);
+    s[0] = 0; s[1] = 0; m = 8;                  /* 2 cannot be made smaller */
+    CHECK(!nr_widescreen_lens(s, &m, 3, 4));
+    CHECK_EQ(s[0], 0); CHECK_EQ(m, 8);
+    s[0] = 3; s[1] = 0; m = 12;
+    CHECK(!nr_widescreen_lens(s, &m, 1, 1));
+    CHECK(!nr_widescreen_lens(s, &m, 0, 1));
+    s[0] = 16;
+    CHECK(!nr_widescreen_lens(s, &m, 3, 4));
+
+    /* another executable: no observer */
+    p = new_machine();
+    if (!p) { CHECK(p != NULL); return; }
+    nr_widescreen_register(p);
+    CHECK_EQ(p->novr, 0);
+    nr_widescreen_register_unchecked(p);
+    nr_widescreen_register_unchecked(p);
+    CHECK_EQ(p->novr, 1);
+    psx_ram_w8(p, view, 3); psx_ram_w8(p, view + 1, 0); psx_ram_w8(p, view + 2, 3); psx_ram_w8(p, view + 3, 2);
+    psx_ram_w16(p, view + 12, 12); psx_ram_w16(p, view + 14, 14);
+    p->cpu.cop0[C0_SR] = 0x40000000u;
+    for (i = 0; i < 2; i++) {
+        p->gte.ws_num = i ? 3 : 0;
+        p->gte.ws_den = i ? 4 : 1;
+        p->cpu.r[16] = view;
+        cpu_set_pc(p, 0x80016B54u);
+        cpu_run(p, p->cycles + 1);
+        CHECK_EQ(psx_ram_r32(p, view), i ? 0x02030102u : 0x02030003u);
+        CHECK_EQ(psx_ram_r16(p, view + 12), i ? 10 : 12);
+        CHECK_EQ(psx_ram_r16(p, view + 14), 14);
+    }
+    psx_destroy(p);
 }
 
 static float color_hue_ratio(const float c[3]) { float r = nr_gfx_srgb_to_linear(c[0]); return r > 0.0f ? nr_gfx_srgb_to_linear(c[1]) / r : 0.0f; }
@@ -2023,6 +1886,8 @@ int main(int argc, char **argv)
     test_swr();
     test_color();
     test_pgxp();
+    test_pgxp_frame();
+    test_widescreen_view();
     test_gfx_budget();
     test_discsel();
     test_hid();

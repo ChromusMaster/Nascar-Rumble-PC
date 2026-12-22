@@ -15,7 +15,7 @@ image of 111 075 sectors, executable SHA-1
 
 ## Native race checkpoint
 
-### Event horizon (2026-12-21, branch `claude-fixes-5`)
+### Event horizon (2026-12-21, merged as `eca2133`)
 
 Same scripts, measured after the [event horizon](NATIVE.md#event-horizon-2026-12-21):
 events are dispatched right after the instruction that reaches them, and
@@ -34,7 +34,7 @@ refusals down from 9.66% to 1.22%. The run without overrides also ends on
 and RAM stay identical at six points; trials interpret 902,612,660
 instructions instead of 3,897,377,486 and refuse 1.06% of calls.
 
-### Zero refusals: instruction-level models (2026-12-21, branch `claude-fixes-5`)
+### Zero refusals: instruction-level models (2026-12-21, merged as `eca2133`)
 
 The [instruction-level models](NATIVE.md#instruction-level-models-passo-2026-12-21)
 continue in C every call a routine-level native declines. Same scripts:
@@ -112,12 +112,13 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
-### Validated on the branch `claude-fixes-5` (2026-12-21, not merged)
+### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `eca2133`)
 
 | Item | How it was validated |
 |---|---|
 | Tests | GCC 16.2 Debug with warnings as errors: `nrtests` 920 ok without the disc and 12,462 ok with `NR_TEST_GEOMETRY=1`, zero failures; MSVC Debug builds without warnings, CTest 6/6 |
 | Instruction-level models | `nr_step_check`: 18,753 covered instructions, zero mismatches against the interpreter; zero refused native calls in all three scripts and over the one-lap race |
+| CI | Security and regression and CodeQL green on `main` at `eca2133` |
 | Golden values | changed by the exact event dispatch: `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2` (`boot400` unchanged). Stock, trial and no-override runs agree on the single-player value |
 | One-lap race to the results | frames and RAM identical with and without the native routines at frames 5,200 to 14,450 |
 
@@ -134,7 +135,7 @@ features, but they were not walked through systematically.
 | Tests | GCC 16.2 (default, test hooks, NR_AUDIT) and MSVC with warnings as errors; CTest 7/7 and 6/6; `nrtests` 920 ok without the disc, 949 ok with it, 12,398 ok with `NR_TEST_GEOMETRY=1`; GitHub CI green on `main` |
 | One-lap race to the results | Race Options > Laps = 1 (the game allows 1 to 8), Single Race on Copper Canyon, scripted accelerator with periodic vehicle resets: the race ends on the results screen (14,500 frames from boot) and Exit Race is confirmed. With and without the native race routines the frames are identical (5,200 to 14,450) and both read 35,034 CD sectors |
 | Native routines over that race | 950,290,828 interpreted instructions against 4,014,625,536 for the standard engine (76.3% fewer) over boot, menus, race and results |
-| Player test build | `NR_NATIVE_TEST_BUILD=ON`, Release, Direct3D 12 on an RTX 3060: a full race played by hand to a win, 24,020 frames, 9.54% refused native calls, no audio samples dropped. The user reported no input lag and no audible crackles |
+| Player test build | `NR_NATIVE_TEST_BUILD=ON`, Release, Direct3D 12 on an NVIDIA RTX card: a full race played by hand to a win, 24,020 frames, 9.54% refused native calls, no audio samples dropped. The user reported no input lag and no audible crackles |
 | CPU overclock with native routines | x4 declined 97.8% of the calls (x1: 9.5%) and slowed the session to about 8 fps in a Debug build with debug logging; the test build fixes x1 |
 | Memory card made in play | image checked frame by frame (header, directory checksums, `BASLUS-01068NASCRMBL`, one block, `SC` header, title "NASCAR RUMBLE"); the game reports "Save Found" and "Loaded Successfully" |
 | Minimap | dot placement traced to `8004274C`; see [original behaviour](#original-behaviour-reproduced-on-purpose) |
@@ -151,7 +152,7 @@ features, but they were not walked through systematically.
 | CD-DA / XA-ADPCM / multi-track CUE | synthetic tests in `tests/test_regressions.c` (the game uses none of them) |
 | Crash report | a forced access violation produced the report with version, commit, module offset, log tail and the issue address |
 | CI | every job passes on the branch (unit Linux/Windows, `windows-gui` with SDL3 and Direct3D, sanitizers with the fontconfig fix, CodeQL) |
-| Prepared features | DLSS, FSR 1/2/3/4, MSAA, anisotropic filtering, CAS: settings, GPU detection and launcher rows checked by tests and screenshots on an RTX 3060; no renderer runs them yet |
+| Prepared features | DLSS, FSR 1/2/3/4, MSAA, anisotropic filtering, CAS: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet |
 | Not run yet | the game on Linux, a crash on Linux, Direct3D device loss on real hardware |
 
 ### Validated in the development version (after 0.3.2)

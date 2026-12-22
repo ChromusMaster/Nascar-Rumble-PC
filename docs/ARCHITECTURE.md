@@ -54,10 +54,12 @@ replaced without touching the core.
 | `src/psx/cdrom.c` | CD controller (commands, INT1..5, data FIFO, 1x/2x sector timing), CD-DA playback (Play/Forward/Backward, autopause, report), XA-ADPCM decoding, CD volume matrix |
 | `src/psx/dma.c`, `timers.c`, `sio.c` | DMA (block, request, linked list, OTC), root counters, controller port |
 | `src/psx/hle_bios.c` | HLE kernel: A/B/C tables, exception chains with 4 priorities, events, minimal threads, HookEntryInt/ReturnFromException, pads (InitPAD/StartPAD), file-level memory cards, TTY |
-| `src/psx/overrides.c` | native replacement mechanism, observers and verification mode |
+| `src/psx/overrides.c` | native replacement mechanism, observers and verification mode; event horizon and charging of native time |
 | `src/psx/psx.c` | event scheduler, interrupt controller, frame loop, machine snapshots (every index validated on load) |
 | `src/native/native.c` | registry of SLUS-01068 native routines |
 | `src/native/pace.c` | steady physics step (two observers in the game's frame-timing routine) |
+| `src/native/race.c`, `game_geometry.c`, `geometry_paths.c` | native race routines (`engine.native_trials`) |
+| `src/native/step.c`, `step_ranges.c` | instruction-level models: continue declined native calls in C, decoded at run time from the user's disc |
 | `src/formats` | decoders of the game's formats, used by native routines and `nrtool` |
 | `src/app` | integration: options, identification, loading, captures, WAV audio, audio rate control |
 | `src/mods/mods.c` | `mods/Language` and other mods: texts (native GetText, EXE messages in RAM) and replacement files |
@@ -98,14 +100,18 @@ replaced without touching the core.
 - Periodic events (GPU line, SPU, CD sectors) are rescheduled from their **due
   time** (`psx_schedule_periodic`), not from when they were serviced.
 - The CPU runs in blocks until the next scheduled event (VBlank, line, timer,
-  CD sector, DMA end, SPU audio); peripherals are synchronised on demand.
+  CD sector, DMA end, SPU audio); an event scheduled during a block also ends
+  it, so every event is dispatched right after the instruction that reaches
+  it. Peripherals are synchronised on demand.
 - Kernel instructions with the reserved opcode `0x1B` (only at addresses
   < 0x10000) branch to the HLE functions in C.
 - Calls to addresses registered as native run the C function and return like
   `jr ra`. Their modelled execution time is **consumed as stall cycles** while
   interrupts keep being serviced, exactly as if the original code were still
   running; this is what keeps CD streaming (and so the intro video) at the
-  right speed.
+  right speed. Routines that touch only memory may run across events they
+  cannot observe; when a native routine declines, the instruction-level
+  models continue the call in C ([NATIVE.md](NATIVE.md)).
 - Observers run C code at an address and then let the original instruction
   execute (used by the steady physics step and by the BS table capture).
 

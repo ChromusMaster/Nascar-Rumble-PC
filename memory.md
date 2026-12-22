@@ -161,10 +161,11 @@ Keep both the original before_pad reports and the current reports local.
 
 ### Last measured checkpoint
 
-See [STATUS.md](docs/STATUS.md#native-race-checkpoint) for the 2026-12-17
-measurements at `8659652`. The matched stock count was 1,391,407,679.
-The private run used 208,932,919 AOT operations and zero interpreted
-instructions (84.98% manual reduction, 9.66% refusals). Recheck after
+See [STATUS.md](docs/STATUS.md#native-race-checkpoint). Current values
+(2026-12-21, `eca2133`): stock 1,388,687,332 interpreted instructions, trials
+145,648,291 (89.5% fewer), 0 refused calls, `race5600=6FA475B2` for both.
+History: on 2026-12-17 at `8659652` the private AOT run used 208,932,919
+operations (84.98% manual reduction, 9.66% refusals). Recheck after
 changes to the core. Preserve the original baseline and use fresh outputs.
 Two scripted split-screen runs have separate observations. Keep C99
 through validation of a complete story-mode playthrough.
@@ -177,7 +178,7 @@ ran with 76.3% fewer interpreted instructions and identical frames. The
 native routines need the CPU at x1: at x4 they declined 97.8% of calls.
 For player tests, build with `NR_NATIVE_TEST_BUILD=ON` (docs/BUILD.md).
 
-Since 2026-12-21 (`claude-fixes-5`, not merged) `cpu_run` ends a slice at an
+Since 2026-12-21 (`claude-fixes-5`, merged as `eca2133`) `cpu_run` ends a slice at an
 event scheduled during it, and native routines that touch only memory run
 across events that `psx_native_horizon` allows; device readers list their
 events in `psx_override.watch`. Instruction-level models
@@ -205,3 +206,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-19 — Claude (claude-fixes-5) — recorded the regression ceilings, the x1 CPU rule for native routines and the player test build.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the exact event dispatch, the new golden values and the event horizon for native routines.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the instruction-level models and the zero-refusal ceilings.
+- 2026-12-21 — Claude (main) — refreshed the checkpoint after the claude-fixes-5 merge (eca2133).

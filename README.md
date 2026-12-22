@@ -76,11 +76,12 @@ deliberately not part of the repository.
 
 ## Current status
 
-The playable engine still uses a MIPS interpreter. In a separate headless
-test, handwritten C99 reduced the instruction count by **84.98%** from
-boot through the start of a single-player race. The remaining work ran as
-locally compiled code in a private test build. See the [measurements and
-limits](docs/STATUS.md#native-race-checkpoint).
+The playable engine still uses a MIPS interpreter. With the native race
+routines on (`engine.native_trials`), handwritten C99 and instruction-level
+models built from the user's own disc cut the interpreted instructions by
+**89.5%** from boot through the start of a single-player race, with **zero**
+refused native calls and frames identical to the standard engine. See the
+[measurements and limits](docs/STATUS.md#native-race-checkpoint).
 
 | Milestone | Status |
 |---|:---:|
@@ -99,15 +100,16 @@ limits](docs/STATUS.md#native-race-checkpoint).
 | Anisotropic filtering up to 16x and AMD FidelityFX CAS (GPU renderers): settings ready; shaders pending | 🔧 prepared |
 | AMD FSR 1.0 window scaling (any GPU, OpenGL/Direct3D 10–12): settings and launcher options ready; shaders pending | 🔧 prepared |
 | Two-player split screen | Two scripted runs reached racing. Full races remain open. |
-| Full races to the results screen, championship, every track and car | ⏳ not walked through systematically |
-| Physical controller testing, Windows 7/8/11, MSVC, clean `.deb` install | ⏳ |
+| Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
+| Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (software renderer does) | ⏳ |
 
-Last verification (2026-12-15, Windows 10, GCC 16.2 + SDL3, warnings as
-errors): every program builds, all 7 test programs pass, and the game suite
-with the reference disc reproduces the golden VRAM checksums
-(`boot400=9B2E1255`, `race5600=50A0F62F` then; `6FA475B2` since the exact
-event dispatch of 2026-12-21). The complete list of differences
+Last verification (2026-12-21, Windows, GCC 16.2 + SDL3 and MSVC, warnings
+as errors): every program builds, all test programs pass (7 with GCC, 6 with
+MSVC), the CI is green, and the game suite with the reference disc
+(12,462 checks) reproduces the golden VRAM checksums (`boot400=9B2E1255`,
+`race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
+`race2p_late5600=B35925F2`). The complete list of differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
 

@@ -130,7 +130,7 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `pad1.<button>`, `pad2.<button>` | — | controller bindings (empty = default) |
 | `pad1.left_stick_dpad` | 1 | left stick also moves the D-pad |
 | `engine.native_overrides` | 1 | 0 = run only the original code |
-| `engine.native_trials` | 0 | 1 = also run the experimental native race routines (alpha: problems are expected); the call and decline counts are logged on exit. Needs `engine.native_overrides = 1`. The race profiler ignores it |
+| `engine.native_trials` | 0 | 1 = also run the experimental native race routines (alpha: problems are expected); the call, decline and stepped counts are logged on exit. Needs `engine.native_overrides = 1`. The race profiler ignores it |
 | `engine.gpu_timing_model` | 1 | 0 = instant GPU (diagnostics; changes the game's pace) |
 | `engine.cpu_overclock` | 0 | emulated CPU multiplier (0 = automatic: 1, or 3–4 in the 60 fps mode) |
 | `engine.physics_step` | `auto` | `auto`, `original`, `30`, `60` — see section 5 |

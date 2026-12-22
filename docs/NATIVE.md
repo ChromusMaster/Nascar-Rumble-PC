@@ -123,7 +123,8 @@ The table above covers the standard engine. On the reference executable,
 normal play (alpha), and a build configured with `NR_NATIVE_TEST_BUILD=ON`
 always enables them. They are timed for the console CPU speed: with
 `engine.cpu_overclock = 4` they declined 97.8% of calls, against 9.5% at
-x1 before the [event horizon](#event-horizon-2026-12-21) (1.22% after it).
+x1 before the [event horizon](#event-horizon-2026-12-21) (1.22% after it,
+0 with the [instruction-level models](#instruction-level-models-passo-2026-12-21)).
 The test build therefore fixes the CPU at x1, the original fps and GPU
 timing. The measured run registered
 273 entries including an observer. A single routine may have several

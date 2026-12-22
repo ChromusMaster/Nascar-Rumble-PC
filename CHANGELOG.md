@@ -9,7 +9,13 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (branch `claude-fixes-5`)
+## Unreleased (main)
+
+- Documentation refreshed after the `claude-fixes-5` merge: current
+  measurements, test results and CI status; validation notes no longer name
+  the test machine's graphics card.
+
+## Merged (branch `claude-fixes-5`, `eca2133`)
 
 - Exact event dispatch: an event scheduled during a CPU slice now ends the
   slice, so every event is dispatched right after the instruction that
@@ -64,7 +70,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   the CPU at x1, the original fps and GPU timing, and keeps those routines
   on. With a 4x CPU they declined 97.8% of calls (9.5% at x1).
 
-## Unreleased (native race diagnostics)
+## Merged (native race diagnostics, GPT-Astra-Features, `378f632`)
 
 - Added headless trials for geometry, lighting, terrain, video, timers,
   controller transfers and CD commands. The playable defaults stay unchanged.
@@ -75,7 +81,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   checks and brought refusals below 10%.
 - Exercised split-screen racing with two scripted controllers.
 
-## Unreleased (branch `claude-fixes`)
+## Merged (branch `claude-fixes`, pull request #3, `a5c87d4`)
 
 Result of a full audit of the repository. Verified with GCC 16.2 + SDL3 on
 Windows with warnings as errors, 7/7 test programs, and the game test suite

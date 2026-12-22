@@ -400,6 +400,13 @@ exit). None of these was triggered by the game in the tests.
    Unconfirmed hypothesis: verification runs both the native and the
    original routine, so device side effects (CD reads, timers) may happen
    twice. Reproduce first, then decide the fix.
+01. **GPU renderers not run in a window for 0.0.5-alpha (2026-12-22):**
+   OpenGL and Direct3D 9/10/11/12 were built with GCC and MSVC, but PGXP and
+   widescreen were checked only with screenshots of the software renderer.
+   Run each GPU renderer in a window with `pgxp = 1` and `widescreen = 1`
+   through menus, loading and a race: precise vertices and perspective, HUD
+   and billboards narrowed, menus and loading at 4:3 with side bars
+   (`nr_video_frame_rect`), no holes at the edges.
 0. Run a crash on Linux; test Direct3D device loss on real hardware.
 0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
    rows exist; the renderer integration (SDKs, depth and motion vectors,

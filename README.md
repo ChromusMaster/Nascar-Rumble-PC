@@ -104,6 +104,7 @@ refused native calls and frames identical to the standard engine. See the
 | Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (software renderer does) | ⏳ |
+| PGXP and widescreen on the GPU renderers in a window (built; checked only with the software renderer) | ⏳ |
 
 Last verification (2026-12-22, Windows, GCC 16.2 + SDL3 and MSVC, warnings
 as errors): every program builds, all test programs pass (7 with GCC, 6 with

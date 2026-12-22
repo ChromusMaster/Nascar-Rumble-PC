@@ -166,7 +166,8 @@ Version 0.0.5-alpha (2026-12-22): PGXP and widescreen were validated with
 screenshots of the software renderer (single-player and two-player races,
 menus); the GPU renderers use the same command list and the same 4:3
 presentation of menus (`nr_video_frame_rect`), and were built with GCC and
-MSVC but not run in a window for this version.
+MSVC but not run in a window for this version (pending: item 01 of
+[STATUS.md](STATUS.md#5-pending-next-steps)).
 
 Earlier (2026-12-15): every renderer builds on Windows with GCC 16.2,
 SDL3 and warnings as errors; the CI builds them too (`windows-gui` job).

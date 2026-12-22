@@ -249,18 +249,35 @@ static void rtps(ctx *c, int vi, bool last)
         }
         push_sxy(c, (s32)(sx >> 16), (s32)(sy >> 16));
         if (NR_UNLIKELY(g->pgxp != NULL)) {
-            /* unrounded projection: real division instead of the UNR approximation */
+            /* Unrounded projection: the same formula as the hardware with a
+             * real division. Like the hardware it uses the clamped IR1/IR2,
+             * saturates the projection factor near the camera (SZ3 below
+             * H/2) and clamps the result to the screen range, so the precise
+             * position stays within a pixel of the integer one. */
             double z = (double)acc[2] / 4096.0, h = (double)(g->control.focal & 0xFFFF);
-            if (z > h / 2.0 && z > 0.0) {
-                double div = c->sf ? 4096.0 : 1.0;
-                double fx = ((double)(s32)g->control.center_x / 65536.0) + h * ((double)acc[0] / div) / z;
-                double fy = ((double)(s32)g->control.center_y / 65536.0) + h * ((double)acc[1] / div) / z;
-                if (g->ws_num) {
-                    double ofx = (double)(s32)g->control.center_x / 65536.0;
-                    fx = ofx + (fx - ofx) * (double)g->ws_num / (double)g->ws_den;
-                }
-                nr_pgxp_store(g->pgxp, g->data.screen[2], (float)fx, (float)fy, (float)z);
+            double div = c->sf ? 4096.0 : 1.0, fac, w;
+            double ix = (double)acc[0] / div, iy = (double)acc[1] / div;
+            double lo = c->lm ? 0.0 : -32768.0;
+            double fx, fy;
+            if (ix < lo) ix = lo;
+            if (ix > 32767.0) ix = 32767.0;
+            if (iy < lo) iy = lo;
+            if (iy > 32767.0) iy = 32767.0;
+            fac = z > 0.0 ? h / z : 1e9;
+            if (fac > 131071.0 / 65536.0) fac = 131071.0 / 65536.0;
+            w = z > h / 2.0 ? z : h / 2.0;
+            if (w < 1.0) w = 1.0;
+            fx = ((double)(s32)g->control.center_x / 65536.0) + fac * ix;
+            fy = ((double)(s32)g->control.center_y / 65536.0) + fac * iy;
+            if (g->ws_num) {
+                double ofx = (double)(s32)g->control.center_x / 65536.0;
+                fx = ofx + (fx - ofx) * (double)g->ws_num / (double)g->ws_den;
             }
+            if (fx < -1024.0) fx = -1024.0;
+            if (fx > 1023.0) fx = 1023.0;
+            if (fy < -1024.0) fy = -1024.0;
+            if (fy > 1023.0) fy = 1023.0;
+            nr_pgxp_store(g->pgxp, g->data.screen[2], (float)fx, (float)fy, (float)w);
         }
     }
     if (last) {

@@ -1,34 +1,56 @@
-/* Sub-pixel vertex cache ("PGXP"-style precision, experimental).
+/* Sub-pixel vertex cache ("PGXP"-style precision).
  *
  * The GTE rounds projected vertices to whole pixels; that rounding makes
  * polygons wobble and, combined with affine texture mapping, makes textures
  * swim. When enabled, every RTPS/RTPT also stores the unrounded position and
  * depth, keyed by the packed integer coordinate the game will send to the
- * GPU. The render recorder looks the coordinate up and, on a hit, gives the
- * enhanced renderers the precise position and the depth for perspective-
- * correct texturing. The console VRAM (what the game sees) still uses the
- * integer coordinates, so the game's behaviour is unchanged. */
+ * GPU. The render recorder looks the coordinate up and gives the enhanced
+ * renderers the precise position and the depth for perspective-correct
+ * texturing. The console VRAM (what the game sees) still uses the integer
+ * coordinates, so the game's behaviour is unchanged.
+ *
+ * The table is open-addressed: every vertex projected in a frame keeps its
+ * own entry. Two vertices that round to the same pixel with different
+ * depths are both kept; the recorder picks, for each polygon, the
+ * candidates whose depths agree (see nr_pgxp_choose). Entries live for
+ * NR_PGXP_MAX_AGE display flips. */
 #ifndef NR_PGXP_H
 #define NR_PGXP_H
 
 #include "../common/common.h"
 
-#define NR_PGXP_SIZE 8192
-#define NR_PGXP_MAX_AGE 2u
+#define NR_PGXP_SIZE 262144u /* power of two */
+#define NR_PGXP_PROBE 64u
+#define NR_PGXP_MAX_AGE 16u
+#define NR_PGXP_CAND 4u
+
+typedef struct {
+    u32 key;
+    u32 gen; /* frame + 1; 0 = never used */
+    float x, y, w;
+} nr_pgxp_entry;
 
 typedef struct nr_pgxp_s {
-    u32 key[NR_PGXP_SIZE];
-    float x[NR_PGXP_SIZE], y[NR_PGXP_SIZE], w[NR_PGXP_SIZE];
-    u32 gen[NR_PGXP_SIZE];
-    bool valid[NR_PGXP_SIZE];
-    bool ambiguous[NR_PGXP_SIZE];
+    nr_pgxp_entry e[NR_PGXP_SIZE];
     u32 now;
-    u64 hits, misses, conflicts, expired;
+    /* vertex lookups */
+    u64 hits, misses, conflicts, expired, dropped;
+    /* triangles: all three vertices precise, some, none */
+    u64 tri_full, tri_partial, tri_none, ambiguous_resolved;
 } nr_pgxp;
 
-static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 19; }
+typedef struct {
+    float x, y, w;
+} nr_pgxp_vtx;
+
+static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 14; }
 
 static inline void nr_pgxp_tick(nr_pgxp *c) { c->now++; }
+
+static inline bool nr_pgxp_live(const nr_pgxp *c, const nr_pgxp_entry *e)
+{
+    return e->gen && c->now + 1 - e->gen <= NR_PGXP_MAX_AGE;
+}
 
 static inline bool nr_pgxp_same_depth(float a, float b)
 {
@@ -36,26 +58,81 @@ static inline bool nr_pgxp_same_depth(float a, float b)
     return d <= 1.0f || d <= m * 0.02f;
 }
 
+/* A vertex stays until it is NR_PGXP_MAX_AGE flips old: the GPU often draws
+ * a frame while the CPU already projects the next one, so the entries of the
+ * previous frame must survive the new projections. */
 static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
 {
-    u32 s = nr_pgxp_slot(key);
-    if (c->valid[s] && c->key[s] == key && c->gen[s] == c->now) {
-        if (c->ambiguous[s]) return;
-        if (!nr_pgxp_same_depth(c->w[s], w)) { c->ambiguous[s] = true; c->conflicts++; return; }
-    } else {
-        c->ambiguous[s] = false;
+    u32 s = nr_pgxp_slot(key), i, gen = c->now + 1, victim = s;
+    bool seen = false;
+    for (i = 0; i < NR_PGXP_PROBE; i++) {
+        u32 at = (s + i) & (NR_PGXP_SIZE - 1);
+        nr_pgxp_entry *e = &c->e[at];
+        if (!nr_pgxp_live(c, e)) {
+            e->key = key; e->gen = gen; e->x = x; e->y = y; e->w = w;
+            return;
+        }
+        if (e->key == key && e->gen == gen) {
+            /* the same vertex again: keep it once */
+            if (nr_pgxp_same_depth(e->w, w)) { e->x = x; e->y = y; e->w = w; return; }
+            if (!seen) { c->conflicts++; seen = true; }
+            continue;
+        }
+        if (e->gen < c->e[victim].gen) victim = at;
     }
-    c->key[s] = key; c->x[s] = x; c->y[s] = y; c->w[s] = w; c->gen[s] = c->now; c->valid[s] = true;
+    /* no free entry nearby: replace the oldest one */
+    c->dropped++;
+    c->e[victim].key = key; c->e[victim].gen = gen;
+    c->e[victim].x = x; c->e[victim].y = y; c->e[victim].w = w;
 }
 
+/* Candidates for a key, from the most recent frame that projected it. */
+static inline unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP_CAND])
+{
+    u32 s = nr_pgxp_slot(key), i, best = 0;
+    unsigned n = 0;
+    bool stale = false;
+    for (i = 0; i < NR_PGXP_PROBE; i++) {
+        const nr_pgxp_entry *e = &c->e[(s + i) & (NR_PGXP_SIZE - 1)];
+        if (!e->gen || e->key != key) continue;
+        if (!nr_pgxp_live(c, e)) { stale = true; continue; }
+        if (e->gen > best) { best = e->gen; n = 0; }
+        if (e->gen == best && n < NR_PGXP_CAND) { out[n].x = e->x; out[n].y = e->y; out[n].w = e->w; n++; }
+    }
+    if (n) c->hits++;
+    else { c->misses++; if (stale) c->expired++; }
+    return n;
+}
+
+/* Kept for callers that need a single answer: the only candidate. */
 static inline bool nr_pgxp_lookup(nr_pgxp *c, u32 key, float *x, float *y, float *w)
 {
-    u32 s = nr_pgxp_slot(key);
-    if (!c->valid[s] || c->key[s] != key || c->ambiguous[s]) { c->misses++; return false; }
-    if (c->now - c->gen[s] > NR_PGXP_MAX_AGE) { c->expired++; c->misses++; return false; }
-    *x = c->x[s]; *y = c->y[s]; *w = c->w[s];
-    c->hits++;
+    nr_pgxp_vtx v[NR_PGXP_CAND];
+    unsigned n = nr_pgxp_find(c, key, v);
+    if (n != 1) return false;
+    *x = v[0].x; *y = v[0].y; *w = v[0].w;
     return true;
+}
+
+/* Picks one candidate per vertex so that the depths of a polygon agree
+ * best (smallest ratio between the largest and the smallest depth). n[i] is
+ * the number of candidates of vertex i (0 = none); pick[i] receives the
+ * choice. Returns false when a vertex has no candidate. */
+static inline bool nr_pgxp_choose(const nr_pgxp_vtx c[3][NR_PGXP_CAND], const unsigned n[3], unsigned pick[3])
+{
+    unsigned a, b, d;
+    float best = 0.0f;
+    bool found = false;
+    for (a = 0; a < n[0]; a++)
+        for (b = 0; b < n[1]; b++)
+            for (d = 0; d < n[2]; d++) {
+                float w0 = c[0][a].w, w1 = c[1][b].w, w2 = c[2][d].w;
+                float lo = w0 < w1 ? (w0 < w2 ? w0 : w2) : (w1 < w2 ? w1 : w2);
+                float hi = w0 > w1 ? (w0 > w2 ? w0 : w2) : (w1 > w2 ? w1 : w2);
+                float spread = lo > 0.0f ? hi / lo : 1e30f;
+                if (!found || spread < best) { best = spread; pick[0] = a; pick[1] = b; pick[2] = d; found = true; }
+            }
+    return found;
 }
 
 #endif

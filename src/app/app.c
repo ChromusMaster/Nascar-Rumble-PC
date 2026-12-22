@@ -783,9 +783,15 @@ void nr_app_shutdown(nr_app *a)
     nr_swr_free(a->swr);
     nr_rlist_free(a->rec);
     nr_mods_close(a->mods);
-    if (a->pgxp) NR_INFO("render", "PGXP: %llu hits, %llu misses, %llu depth conflicts, %llu expired",
-                         (unsigned long long)a->pgxp->hits, (unsigned long long)a->pgxp->misses,
-                         (unsigned long long)a->pgxp->conflicts, (unsigned long long)a->pgxp->expired);
+    if (a->pgxp) {
+        NR_INFO("render", "PGXP: %llu vertex hits, %llu misses (%llu expired), %llu same-pixel depths kept, %llu dropped",
+                (unsigned long long)a->pgxp->hits, (unsigned long long)a->pgxp->misses,
+                (unsigned long long)a->pgxp->expired, (unsigned long long)a->pgxp->conflicts,
+                (unsigned long long)a->pgxp->dropped);
+        NR_INFO("render", "PGXP: triangles %llu precise (%llu after choosing among same-pixel depths), %llu partial, %llu 2D",
+                (unsigned long long)a->pgxp->tri_full, (unsigned long long)a->pgxp->ambiguous_resolved,
+                (unsigned long long)a->pgxp->tri_partial, (unsigned long long)a->pgxp->tri_none);
+    }
     free(a->pgxp);
     free(a->post);
     free(a->script);

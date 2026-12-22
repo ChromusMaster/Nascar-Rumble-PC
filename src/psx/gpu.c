@@ -412,21 +412,74 @@ static nr_rcmd *rec_begin(psx_gpu *g, u8 type, const prim_state *ps, u16 flags)
     return c;
 }
 
-static bool rec_vtx(psx_gpu *g, nr_rvtx *o, const vtx *v)
+static void rec_vtx(nr_rvtx *o, const vtx *v)
 {
-    float px, py, pw;
     o->x = (s16)v->x; o->y = (s16)v->y;
     o->u = (s16)v->u; o->v = (s16)v->v;
     o->r = (u8)v->r; o->g = (u8)v->g; o->b = (u8)v->b; o->a = 255;
     o->fx = (float)v->x; o->fy = (float)v->y; o->fw = 1.0f;
-    if (g->pgxp && v->raw && nr_pgxp_lookup(g->pgxp, v->raw, &px, &py, &pw)) {
-        px += (float)g->off_x; py += (float)g->off_y;
-        if (px > (float)v->x - 1.0f && px < (float)v->x + 1.0f && py > (float)v->y - 1.0f && py < (float)v->y + 1.0f) {
-            o->fx = px; o->fy = py; o->fw = pw;
-            return true;
+}
+
+/* Precise candidates of a vertex. The key already matches the packed
+ * coordinate the game sent; the precise position may still differ from it
+ * by more than a pixel, because the hardware divides by the integer depth
+ * with an approximation. Near the camera that error reaches a few pixels;
+ * anything farther than NR_PGXP_TOLERANCE is not used. */
+#define NR_PGXP_TOLERANCE 8.0f
+static unsigned pgxp_candidates(psx_gpu *g, const vtx *v, nr_pgxp_vtx out[NR_PGXP_CAND])
+{
+    nr_pgxp_vtx c[NR_PGXP_CAND];
+    unsigned n, i, k = 0;
+    if (!v->raw) return 0;
+    n = nr_pgxp_find(g->pgxp, v->raw, c);
+    for (i = 0; i < n; i++) {
+        float px = c[i].x + (float)g->off_x, py = c[i].y + (float)g->off_y;
+        if (px > (float)v->x - NR_PGXP_TOLERANCE && px < (float)v->x + NR_PGXP_TOLERANCE &&
+            py > (float)v->y - NR_PGXP_TOLERANCE && py < (float)v->y + NR_PGXP_TOLERANCE) {
+            out[k].x = px; out[k].y = py; out[k].w = c[i].w;
+            k++;
         }
     }
-    return false;
+    return k;
+}
+
+/* A line end keeps the integer depth (lines are not textured). */
+static void pgxp_line_end(psx_gpu *g, nr_rvtx *o, const vtx *v)
+{
+    nr_pgxp_vtx c[NR_PGXP_CAND];
+    if (pgxp_candidates(g, v, c)) { o->fx = c[0].x; o->fy = c[0].y; }
+}
+
+/* Sub-pixel positions and depths for a triangle. Each vertex keeps its own
+ * precise position (shared vertices stay identical between neighbouring
+ * polygons: no cracks); the depth is used only when all three are known
+ * (fw = 0 marks the triangle as affine). */
+static void pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
+{
+    nr_pgxp_vtx c[3][NR_PGXP_CAND];
+    unsigned n[3], pick[3] = {0, 0, 0}, i, known = 0;
+    for (i = 0; i < 3; i++) {
+        n[i] = pgxp_candidates(g, v[i], c[i]);
+        if (n[i]) known++;
+    }
+    if (known == 3 && nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])c, n, pick)) {
+        if (n[0] > 1 || n[1] > 1 || n[2] > 1) g->pgxp->ambiguous_resolved++;
+        for (i = 0; i < 3; i++) { o[i].fx = c[i][pick[i]].x; o[i].fy = c[i][pick[i]].y; o[i].fw = c[i][pick[i]].w; }
+        g->pgxp->tri_full++;
+        return;
+    }
+    /* Partial: only positions within a pixel (a 2D polygon may share a pixel
+     * with a projected vertex by chance). */
+    for (i = 0; i < 3; i++) {
+        if (n[i] && c[i][0].x > (float)v[i]->x - 1.0f && c[i][0].x < (float)v[i]->x + 1.0f &&
+            c[i][0].y > (float)v[i]->y - 1.0f && c[i][0].y < (float)v[i]->y + 1.0f) {
+            o[i].fx = c[i][0].x;
+            o[i].fy = c[i][0].y;
+        }
+        o[i].fw = 0.0f;
+    }
+    if (known) g->pgxp->tri_partial++;
+    else g->pgxp->tri_none++;
 }
 
 static u16 prim_flags(const prim_state *ps)
@@ -447,15 +500,13 @@ static void rec_tri(psx_gpu *g, const vtx *a, const vtx *b, const vtx *c, const 
     if (tri_too_large(a, b, c)) return;
     r = rec_begin(g, R_TRI, ps, (u16)(prim_flags(ps) | extra));
     if (!r) return;
-    {
-        /* each vertex keeps its own precise position (shared vertices stay
-         * identical between neighbouring polygons: no cracks); depth is only
-         * used when all three were found (fw = 0 marks a miss) */
-        bool h0 = rec_vtx(g, &r->v[0], a), h1 = rec_vtx(g, &r->v[1], b), h2 = rec_vtx(g, &r->v[2], c);
-        if (g->pgxp) {
-            r->flags |= RF_PRECISE;
-            if (!(h0 && h1 && h2)) { r->v[0].fw = 0; r->v[1].fw = 0; r->v[2].fw = 0; }
-        }
+    rec_vtx(&r->v[0], a);
+    rec_vtx(&r->v[1], b);
+    rec_vtx(&r->v[2], c);
+    if (g->pgxp && !(extra & RF_SPRITE)) {
+        const vtx *const in[3] = {a, b, c};
+        r->flags |= RF_PRECISE;
+        pgxp_triangle(g, r->v, in);
     }
     r->uv_min_u = uvb[0]; r->uv_min_v = uvb[1]; r->uv_max_u = uvb[2]; r->uv_max_v = uvb[3];
 }
@@ -552,7 +603,7 @@ static void draw_line(psx *p, vtx a, vtx b, bool gouraud, bool semi)
     if (!gouraud) { b.r = a.r; b.g = a.g; b.b = a.b; }
     if (g->rec) {
         nr_rcmd *c = rec_begin(g, R_LINE, &ps, (u16)((semi ? RF_SEMI : 0) | (gouraud ? RF_GOURAUD : 0) | (((g->texpage >> 9) & 1) ? RF_DITHER : 0)));
-        if (c) { rec_vtx(g, &c->v[0], &a); rec_vtx(g, &c->v[1], &b); c->v[0].fw = c->v[1].fw = 1.0f; }
+        if (c) { rec_vtx(&c->v[0], &a); rec_vtx(&c->v[1], &b); if (g->pgxp) { pgxp_line_end(g, &c->v[0], &a); pgxp_line_end(g, &c->v[1], &b); } }
     }
     x = ((s64)a.x << 16) + 0x8000; y = ((s64)a.y << 16) + 0x8000;
     r = (s64)a.r << 16; gg = (s64)a.g << 16; bl = (s64)a.b << 16;

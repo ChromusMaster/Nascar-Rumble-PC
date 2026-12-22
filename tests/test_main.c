@@ -1926,7 +1926,9 @@ static void test_gfx_budget(void)
 static void test_pgxp(void)
 {
     nr_pgxp *c = (nr_pgxp *)calloc(1, sizeof(nr_pgxp));
-    float x, y, w;
+    nr_pgxp_vtx v[NR_PGXP_CAND], tri[3][NR_PGXP_CAND];
+    unsigned n[3], pick[3] = {9, 9, 9}, i;
+    float x = 0, y = 0, w = 0;
     fprintf(stderr, "[pgxp]\n");
     CHECK(c != NULL);
     if (!c) return;
@@ -1934,20 +1936,36 @@ static void test_pgxp(void)
     CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     CHECK(x == 32.25f && y == 16.5f && w == 1000.0f);
     CHECK(!nr_pgxp_lookup(c, 0x00100021u, &x, &y, &w));
+    /* the same vertex again: one entry */
     nr_pgxp_store(c, 0x00100020u, 32.3f, 16.4f, 1010.0f);
-    CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
+    CHECK_EQ(nr_pgxp_find(c, 0x00100020u, v), 1);
+    /* another vertex on the same pixel: both kept, no single answer */
     nr_pgxp_store(c, 0x00100020u, 32.1f, 16.2f, 3000.0f);
+    CHECK_EQ(nr_pgxp_find(c, 0x00100020u, v), 2);
     CHECK(!nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     CHECK_EQ(c->conflicts, 1);
+    /* a polygon whose other vertices are near depth 3000 takes the far one */
+    for (i = 0; i < 3; i++) n[i] = 1;
+    n[0] = nr_pgxp_find(c, 0x00100020u, tri[0]);
+    tri[1][0].x = 40; tri[1][0].y = 16; tri[1][0].w = 2990.0f;
+    tri[2][0].x = 36; tri[2][0].y = 24; tri[2][0].w = 3020.0f;
+    CHECK(nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])tri, n, pick));
+    CHECK(tri[0][pick[0]].w == 3000.0f);
+    /* many vertices: each keeps its own entry */
+    for (i = 0; i < 20000; i++) nr_pgxp_store(c, i * 7919u + 1u, (float)i, 0.0f, 100.0f);
+    for (i = 0; i < 20000; i++) if (nr_pgxp_find(c, i * 7919u + 1u, v) != 1 || v[0].x != (float)i) break;
+    CHECK_EQ(i, 20000);
+    CHECK_EQ(c->dropped, 0);
+    /* entries live for NR_PGXP_MAX_AGE display flips */
     nr_pgxp_tick(c);
     nr_pgxp_store(c, 0x00100020u, 32.0f, 16.0f, 500.0f);
     CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     CHECK(w == 500.0f);
-    nr_pgxp_tick(c); nr_pgxp_tick(c);
+    for (i = 0; i < NR_PGXP_MAX_AGE; i++) nr_pgxp_tick(c);
     CHECK(nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
     nr_pgxp_tick(c);
     CHECK(!nr_pgxp_lookup(c, 0x00100020u, &x, &y, &w));
-    CHECK_EQ(c->expired, 1);
+    CHECK(c->expired >= 1);
     free(c);
 }
 

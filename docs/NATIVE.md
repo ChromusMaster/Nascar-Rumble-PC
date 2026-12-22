@@ -196,25 +196,59 @@ and RAM at six points with and without the trials: 902,612,660 instead of
 3,897,377,486 interpreted instructions (76.8% fewer) and 1.06% refused
 calls (9.79% before).
 
-### Why the rate does not reach zero
+### What the horizon could not close
 
-The remaining refusals sit at events that a native call cannot cross
-exactly:
+The refusals left after the horizon sat at events that a routine-level call
+cannot cross exactly: an accepted interrupt (the original takes it in the
+middle of the routine), a CD-ROM event (it schedules its follow-up from the
+dispatch cycle), polls that wait for exactly that event, and a few data
+shapes not modelled. All of them need the machine state at any instruction
+of a routine. The instruction-level models below provide it.
 
-- an accepted interrupt (VBlank, CD-ROM, DMA, SIO): the original code takes
-  it in the middle of the routine, with the routine's registers saved and
-  its instruction cache lines partly evicted;
-- a CD-ROM event, which schedules its follow-up from the dispatch cycle:
-  the original dispatches it after an instruction boundary that only the
-  original instruction stream defines;
-- polls that wait for exactly that event (`DiscTransfer`, `CdCommand`,
-  `CdStatusCheck`, `VideoTimer`), which reach it in almost every call;
-- a few data shapes not modelled (`TerrainSegment` grids with several
-  headers, `DitherGroup` with overlapping buffers).
+## Instruction-level models ("Passo", 2026-12-21)
 
-Closing these needs the machine state at any instruction of a routine:
-instruction-level models of each loop body, as `WaitForCounter` and the
-controller wait already have, or translated code (the private AOT build).
+`src/native/step.h` describes each kind of MIPS instruction as a small C
+function with the interpreter's exact semantics and timing: load and branch
+delay slots, instruction cache, load, multiply/divide and GTE costs, COP0
+moves. `src/native/step_ranges.c` lists the code they cover, the native race
+routines and the functions they call: 18,753 instructions in 129 ranges,
+as addresses and CRC32 values only. The repository holds no game code: at
+registration `step.c` checks each range against its CRC32 and decodes the
+instructions already loaded from the user's disc into a table of those C
+functions.
+
+When a routine-level native declines, `psx_override_try` hands the call to
+`nr_step_run`, which runs the original instructions in C one at a time. It
+stops where the CPU loop must act (an interrupt, an event, a stall, the
+entry point of another native routine, a watched PC) and resumes at the next
+covered instruction. SYSCALL and BREAK, which always raise exceptions, are
+left to the interpreter. A covered word that changes after registration
+(a mod or a cheat) is decoded again before it runs, so patched code runs
+with its new meaning; a word the models cannot run goes back to the
+interpreter. Stepped instructions are not counted as
+interpreted instructions; `stepped=` in the override report counts the
+calls that needed them.
+
+Every case is compared with the interpreter by `nr_step_check RAM.bin`
+(random registers, delay slots, pending loads, warm and cold instruction
+cache) and by the game data test, which also rewrites a covered word.
+`scripts/gen_steps.py` recomputes the covered ranges from a RAM image of the
+user's game after a change to the native routines.
+
+Results, same scripts as the golden values:
+
+| Script | Trial instructions | Refused | Frame 5,600 |
+| --- | ---: | ---: | --- |
+| Single player | 145,648,291 | **0** | `6FA475B2` (stock: same) |
+| Two players, earlier start | 148,277,699 | **0** | `EB4EC43C` (stock: same) |
+| Two players, later start | 145,657,319 | **0** | `B35925F2` (stock: same) |
+
+Over the one-lap race to the results (14,460 frames), frames and RAM stay
+identical at six points: 817,035,585 interpreted instructions instead of
+3,897,377,486 (79.0% fewer), 0 refused calls, 344,770 calls continued by
+the models.
+
+Limit: the models require the CPU at x1 (no overclock).
 
 ## Adding a routine
 

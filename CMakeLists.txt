@@ -119,7 +119,7 @@ set(NR_CORE_SOURCES
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c src/native/geometry.c src/native/race.c src/native/game_geometry.c src/native/geometry_paths.c
+  src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c src/native/geometry.c src/native/race.c src/native/game_geometry.c src/native/geometry_paths.c src/native/step.c src/native/step_ranges.c
   src/render/rlist.c src/render/gfx.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
@@ -344,13 +344,17 @@ if(NR_BUILD_TESTS)
     target_link_libraries(nr_font_security m)
   endif()
   add_test(NAME font_security COMMAND nr_font_security)
-  add_executable(nrtests tests/test_main.c src/launcher/ltext.c src/launcher/lfont.c src/launcher/l10n.c src/ui/font8x8.c)
+  add_executable(nrtests tests/test_main.c tests/step_check.c src/launcher/ltext.c src/launcher/lfont.c src/launcher/l10n.c src/ui/font8x8.c)
   target_link_libraries(nrtests nrcore)
   if(NOT WIN32)
     target_link_libraries(nrtests ${CMAKE_DL_LIBS})
   endif()
   target_compile_definitions(nrtests PRIVATE NR_GOLDEN_FILE="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden_slus01068.txt")
   add_test(NAME unit COMMAND nrtests)
+  # Compares each instruction-level model with the interpreter on a RAM
+  # image of the user's own game (not run by CTest: it needs that image).
+  add_executable(nr_step_check tests/test_steps.c tests/step_check.c)
+  target_link_libraries(nr_step_check nrcore)
   if(DEFINED ENV{NR_DISC})
     set_tests_properties(unit PROPERTIES ENVIRONMENT "NR_DISC=$ENV{NR_DISC}" TIMEOUT 900)
   endif()

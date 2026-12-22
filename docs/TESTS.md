@@ -83,7 +83,13 @@ Typical time: about 2 s without data; about 16 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
 `NR_TEST_GEOMETRY=1`. Last result on `claude-fixes-5` (2026-12-21): 920 ok
-without the disc and 12,461 ok with `NR_TEST_GEOMETRY=1`, zero failures.
+without the disc and 12,462 ok with `NR_TEST_GEOMETRY=1`, zero failures.
+
+The game data test also runs the instruction-level model check on the race
+RAM: every covered instruction must match the interpreter. For a quick check
+without the full suite, dump a RAM image with
+`nrengine_headless --ram-at 5600 --screenshot-dir DIR ...` and run
+`build/nr_step_check DIR/ram_005600.bin` (keep the image local).
 The exact event dispatch of that branch changed `race5600` and both
 two-player golden values (see [STATUS.md](STATUS.md#event-horizon-2026-12-21-branch-claude-fixes-5)).
 

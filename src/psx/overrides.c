@@ -158,6 +158,8 @@ static bool may_use_register(u32 instr, u32 reg)
     return reg == 31 && (op == 3 || (op == 1 && (instr & 0x00100000u)));
 }
 
+bool (*psx_step_hook)(psx *p, u64 until);
+
 bool psx_override_try(psx *p, u32 pc, u64 until)
 {
     int i;
@@ -167,7 +169,7 @@ bool psx_override_try(psx *p, u32 pc, u64 until)
         psx_override *o = &p->ovr[i];
         u64 cyc = 0;
         if (o->resume_poll && pc > o->addr && pc < o->resume_end && !p->ovr_verify)
-            return o->resume_poll(p, until);
+            return o->resume_poll(p, until) || (psx_step_hook && psx_step_hook(p, until));
         if (p->cpu.branch || (o->addr & 0x1FFFFFFFu) != phys) continue;
         o->calls++;
 #ifdef NR_AUDIT
@@ -183,13 +185,20 @@ bool psx_override_try(psx *p, u32 pc, u64 until)
             p->cpu.pend_reg = 0;
         }
         if (try_native(p, o, until, &cyc)) return true;
+        /* The routine-level code cannot run here: step the original
+         * instructions in C until the next entry point or event. */
+        if (psx_step_hook && psx_step_hook(p, until)) {
+            o->stepped++;
+            return true;
+        }
 #ifdef NR_AUDIT
         audit_decline(p, o, until);
 #endif
         o->declined++;
         return false; /* native code declined: run the original */
     }
-    return false;
+    /* Inside a covered routine (resumed after an event or interrupt). */
+    return psx_step_hook && !p->ovr_verify && psx_step_hook(p, until);
 }
 
 void psx_override_report(psx *p)
@@ -197,9 +206,9 @@ void psx_override_report(psx *p)
     int i;
     for (i = 0; i < p->novr; i++) {
         psx_override *o = &p->ovr[i];
-        NR_INFO("ovr", "%-34s @ %08X calls=%llu declined=%llu verified_ok=%llu mismatched=%llu", o->name, o->addr,
-                (unsigned long long)o->calls, (unsigned long long)o->declined, (unsigned long long)o->verified_ok,
-                (unsigned long long)o->verified_bad);
+        NR_INFO("ovr", "%-34s @ %08X calls=%llu declined=%llu stepped=%llu verified_ok=%llu mismatched=%llu", o->name,
+                o->addr, (unsigned long long)o->calls, (unsigned long long)o->declined, (unsigned long long)o->stepped,
+                (unsigned long long)o->verified_ok, (unsigned long long)o->verified_bad);
         if (o->orig_cycles)
             NR_INFO("ovr", "    measured cycles: original=%llu native model=%llu (%.3f)", (unsigned long long)o->orig_cycles,
                     (unsigned long long)o->native_cycles, (double)o->native_cycles / (double)o->orig_cycles);

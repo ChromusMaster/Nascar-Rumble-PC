@@ -21,6 +21,7 @@
 #include "../src/input/hidparse.h"
 #include "../src/common/proc.h"
 #include "../src/common/paths.h"
+#include "step_check.h"
 #include "../src/launcher/ltext.h"
 #include "../src/launcher/l10n.h"
 
@@ -969,16 +970,16 @@ static const char *k_race2p_late_script =
  * registered (NR_TEST_GEOMETRY=1, the same set as --profile-race).
  * Interpreted instructions and refused native calls must not grow. Lower
  * these ceilings when a validated conversion improves them. Measured on
- * 2026-12-21 with the event horizon; they match docs/STATUS.md. */
+ * 2026-12-21 with the instruction-level models; they match docs/STATUS.md. */
 typedef struct {
     const char *name;
     u64 max_instructions;
     u64 max_declined;
 } native_progress;
 
-static const native_progress k_progress_race = { "race", 173260906u, 91161u };
-static const native_progress k_progress_2p_early = { "2P early", 177042226u, 94563u };
-static const native_progress k_progress_2p_late = { "2P late", 174540979u, 92240u };
+static const native_progress k_progress_race = { "race", 145648291u, 0u };
+static const native_progress k_progress_2p_early = { "2P early", 148277699u, 0u };
+static const native_progress k_progress_2p_late = { "2P late", 145657319u, 0u };
 
 static void check_native_progress(const psx *p, const native_progress *limit)
 {
@@ -1775,6 +1776,8 @@ static void test_data(bool update_golden)
          * touched by the game or by the HLE kernel */
         for (k = 0x6000; k < 0xC000; k++) if (ra.p->ram[k]) nz++;
         CHECK_EQ(nz, 0);
+        /* every instruction-level model matches the interpreter on this code */
+        CHECK_EQ(nr_step_check(ra.p->ram, 32, stderr), 0);
         if (getenv("NR_TEST_GEOMETRY")) {
             int j;
             check_native_progress(ra.p, &k_progress_race);   /* before the direct path tests run more code */

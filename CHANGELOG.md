@@ -24,6 +24,15 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   the stall. Refused calls: 9.66% -> 1.22% (single player), 9.52% -> 1.21%
   and 9.55% -> 1.20% (two players), 9.79% -> 1.06% over the one-lap race,
   with identical frames. Ceilings in `tests/test_main.c` lowered.
+- Instruction-level models ("Passo", `src/native/step*.c`): C functions with
+  the interpreter's exact semantics and timing for each MIPS instruction
+  kind, decoded at run time for the native race routines and their callees
+  (18,753 instructions; the repository lists only addresses and CRC32
+  values). They continue in C every call a routine-level native declines,
+  so refused calls drop to 0 in all test scripts and over the one-lap race,
+  with identical frames. Rewritten code (mods, cheats) is decoded again
+  before it runs. `nr_step_check` and the game data test compare every
+  covered instruction with the interpreter.
 - A load in its delay slot completes before a native routine whose first
   instruction does not use its register. `SpritePacket` accepts a stack in
   the scratchpad, `TerrainSides` checks the actual SUB overflow,

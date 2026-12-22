@@ -193,6 +193,13 @@ u32 cpu_native_mult_cost(u32 value)
     return (u32)mult_cycles(value, true);
 }
 
+/* Exact pieces of the interpreter timing for instruction-level models. */
+u32 cpu_step_load_cost(u32 addr, int width) { return load_cost(addr, width); }
+u32 cpu_step_mult_cost(u32 rs_value, bool sign) { return (u32)mult_cycles(rs_value, sign); }
+void cpu_step_wait_muldiv(psx *p) { stall_muldiv(p); }
+u32 cpu_step_cop0_read(psx *p, u32 r) { return cop0_read(p, r); }
+void cpu_step_cop0_write(psx *p, u32 r, u32 v) { cop0_write(p, r, v); }
+
 #ifdef NR_RACE_AOT
 #include "aot_runtime.inc"
 #endif
@@ -659,6 +666,7 @@ void cpu_disasm(u32 pc, u32 in, char *out, size_t n)
         return;
     }
     if (op == OP_HLE) { snprintf(out, n, "hle_trap 0x%X", in & 0x3FFFFFF); return; }
-    if (prim[op]) { snprintf(out, n, "%s %s,%d(%s)", prim[op], (op == 0x32 || op == 0x3A) ? "gte" : k_regnames[rt], simm, k_regnames[rs]); return; }
+    if (op == 0x32 || op == 0x3A) { snprintf(out, n, "%s gd%u,%d(%s)", prim[op], rt, simm, k_regnames[rs]); return; }
+    if (prim[op]) { snprintf(out, n, "%s %s,%d(%s)", prim[op], k_regnames[rt], simm, k_regnames[rs]); return; }
     snprintf(out, n, "??? %08X", in);
 }

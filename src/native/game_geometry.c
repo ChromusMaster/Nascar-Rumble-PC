@@ -3,6 +3,7 @@
 #include "../app/app.h"
 #include "geometry_state.h"
 #include "lighting.h"
+#include "step.h"
 #include <string.h>
 
 static bool span(psx *p, u32 a, u32 size, u32 alignment)
@@ -3753,4 +3754,5 @@ void nr_register_geometry_trials(psx *p)
         if (p->novr > before) p->ovr[before].watch = PSX_EV_ALL; /* GPU status and line-clocked timer 1 */
     }
     nr_register_race_paths(p);
+    nr_register_steps(p);
 }

@@ -180,9 +180,13 @@ For player tests, build with `NR_NATIVE_TEST_BUILD=ON` (docs/BUILD.md).
 Since 2026-12-21 (`claude-fixes-5`, not merged) `cpu_run` ends a slice at an
 event scheduled during it, and native routines that touch only memory run
 across events that `psx_native_horizon` allows; device readers list their
-events in `psx_override.watch`. Refusals: 1.22% (single player), stock and
-trials still agree. The remaining refusals need instruction-level state
-(docs/NATIVE.md, "Why the rate does not reach zero").
+events in `psx_override.watch`. Instruction-level models
+(`src/native/step*.c`, docs/NATIVE.md) continue every declined call in C:
+0 refusals in all test scripts, stock and trials still agree. They are
+decoded at run time from the user's game; the repository keeps only the
+covered ranges (addresses, CRC32). Recompute them with `scripts/gen_steps.py`
+after changing native routines and check with `nr_step_check`; the ceilings
+in `tests/test_main.c` expect 0 refused calls.
 
 ## Update log
 
@@ -200,3 +204,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-17 — Codex (GPT-Astra-Features-v2) — recorded identity safeguards and refreshed commit references.
 - 2026-12-19 — Claude (claude-fixes-5) — recorded the regression ceilings, the x1 CPU rule for native routines and the player test build.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the exact event dispatch, the new golden values and the event horizon for native routines.
+- 2026-12-21 — Claude (claude-fixes-5) — recorded the instruction-level models and the zero-refusal ceilings.

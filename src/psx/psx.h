@@ -304,6 +304,7 @@ typedef struct {
     /* Ignores events and may run across interrupts (DecodeBS): its time
      * is always a stall, so interrupts are serviced during it. */
     bool interruptible;
+    u64 stepped;         /* declined calls run by the instruction-level models */
 } psx_override;
 #ifdef NR_AUDIT
 bool nr_reject(const char *);
@@ -447,6 +448,11 @@ bool psx_ram_strcpy_out(psx *p, u32 addr, char *out, size_t n);
 void cpu_reset(psx *p);
 u64 cpu_native_block(psx *p, u32 first, u32 end);
 u32 cpu_native_mult_cost(u32 value);
+u32 cpu_step_load_cost(u32 addr, int width);
+u32 cpu_step_mult_cost(u32 rs_value, bool sign);
+void cpu_step_wait_muldiv(psx *p);
+u32 cpu_step_cop0_read(psx *p, u32 r);
+void cpu_step_cop0_write(psx *p, u32 r, u32 v);
 void cpu_run(psx *p, u64 until);
 void cpu_exception(psx *p, u32 code);
 void cpu_set_pc(psx *p, u32 pc);   /* jump (clears delay state) */
@@ -569,5 +575,8 @@ void hle_call_capture(psx *p, u32 func, psx_cpu *after);
 void psx_override_add(psx *p, u32 addr, psx_native_fn fn, const char *name, bool observe_only);
 bool psx_override_try(psx *p, u32 pc, u64 until);
 void psx_override_report(psx *p);
+/* Instruction-level models (src/native/step.c) for covered code: runs from
+ * the current PC up to `until`; false when nothing could run. */
+extern bool (*psx_step_hook)(psx *p, u64 until);
 
 #endif

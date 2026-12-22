@@ -14,6 +14,7 @@
  * segment); each segment is replayed by every worker on its own horizontal
  * band of the high-resolution VRAM. */
 #include "swr.h"
+#include "texrep.h"
 #include "../common/thread.h"
 
 #include <math.h>
@@ -200,6 +201,28 @@ static bool texel_bilinear(const nr_swr *r, const nr_rcmd *c, float u, float v, 
     return true;
 }
 
+/* replaced texture (texrep.h): nearest texel of the picture; alpha 0 is
+ * transparent, below 255 semi-transparent (the STP bit) */
+static bool rep_texel(const nr_rcmd *c, float u, float v, bool sprite, u32 *out)
+{
+    nr_texrep_image im;
+    float fu, fv;
+    int x, y;
+    u32 p, a;
+    if (!nr_texrep_image_get(c->rep, &im) || !c->rep_w || !c->rep_h) return false;
+    fu = (u + (sprite ? 0.0f : 0.5f) - (float)c->rep_u0) / (float)c->rep_w;
+    fv = (v + (sprite ? 0.0f : 0.5f) - (float)c->rep_v0) / (float)c->rep_h;
+    x = (int)(fu * (float)im.w);
+    y = (int)(fv * (float)im.h);
+    x = x < 0 ? 0 : x >= im.w ? im.w - 1 : x;
+    y = y < 0 ? 0 : y >= im.h ? im.h - 1 : y;
+    p = im.rgba[y * im.w + x];
+    a = p >> 24;
+    if (a == 0) return false;
+    *out = (p & 0xFFFFFFu) | (a < 255 ? 0x01000000u : 0);
+    return true;
+}
+
 /* ------------------------------------------------------------ pixel stage */
 
 typedef struct {
@@ -216,7 +239,9 @@ static inline void put(const nr_swr *r, const shade_ctx *sc, int X, int Y, float
     bool semi_px;
     if (sc->check_mask && (*dst & 0x01000000u)) return;
     if (sc->textured) {
-        if (sc->filter) {
+        if (sc->c->rep) {
+            if (!rep_texel(sc->c, u, v, sc->sprite, &t)) return;
+        } else if (sc->filter) {
             if (!texel_bilinear(r, sc->c, u, v, sc->sprite, &t)) return;
         } else {
             s32 tu = (s32)floorf(sc->sprite ? u : u + 0.5f), tv = (s32)floorf(sc->sprite ? v : v + 0.5f);

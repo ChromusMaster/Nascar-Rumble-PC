@@ -36,6 +36,11 @@ Grammar: UTF-8, optional BOM, LF or CRLF, one `S_ID = value` per line. Leading a
 
 The file limit is 256 KiB; a value may contain at most 4,096 bytes. Unknown IDs, duplicate valid IDs, malformed UTF-8, disallowed controls and incompatible format arguments are rejected per entry. The first valid value for an ID wins. Runtime allocation failures are logged; missing entries continue using internal strings. Format arguments must preserve the exact sequence of `%s`, `%d` and `%%` in the English source. Positional arguments, additional conversions, width modifiers and `%n` are not accepted.
 
+Strings added to the launcher after a translation was made (for example
+the Audio tab, `S_TAB_AUDIO` and `S_AUD_*`, and `S_H_MODS`, added on
+2026-12-22 with English and Brazilian Portuguese text) show in English in
+the other languages until a catalog or the built-in table translates them.
+
 Fallback is external text for the selected locale, then its built-in text, then the corresponding external/built-in parent locale, then English. Catalog strings have process lifetime, so returning to menus does not invalidate pointers. A catalog cannot load a font or execute scripts. Glyph coverage still depends on the built-in/system font chain; UTF-8 validity does not guarantee glyph availability.
 
 `manifest.json` and `launcher.json` are not supported. The deliberately small INI grammar avoids adding a JSON dependency. A separate CLI catalog validator and arbitrary new locale discovery remain unimplemented.

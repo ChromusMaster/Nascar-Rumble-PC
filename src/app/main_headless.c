@@ -2,6 +2,7 @@
  * automated tests, regression screenshots and diagnostics. */
 #include "app.h"
 #include "../disc/disc.h"
+#include "gamestate.h"
 #include "../common/crash.h"
 #include "../common/paths.h"
 
@@ -156,7 +157,33 @@ int main(int argc, char **argv)
     }
     if (!nr_app_start(&a)) { nr_app_shutdown(&a); return 1; }
     if (profile) rc = profile_race(&a, profile, stock, manual);
-    else while ((int)a.frame < a.opt.frames && !a.p->halted) nr_app_frame(&a);
+    else {
+        while ((int)a.frame < a.opt.frames && !a.p->halted) {
+            nr_app_frame(&a);
+            if (a.opt.telemetry_every > 0 && a.frame % (u64)a.opt.telemetry_every == 0) {
+                nr_gamestate gs;
+                char line[64];
+                int k;
+                for (k = 0; k < 2; k++) {
+                    if (!nr_gamestate_read(a.p, k, &gs)) continue;
+                    nr_gamestate_format(&gs, k, line, sizeof(line));
+                    NR_INFO("telemetry", "frame %llu: %s (car at %08X)", (unsigned long long)a.frame, line, gs.car);
+                }
+                {
+                    nr_gs_camera cam;
+                    nr_gs_voice vs[24];
+                    nr_gs_car cars[NR_GS_OBJ_MAX];
+                    int nc = nr_gamestate_cars(a.p, cars, NR_GS_OBJ_MAX), nv = 0;
+                    if (nr_gamestate_camera(a.p, 0, &cam)) {
+                        if (nr_gamestate_voices(a.p, &cam, vs)) for (k = 0; k < 24; k++) nv += vs[k].placed;
+                        NR_INFO("telemetry", "frame %llu: camera %d %d %d forward %.3f %.3f %.3f (%s), %d cars, %d placed voices",
+                                (unsigned long long)a.frame, cam.pos[0], cam.pos[1], cam.pos[2], cam.fwd[0], cam.fwd[1], cam.fwd[2],
+                                cam.from_view ? "view record" : "look-at", nc, nv);
+                    }
+                }
+            }
+        }
+    }
     if (a.p->halted) rc = 3;
     nr_app_shutdown(&a);
     return rc;

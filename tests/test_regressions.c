@@ -12,6 +12,7 @@
 #include "../src/render/upscale.h"
 #include "../src/render/fsr1.h"
 #include "../src/render/cas.h"
+#include "../src/render/ffx.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -366,7 +367,52 @@ static void test_fsr1(void)
     CHECK(!nr_fsr1_sanitize(&s, "opengl", true, why, sizeof(why)) && s.fsr1);
     CHECK(nr_fsr1_sanitize(&s, "opengl", false, why, sizeof(why)) && !s.fsr1);
     CHECK(nr_gfx_parse(&s, "scaling", "sharp") && !s.fsr1 && s.scaling == GFX_SCALE_SHARP_BILINEAR);
-    CHECK(!nr_fsr1_backend_available());
+    /* runs only when the build embeds the AMD code (-DNR_FSR=ON) */
+#ifdef NR_FSR_SDK
+    CHECK(nr_fsr1_backend_available() && nr_ffx_source(NR_FFX_FSR_A) && strstr(nr_ffx_source(NR_FFX_FSR1_H), "FsrEasuCon"));
+#else
+    CHECK(!nr_fsr1_backend_available() && !nr_ffx_source(NR_FFX_FSR_A) && !nr_ffx_source(NR_FFX_FSR1_H));
+#endif
+}
+
+static void test_ffx(void)
+{
+    nr_gfx_settings s;
+    nr_ffx_plan p;
+    const char *parts[3] = { "ab", "", "cde" };
+    char *j;
+    /* joining shader parts */
+    j = nr_ffx_join(parts, 3);
+    CHECK(j && strcmp(j, "abcde") == 0);
+    free(j);
+    parts[1] = NULL;
+    CHECK(nr_ffx_join(parts, 3) == NULL && nr_ffx_join(NULL, 1) == NULL);
+    j = nr_ffx_join(parts, 0);
+    CHECK(j && j[0] == 0);
+    free(j);
+    CHECK(nr_ffx_source(NR_FFX_SRC_COUNT) == NULL);
+    /* FSR 1.0 only when it enlarges and the renderer built it */
+    nr_gfx_defaults(&s);
+    s.fsr1 = true;
+    p = nr_ffx_plan_frame(&s, true, true, 320, 240, 960, 720);
+    CHECK(p.fsr1 && !p.cas);
+    p = nr_ffx_plan_frame(&s, false, true, 320, 240, 960, 720);
+    CHECK(!p.fsr1 && !p.cas);
+    p = nr_ffx_plan_frame(&s, true, true, 1280, 960, 640, 480);
+    CHECK(!p.fsr1 && !p.cas);
+    p = nr_ffx_plan_frame(&s, true, true, 640, 480, 640, 480);
+    CHECK(!p.fsr1);
+    /* CAS never with FSR 1.0 selected, even when FSR does not apply */
+    s.cas = true;
+    p = nr_ffx_plan_frame(&s, true, true, 1280, 960, 640, 480);
+    CHECK(!p.fsr1 && !p.cas);
+    s.fsr1 = false;
+    p = nr_ffx_plan_frame(&s, true, true, 320, 240, 960, 720);
+    CHECK(!p.fsr1 && p.cas);
+    p = nr_ffx_plan_frame(&s, true, false, 320, 240, 960, 720);
+    CHECK(!p.cas);
+    p = nr_ffx_plan_frame(&s, true, true, 320, 240, 0, 720);
+    CHECK(!p.cas);
 }
 
 static void test_cas_aniso(void)
@@ -375,7 +421,8 @@ static void test_cas_aniso(void)
     char why[512];
     nr_gfx_defaults(&s);
     CHECK(!s.cas && s.cas_sharpness == 0.5f && s.anisotropy == 1);
-    /* CAS: GPU renderers including Direct3D 9; never with FSR 1.0; not drawn yet */
+    /* CAS: GPU renderers including Direct3D 9; never with FSR 1.0; drawn only by
+     * builds that embed the AMD code (-DNR_CAS=ON) */
     CHECK(nr_cas_renderer_ok("d3d9") && nr_cas_renderer_ok("opengl") && nr_cas_renderer_ok("d3d12") && nr_cas_renderer_ok("auto") &&
           !nr_cas_renderer_ok("software") && !nr_cas_renderer_ok(NULL));
     CHECK(nr_cas_clamp_sharpness(-0.5f) == 0.0f && nr_cas_clamp_sharpness(3.0f) == 1.0f);
@@ -384,7 +431,13 @@ static void test_cas_aniso(void)
     s.cas = true; s.fsr1 = true;
     CHECK(nr_cas_sanitize(&s, "d3d11", why, sizeof(why)) && !s.cas && strstr(why, "RCAS"));
     s.cas = true; s.fsr1 = false;
-    CHECK(nr_cas_sanitize(&s, "d3d11", why, sizeof(why)) && !s.cas && !nr_cas_backend_available());
+#ifdef NR_CAS_SDK
+    CHECK(!nr_cas_sanitize(&s, "d3d11", why, sizeof(why)) && s.cas && nr_cas_backend_available());
+    CHECK(nr_ffx_source(NR_FFX_CAS_A) && strstr(nr_ffx_source(NR_FFX_CAS_H), "CasFilter"));
+#else
+    CHECK(nr_cas_sanitize(&s, "d3d11", why, sizeof(why)) && !s.cas && !nr_cas_backend_available() && strstr(why, "NR_CAS"));
+    CHECK(!nr_ffx_source(NR_FFX_CAS_A) && !nr_ffx_source(NR_FFX_CAS_H));
+#endif
     CHECK(nr_gfx_parse(&s, "cas", "1") && s.cas && nr_gfx_parse(&s, "cas_sharpness", "0.8") && s.cas_sharpness > 0.79f && s.cas_sharpness < 0.81f);
     /* anisotropic filtering: 2..16x, GPU renderers, bilinear only, not drawn yet */
     CHECK(nr_gfx_aniso_max("software") == 1 && nr_gfx_aniso_max("d3d9") == 16 && nr_gfx_aniso_max("opengl") == 16);
@@ -402,6 +455,7 @@ int main(void)
     nr_log_set_level(NR_LOG_ERROR);
     test_upscale();
     test_fsr1();
+    test_ffx();
     test_cas_aniso();
     {
         /* crash report: header, cause, log tail and where to report */

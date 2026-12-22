@@ -134,7 +134,8 @@ seems to need one, stop and ask the user.
 - **Line endings:** sources are CRLF in the working copy on Windows; keep
   the existing style of each file.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
-  state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, …) and `CHANGELOG.md`.
+  state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, `AUDIO.md`, `RAM_MAP.md`,
+  `FORMATS.md`, …) and `CHANGELOG.md`.
 - **Known limits:** see `docs/STATUS.md` ("Known differences"). A possible
   serious bug in `--verify-natives` (stall from a frame-5000 snapshot) is
   recorded as item 00 of "Pending"; it is to be investigated later.
@@ -143,12 +144,48 @@ seems to need one, stop and ask the user.
   of the broken lib and inspect it (`lib /list`, `dumpbin /headers`) to find
   the bad member before changing the build; deleting
   `build-msvc/Debug/nrcore.lib` and building again works around it.
-- **Prepared, not active features:** DLSS, FSR 1/2/3/4, MSAA, anisotropic
-  filtering and CAS have settings, GPU detection (`src/render/gpucaps.c`) and
+  Third occurrence (2026-12-22, both MSVC trees, 2 of 9 test programs): the
+  lib copied right after the failed build lists all 63 members (`lib -list`)
+  and `dumpbin -headers` reads them all; building again **without**
+  deleting it linked and CTest passed. So the file was not corrupt: the two
+  links most likely read it while MSBuild was still writing it (parallel
+  projects). Copies kept outside the repository.
+- **Prepared, not active features:** DLSS, FSR 2/3/4, MSAA and anisotropic
+  filtering have settings, GPU detection (`src/render/gpucaps.c`) and
   launcher rows, but no renderer runs them; their SDKs stay outside the
-  repository (`NR_DLSS`, `NR_FFX`, `NR_FSR`, `NR_CAS`). The temporal upscalers
+  repository (`NR_DLSS`, `NR_FFX`).
+- **AMD FSR 1.0 and CAS (working since 2026-12-22, `claude-features`):** the
+  AMD reference code (FidelityFX-FSR, FidelityFX-CAS repositories, MIT) is
+  never committed; builds with `-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>` and
+  `-DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>` embed it in
+  `<build>/generated/nr_ffx_src.c` (never commit). Without them the options
+  are logged and ignored. Passes: `src/render/ffx.h`; glue in the renderers'
+  shader headers; `scripts/gen_d3d10.py` regenerates `vb_d3d10.c` after any
+  change to `vb_d3d11.c`. The temporal upscalers
   still need depth and motion vectors, a decision that is the user's (see
   `docs/GRAPHICS.md`).
+- **CHD, asset packs, cheats, RAM map (2026-12-22, `claude-features`):**
+  CHD v5 is read by our own decoders (`src/disc/chd*.c`,
+  `src/common/inflate.c`); never add a library for it. Test CHDs made from
+  the user's disc stay outside the repository (`*.chd` is ignored; only the
+  synthetic `tests/data/chd_synth.chd` is committed, allowed by SHA-256 in
+  `scripts/check_package.py`). Asset packs: `src/render/texrep.c` (textures,
+  atlas bound as `t1`/sampler 1 in every GPU renderer, primitive mode 3) and
+  `src/mods/assets.c` (sounds via the SPU `sound_lookup` hook, `.AV` streams
+  re-encoded and served as overlay files). Dumped assets come from the
+  user's disc: never commit them. RAM addresses: `src/app/gamestate.h` and
+  `docs/RAM_MAP.md`; add an address only after checking it on this engine.
+  RecompOne and nascar-rumble-modsdk gave ideas and notes only: never copy
+  their code (credited in README and THIRD_PARTY_NOTICES).
+- **3D audio (2026-12-22, `claude-features`):** `src/audio/` (own engine) and
+  `src/audio/steamaudio.c` (Valve Steam Audio, Apache-2.0, optional: SDK
+  outside the repository, `-DNR_STEAMAUDIO=ON`, phonon.dll loaded at run
+  time; the user chose this). The SPU's output path (`spu_render_*`) must
+  never change the emulation (voices, capture buffers, reverb memory). The
+  defaults of `[audio]` keep the old stereo path. Option D of the audio plan
+  (AI super-resolution) was skipped by the user for now. RAM addresses of
+  cars, cameras and sound records are in `docs/RAM_MAP.md`; the track mesh
+  (`TSEG`) in `docs/FORMATS.md`.
 
 ## Native progress reports
 
@@ -224,3 +261,8 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-22 — Claude (claude-fixes-6) — signatures are CRC32 only; geometry_paths.c removed (models run those routines); verify-natives bug and LNK1235 procedure recorded.
 - 2026-12-22 — Claude (claude-fixes-6) — race.c removed; history rewritten (geometry_paths.c and race.c replaced by stubs in every commit, all branches including GPT's); cited hashes updated.
 - 2026-12-22 — Claude (main) — merged claude-fixes-6 (`21aac88`) and refreshed every document.
+- 2026-12-22 — Claude (claude-features) — AMD FSR 1.0 and CAS working on the GPU renderers (AMD code embedded at build time, never committed).
+- 2026-12-22 — Claude (claude-features) — Direct3D 9 PGXP fix (SM3 per-primitive attributes rounded in ps_prim).
+- 2026-12-22 — Claude (claude-features) — CHD v5 reader, asset packs (textures, sounds, music/speech), cheats, verified RAM map and telemetry, Cpag/Ctrk/roster formats; RecompOne and nascar-rumble-modsdk credited (ideas only, no code copied).
+- 2026-12-22 — Claude (claude-features) — 3D audio with ray tracing (own engine and optional Steam Audio), launcher Audio tab, RAM map of cars/cameras/sound, TSEG track mesh decoded.
+- 2026-12-22 — Claude (claude-features) — documents refreshed; claude-features merged into main; Claude's next branch is claude-features-v2.

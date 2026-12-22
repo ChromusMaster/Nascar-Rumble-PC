@@ -13,6 +13,7 @@
 #include "../src/formats/formats.h"
 #include "../src/app/app.h"
 #include "../src/app/audio_sync.h"
+#include "../src/app/gamestate.h"
 #include "../src/render/swr.h"
 #include "../src/render/pgxp.h"
 #include "../src/render/gfx.h"
@@ -1489,6 +1490,40 @@ static void test_data(bool update_golden)
         race = run_to(path, "nrtest_race.txt", 5600, false, &ra);
         /* the race was actually reached: many 3D primitives in the last frames */
         fprintf(stderr, "  primitives: %llu\n", (unsigned long long)ra.p->gpu.prims); CHECK(ra.p->gpu.prims > 100000);
+        /* RAM map (app/gamestate.h): the player's car is found, on its first
+         * lap; player 2 does not exist in a one-player race. Without a memory
+         * card the car is at 800C0B54 and has just hit the wall: the
+         * speedometer of frame 5,599 shows 38 mph and the RAM holds 39 at
+         * frame 5,600 (the HUD is drawn one frame later) */
+        {
+            nr_gamestate gs, g2;
+            CHECK(nr_gamestate_read(ra.p, 0, &gs) && gs.in_race);
+            fprintf(stderr, "  player car %08X: %u mph, lap %u\n", gs.car, gs.speed_mph, gs.lap + 1u);
+            CHECK_EQ(gs.car, 0x800C0B54u);
+            CHECK_EQ(gs.speed_mph, 39);
+            CHECK_EQ(gs.lap, 0);
+            /* the six cars, the camera (from the game's view record) and the
+             * voices the game places in the world (docs/RAM_MAP.md) */
+            {
+                nr_gs_car cars[NR_GS_OBJ_MAX];
+                nr_gs_camera cam;
+                nr_gs_voice vs[24];
+                int nc = nr_gamestate_cars(ra.p, cars, NR_GS_OBJ_MAX), np = 0, k, humans = 0;
+                for (k = 0; k < nc; k++) humans += cars[k].control == 0x01;
+                CHECK_EQ(nc, 6);
+                CHECK_EQ(humans, 1);
+                CHECK(nr_gamestate_camera(ra.p, 0, &cam) && cam.from_view);
+                fprintf(stderr, "  camera %d %d %d forward %.3f %.3f %.3f\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.fwd[0], cam.fwd[1], cam.fwd[2]);
+                CHECK_EQ((u32)cam.pos[0], 169886u);
+                CHECK_EQ((u32)cam.pos[1], 35393u);
+                CHECK_EQ((u32)cam.pos[2], 683449u);
+                CHECK(nr_gamestate_voices(ra.p, &cam, vs));
+                for (k = 0; k < 24; k++) np += vs[k].placed;
+                fprintf(stderr, "  placed voices: %d\n", np);
+                CHECK(np >= 1);
+            }
+            CHECK(!nr_gamestate_read(ra.p, 1, &g2));
+        }
         /* kernel RAM reserved for translated texts (0x6000-0xBFFF) is never
          * touched by the game or by the HLE kernel */
         for (k = 0x6000; k < 0xC000; k++) if (ra.p->ram[k]) nz++;

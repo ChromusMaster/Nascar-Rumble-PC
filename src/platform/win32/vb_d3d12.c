@@ -6,8 +6,9 @@
  * buffer + one SRV table), one pipeline state object per blend mode/shader,
  * an upload ring for vertices and texture data, and explicit resource
  * barriers. Every submission is followed by a fence wait, which keeps the
- * resource lifetime rules trivial at a small cost in CPU/GPU overlap.
- * Requires Windows 10 and a feature level 11_0 GPU. */
+ * resource lifetime rules trivial at a small cost in CPU/GPU overlap. AMD
+ * FSR 1.0 or CAS run around the present pass when the build includes them
+ * (render/ffx.h). Requires Windows 10 and a feature level 11_0 GPU. */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -18,6 +19,10 @@
 #include <string.h>
 
 #include "../video.h"
+#include "../../render/cas.h"
+#include "../../render/ffx.h"
+#include "../../render/fsr1.h"
+#include "../../render/texrep.h"
 #include "d3d_common.h"
 #include "d3d_shaders.h"
 
@@ -25,10 +30,11 @@ typedef HRESULT(WINAPI *pfn_D3D12CreateDevice)(IUnknown *, D3D_FEATURE_LEVEL, RE
 typedef HRESULT(WINAPI *pfn_D3D12SerializeRootSignature)(const D3D12_ROOT_SIGNATURE_DESC *, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob **, ID3DBlob **);
 typedef HRESULT(WINAPI *pfn_CreateDXGIFactory1)(REFIID, void **);
 
-enum { SRV_VREAD = 0, SRV_VRAM, SRV_UPLOAD, SRV_INTERNAL, SRV_PICTURE, SRV_OVERLAY, SRV_COUNT };
-enum { RTV_VRAM = 0, RTV_INTERNAL, RTV_BB0, RTV_BB1, RTV_COUNT };
+enum { SRV_VREAD = 0, SRV_VRAM, SRV_UPLOAD, SRV_INTERNAL, SRV_PICTURE, SRV_OVERLAY, SRV_FFX_A, SRV_FFX_B, SRV_ATLAS, SRV_COUNT };
+enum { RTV_VRAM = 0, RTV_INTERNAL, RTV_BB0, RTV_BB1, RTV_FFX_A, RTV_FFX_B, RTV_COUNT };
+/* PSO_CAS.. are the AMD passes, built only when their setting is on */
 enum { PSO_PRIM_OPAQUE = 0, PSO_PRIM_SEMI0, PSO_PRIM_SEMI1, PSO_PRIM_SEMI2, PSO_PRIM_SEMI3, PSO_UPLOAD, PSO_COPY, PSO_FILL,
-       PSO_RESOLVE, PSO_PRESENT, PSO_OVERLAY, PSO_COUNT };
+       PSO_RESOLVE, PSO_PRESENT, PSO_OVERLAY, PSO_CAS, PSO_EASU, PSO_RCAS, PSO_COUNT };
 
 #define NBB 2
 #define RING_SIZE (64u << 20)
@@ -61,6 +67,11 @@ typedef struct {
     ID3D12Resource *readback;
     UINT64 readback_size;
     tex12 vram, vread, internal, upload, picture, overlay;
+    tex12 ffx_a, ffx_b;   /* output-size targets of the AMD passes */
+    tex12 atlas;          /* texture replacements (render/texrep.h), t1 (1x1 until needed) */
+    int atlas_n;
+    void *vs_blob;        /* kept for the AMD pipelines built later */
+    bool cas_tried, fsr_tried;
     int sx, sy, S, ax, ay;
     nr_gfx_settings s;
     nr_gcb cbd;
@@ -133,6 +144,7 @@ static void begin(d12 *d)
     heaps[0] = d->srv_heap;
     ID3D12GraphicsCommandList_SetDescriptorHeaps(d->cl, 1, heaps);
     ID3D12GraphicsCommandList_SetGraphicsRootSignature(d->cl, d->rs);
+    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(d->cl, 2, gpu_handle(d->srv_heap, d->srv_inc, SRV_ATLAS));
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(d->cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     d->recording = true;
     d->cur_pso = NULL;
@@ -355,7 +367,7 @@ static void op_refresh(void *ctx, int x0, int y0, int x1, int y1)
 
 /* ------------------------------------------------------------ setup */
 
-static bool make_pso(d12 *d, int idx, void *vs, const char *entry, int blend_kind, char *err, size_t n)
+static bool make_pso_src(d12 *d, int idx, void *vs, const char *src, const char *entry, int blend_kind, char *err, size_t n)
 {
     static const D3D12_INPUT_ELEMENT_DESC il[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
@@ -368,7 +380,7 @@ static bool make_pso(d12 *d, int idx, void *vs, const char *entry, int blend_kin
     };
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pd;
     D3D12_RENDER_TARGET_BLEND_DESC *bt;
-    void *ps = nr_d3d_compile(k_hlsl_sm4, entry, "ps_5_0", err, n);
+    void *ps = nr_d3d_compile(src, entry, "ps_5_0", err, n);
     HRESULT hr;
     if (!ps) return false;
     memset(&pd, 0, sizeof(pd));
@@ -404,6 +416,54 @@ static bool make_pso(d12 *d, int idx, void *vs, const char *entry, int blend_kin
     return true;
 }
 
+static bool make_pso(d12 *d, int idx, void *vs, const char *entry, int blend_kind, char *err, size_t n)
+{
+    return make_pso_src(d, idx, vs, k_hlsl_sm4, entry, blend_kind, err, n);
+}
+
+/* AMD pass: k_hlsl_sm4 + the AMD headers a and h around the glue, then the
+ * entry points (see d3d_shaders.h) */
+static bool make_ffx_pso(d12 *d, int idx, const char *glue, nr_ffx_src a, nr_ffx_src h, const char *main_src, const char *entry,
+                         char *err, size_t n)
+{
+    const char *parts[6];
+    char *src;
+    bool ok;
+    if (!d->vs_blob) { snprintf(err, n, "no vertex shader"); return false; }
+    parts[0] = k_hlsl_sm4; parts[1] = k_hlsl_ffx_defs; parts[2] = nr_ffx_source(a);
+    parts[3] = glue; parts[4] = nr_ffx_source(h); parts[5] = main_src;
+    src = nr_ffx_join(parts, 6);
+    if (!src) { snprintf(err, n, "the AMD code is not in this build"); return false; }
+    ok = make_pso_src(d, idx, d->vs_blob, src, entry, 0, err, n);
+    free(src);
+    return ok;
+}
+
+/* builds the AMD passes the settings need (once; a failure is logged and
+ * the frame falls back to the scaling filter / no sharpening) */
+static void ffx_prepare(d12 *d, const nr_gfx_settings *s)
+{
+    char err[700];
+    if (s->cas && nr_cas_backend_available() && !d->cas_tried) {
+        d->cas_tried = true;
+        if (make_ffx_pso(d, PSO_CAS, k_hlsl_cas_glue, NR_FFX_CAS_A, NR_FFX_CAS_H, k_hlsl_cas_main, "ps_cas", err, sizeof(err)))
+            NR_INFO("video", "AMD FidelityFX CAS ready (d3d12)");
+        else
+            NR_WARN("video", "CAS not used: %s", err);
+    }
+    if (s->fsr1 && nr_fsr1_backend_available() && !d->fsr_tried) {
+        d->fsr_tried = true;
+        if (make_ffx_pso(d, PSO_EASU, k_hlsl_fsr_glue, NR_FFX_FSR_A, NR_FFX_FSR1_H, k_hlsl_fsr_main, "ps_easu", err, sizeof(err)) &&
+            make_ffx_pso(d, PSO_RCAS, k_hlsl_fsr_glue, NR_FFX_FSR_A, NR_FFX_FSR1_H, k_hlsl_fsr_main, "ps_rcas", err, sizeof(err))) {
+            NR_INFO("video", "AMD FSR 1.0 ready (d3d12)");
+        } else {
+            if (d->pso[PSO_EASU]) { ID3D12PipelineState_Release(d->pso[PSO_EASU]); d->pso[PSO_EASU] = NULL; }
+            if (d->pso[PSO_RCAS]) { ID3D12PipelineState_Release(d->pso[PSO_RCAS]); d->pso[PSO_RCAS] = NULL; }
+            NR_WARN("video", "FSR 1.0 not used (the scaling filter is used instead): %s", err);
+        }
+    }
+}
+
 static bool get_backbuffers(d12 *d)
 {
     int i;
@@ -429,8 +489,8 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     DXGI_SWAP_CHAIN_DESC1 sd;
     D3D12_COMMAND_QUEUE_DESC qd;
     D3D12_DESCRIPTOR_HEAP_DESC hd;
-    D3D12_ROOT_PARAMETER rp[2];
-    D3D12_DESCRIPTOR_RANGE range;
+    D3D12_ROOT_PARAMETER rp[3];
+    D3D12_DESCRIPTOR_RANGE range, range1;
     D3D12_ROOT_SIGNATURE_DESC rsd;
     ID3DBlob *sig = NULL, *sig_err = NULL;
     D3D12_HEAP_PROPERTIES hp;
@@ -503,8 +563,15 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     rp[1].DescriptorTable.NumDescriptorRanges = 1;
     rp[1].DescriptorTable.pDescriptorRanges = &range;
     rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    /* t1: the texture replacement atlas */
+    range1 = range;
+    range1.BaseShaderRegister = 1;
+    rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    rp[2].DescriptorTable.NumDescriptorRanges = 1;
+    rp[2].DescriptorTable.pDescriptorRanges = &range1;
+    rp[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     memset(&rsd, 0, sizeof(rsd));
-    rsd.NumParameters = 2;
+    rsd.NumParameters = 3;
     rsd.pParameters = rp;
     rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     hr = serialize(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &sig_err);
@@ -522,10 +589,10 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
             { PSO_COPY, "ps_copy", 0 }, { PSO_FILL, "ps_fill", 0 }, { PSO_RESOLVE, "ps_resolve", 0 },
             { PSO_PRESENT, "ps_present", 0 }, { PSO_OVERLAY, "ps_overlay", 5 },
         };
+        d->vs_blob = vs;   /* released at shutdown */
         for (i = 0; i < (int)(sizeof(list) / sizeof(list[0])); i++)
-            if (!make_pso(d, list[i].idx, vs, list[i].ps, list[i].blend, err, n)) { nr_d3d_blob_release(vs); return false; }
+            if (!make_pso(d, list[i].idx, vs, list[i].ps, list[i].blend, err, n)) return false;
     }
-    nr_d3d_blob_release(vs);
     /* upload ring (persistently mapped) */
     memset(&hp, 0, sizeof(hp));
     hp.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -539,6 +606,7 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
         snprintf(err, n, "upload ring"); return false;
     }
     if (!t_make(d, &d->upload, 1024, 512, -1, SRV_UPLOAD)) { snprintf(err, n, "upload texture"); return false; }
+    if (!t_make(d, &d->atlas, 1, 1, -1, SRV_ATLAS)) { snprintf(err, n, "atlas texture"); return false; }
     nr_gpu_replay_init(&d->rp);
     d->ops.ctx = d;
     d->ops.draw = op_draw; d->ops.upload = op_upload; d->ops.fill = op_fill; d->ops.copy = op_copy; d->ops.refresh = op_refresh;
@@ -583,6 +651,7 @@ static bool d12_configure(nr_vbackend *b, const nr_gfx_settings *s)
     d->cbd.vram[2] = (float)d->sx; d->cbd.vram[3] = (float)d->sy;
     d->cbd.pass[1] = s->true_color ? 1.0f : 0.0f;
     d->cbd.pass[2] = s->dithering ? 1.0f : 0.0f;
+    ffx_prepare(d, s);
     return true;
 }
 
@@ -594,9 +663,23 @@ static void d12_sync(nr_vbackend *b, const u16 *vram)
     submit(d);
 }
 
+/* new texture replacements go to the atlas (t1) */
+static void atlas_update(d12 *d)
+{
+    int n = nr_texrep_placed();
+    if (n <= d->atlas_n) return;
+    if (d->atlas.w != NR_TEXREP_ATLAS && !t_make(d, &d->atlas, NR_TEXREP_ATLAS, NR_TEXREP_ATLAS, -1, SRV_ATLAS)) { d->atlas_n = n; return; }
+    if (!d->recording) begin(d);
+    for (; d->atlas_n < n; d->atlas_n++) {
+        nr_texrep_image im;
+        if (nr_texrep_image_get(d->atlas_n + 1, &im)) upload_region(d, &d->atlas, im.ax, im.ay, im.w, im.h, im.rgba, im.w);
+    }
+}
+
 static void d12_execute(nr_vbackend *b, const nr_rlist *l)
 {
     d12 *d = (d12 *)b->impl;
+    atlas_update(d);
     begin(d);
     nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
     submit(d);
@@ -612,11 +695,25 @@ static bool resize(d12 *d, int w, int h)
     return get_backbuffers(d);
 }
 
+/* one AMD pass (EASU or RCAS) from a sw x sh picture into the target t,
+ * whose texture dst is moved to the render-target state and back */
+static void ffx_pass(d12 *d, int pso, int src, int sw, int sh, tex12 *dst, const target_info *t, float sharpness)
+{
+    barrier(d, dst, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)t->w; d->cbd.psize[3] = (float)t->h;
+    d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+    d->cbd.color[0] = sharpness;
+    set_target(d, t->rtv, t->w, t->h);
+    quad(d, pso, src, 0, 0, t->w, t->h, 0, 0, t);
+    barrier(d, dst, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+}
+
 static void d12_present(nr_vbackend *b, const nr_vpresent *p)
 {
     d12 *d = (d12 *)b->impl;
-    int src = -1, sw = 0, sh = 0, x, y, w, h, cur;
-    target_info tbb, tint;
+    int src = -1, sw = 0, sh = 0, x = 0, y = 0, w = 0, h = 0, cur, scaling;
+    nr_ffx_plan fx;
+    target_info tbb, tint, ta, tb;
     float black[4] = { 0, 0, 0, 1 };
     bool cap = b->capture_next;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
@@ -651,19 +748,52 @@ static void d12_present(nr_vbackend *b, const nr_vpresent *p)
         if (!d->recording) begin(d);
         upload_region(d, &d->overlay, 0, 0, p->overlay->w, p->overlay->h, p->overlay->px, p->overlay->w);
     }
+    fx.fsr1 = fx.cas = false;
+    scaling = (int)d->s.scaling;
+    if (src >= 0) {
+        int native_h = p->native_h > 0 ? p->native_h : sh;
+        nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
+        fx = nr_ffx_plan_frame(&d->s, d->pso[PSO_EASU] && d->pso[PSO_RCAS], d->pso[PSO_CAS] != NULL, sw, sh, w, h);
+        /* t_make may submit the list when it replaces a texture */
+        if ((fx.fsr1 || fx.cas) && !t_make(d, &d->ffx_a, w, h, RTV_FFX_A, SRV_FFX_A)) fx.fsr1 = fx.cas = false;
+        if (fx.fsr1 && !t_make(d, &d->ffx_b, w, h, RTV_FFX_B, SRV_FFX_B)) fx.fsr1 = false;
+        if (!d->recording) begin(d);
+        ta.rtv = RTV_FFX_A; ta.w = w; ta.h = h;
+        tb.rtv = RTV_FFX_B; tb.w = w; tb.h = h;
+        if (fx.fsr1) {
+            /* FSR 1.0 enlarges to the output size; present then maps 1:1 */
+            ffx_pass(d, PSO_EASU, src, sw, sh, &d->ffx_a, &ta, 0.0f);
+            ffx_pass(d, PSO_RCAS, SRV_FFX_A, w, h, &d->ffx_b, &tb, d->s.fsr1_sharpness);
+            src = SRV_FFX_B; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+        }
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
+        d->cbd.pfx[0] = (float)native_h;
+        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
+        d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
+        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)scaling;
+        if (fx.cas) {
+            /* CAS sharpens the finished picture: present off screen first */
+            barrier(d, &d->ffx_a, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+            set_target(d, ta.rtv, ta.w, ta.h);
+            quad(d, PSO_PRESENT, src, 0, 0, w, h, 0, 0, &ta);
+            barrier(d, &d->ffx_a, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+    }
     if (!d->recording) begin(d);
     barrier_res(d, d->bb[cur], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
     tbb.rtv = RTV_BB0 + cur; tbb.w = d->bb_w; tbb.h = d->bb_h;
     set_target(d, tbb.rtv, tbb.w, tbb.h);
     ID3D12GraphicsCommandList_ClearRenderTargetView(d->cl, cpu_handle(d->rtv_heap, d->rtv_inc, tbb.rtv), black, 0, NULL);
     if (src >= 0) {
-        nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
-        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
-        d->cbd.pfx[0] = (float)(p->native_h > 0 ? p->native_h : sh);
-        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
-        d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
-        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)d->s.scaling; d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-        quad(d, PSO_PRESENT, src, x, y, x + w, y + h, 0, 0, &tbb);
+        d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
+        if (fx.cas) {
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            quad(d, PSO_CAS, SRV_FFX_A, x, y, x + w, y + h, 0, 0, &tbb);
+        } else {
+            quad(d, PSO_PRESENT, src, x, y, x + w, y + h, 0, 0, &tbb);
+        }
     }
     if (p->overlay && p->overlay->px && d->overlay.res)
         quad(d, PSO_OVERLAY, SRV_OVERLAY, 0, 0, d->bb_w, d->bb_h, (float)p->overlay->w, (float)p->overlay->h, &tbb);
@@ -731,6 +861,8 @@ static void d12_shutdown(nr_vbackend *b)
     if (!d) return;
     if (d->queue && d->fence) { submit(d); wait_idle(d); }
     t_free(&d->vram); t_free(&d->vread); t_free(&d->internal); t_free(&d->upload); t_free(&d->picture); t_free(&d->overlay);
+    t_free(&d->ffx_a); t_free(&d->ffx_b); t_free(&d->atlas);
+    nr_d3d_blob_release(d->vs_blob);
 #define REL(x, T) if (x) T##_Release(x)
     for (i = 0; i < PSO_COUNT; i++) REL(d->pso[i], ID3D12PipelineState);
     for (i = 0; i < NBB; i++) REL(d->bb[i], ID3D12Resource);

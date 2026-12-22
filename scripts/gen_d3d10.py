@@ -49,7 +49,7 @@ s=s.replace('    pfn_D3D11CreateDeviceAndSwapChain create;','    pfn_D3D10Create
 s=s.replace('    static const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };\n','')
 s=s.replace('    D3D_FEATURE_LEVEL fl;','    D3D10_FEATURE_LEVEL1 fl;')
 s=s.replace('    b->max_vram_scale = d->fl >= D3D_FEATURE_LEVEL_11_0 ? 16 : 8;','    b->max_vram_scale = 8;   /* 8192x8192 textures on feature level 10.x */')
-s=s.replace('"Direct3D 11 (feature level %d_%d), %s"','"Direct3D 10.1 (feature level %d_%d), %s"')
+s=s.replace('"Direct3D 11 (feature level %d_%d), %.100s"','"Direct3D 10.1 (feature level %d_%d), %.100s"')
 s=s.replace('    ID3D11DeviceContext *ctx;\n','')
 # context calls -> device
 s=re.sub(r'ID3D11DeviceContext_(\w+)\(d->ctx,', r'ID3D11Device_\1(d->dev,', s)

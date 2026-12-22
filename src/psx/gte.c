@@ -51,6 +51,8 @@ typedef struct {
     bool lm;
 } ctx;
 
+void (*gte_probe)(const psx_gte *g, const s16 m[3][3], const s16 v[3], const s32 tr[3]);
+
 static inline s16 lo16(u32 v) { return (s16)(v & 0xFFFF); }
 static inline s16 hi16(u32 v) { return (s16)(v >> 16); }
 
@@ -280,6 +282,7 @@ static void rtps(ctx *c, int vi, bool last)
             nr_pgxp_store(g->pgxp, g->data.screen[2], (float)fx, (float)fy, (float)w);
         }
     }
+    if (NR_UNLIKELY(gte_probe != NULL)) gte_probe(g, m, v, tr);
     if (last) {
         s64 dq = (s64)hz * (s16)g->control.cue_scale + (s64)(s32)g->control.cue_offset;
         s32 ir0;

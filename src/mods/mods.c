@@ -20,6 +20,8 @@
 #include "../common/paths.h"
 #include "../disc/gameid.h"
 #include "../formats/formats.h"
+#include "../app/gamestate.h"
+#include "assets.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +36,12 @@
 typedef struct { int id; char *text; u32 addr; } fe_entry;
 typedef struct { char *orig; char *repl; } exe_entry;
 
+/* cheat code (cheats.txt): GameShark-style type, RAM address, value */
+typedef struct { u8 type; u32 addr; u16 value; } cheat_code;
+
 struct nr_mods {
+    cheat_code *cheat;
+    int ncheat, cap_cheat;
     fe_entry *fe;
     int nfe;
     exe_entry *ex;
@@ -303,6 +310,74 @@ static bool find_mod_dir(const char *rel, char *out, size_t n)
     return false;
 }
 
+/* cheats.txt: one code per line, "TTAAAAAA VVVV" in hexadecimal, applied
+ * once per frame (docs/MODS.md "Cheats"):
+ *   80 16-bit write, 30 8-bit write,
+ *   D0 / D1 the next code only if the 16-bit value is / is not VVVV,
+ *   E0 / E1 the same for an 8-bit value (00VV);
+ * or a named value of the RAM map: "name = number" (nr_gamestate_cheat). */
+static void add_cheat(nr_mods *m, u8 type, u32 addr, u16 value)
+{
+    if (m->ncheat == m->cap_cheat) {
+        int nc = m->cap_cheat ? m->cap_cheat * 2 : 16;
+        cheat_code *n = (cheat_code *)realloc(m->cheat, sizeof(cheat_code) * (size_t)nc);
+        if (!n) return;
+        m->cheat = n;
+        m->cap_cheat = nc;
+    }
+    m->cheat[m->ncheat].type = type;
+    m->cheat[m->ncheat].addr = 0x80000000u | (addr & 0x1FFFFFu);
+    m->cheat[m->ncheat].value = value;
+    m->ncheat++;
+}
+
+static void load_cheats(nr_mods *m, const char *rel, const char *path)
+{
+    u8 *raw = NULL;
+    char *txt, *line, *next;
+    long sz = nr_read_file_limited(path, &raw, 1u << 20);
+    int line_no = 0, before = m->ncheat;
+    if (sz < 0) { NR_WARN("mods", "mods/%s/cheats.txt cannot be read", rel); return; }
+    txt = (char *)malloc((size_t)sz + 1);
+    if (!txt) { free(raw); return; }
+    memcpy(txt, raw, (size_t)sz);
+    txt[sz] = 0;
+    free(raw);
+    for (line = txt; line && *line; line = next) {
+        char *s, *eq;
+        unsigned long a, v;
+        char *end;
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        line_no++;
+        s = trim(line);
+        if (!*s || *s == '#' || *s == ';') continue;
+        if ((eq = strchr(s, '=')) != NULL) {
+            u8 type;
+            u32 addr;
+            u16 value;
+            *eq = 0;
+            if (nr_gamestate_cheat(trim(s), (int)strtol(trim(eq + 1), NULL, 0), &type, &addr, &value)) add_cheat(m, type, addr, value);
+            else NR_WARN("mods", "mods/%s/cheats.txt:%d: unknown name or value \"%s\"", rel, line_no, trim(s));
+            continue;
+        }
+        a = strtoul(s, &end, 16);
+        if (end - s != 8) { NR_WARN("mods", "mods/%s/cheats.txt:%d: not a code (TTAAAAAA VVVV)", rel, line_no); continue; }
+        v = strtoul(end, &end, 16);
+        switch ((u8)(a >> 24)) {
+        case 0x80: case 0x30: case 0xD0: case 0xD1: case 0xE0: case 0xE1:
+            add_cheat(m, (u8)(a >> 24), (u32)a, (u16)v);
+            break;
+        default:
+            NR_WARN("mods", "mods/%s/cheats.txt:%d: code type %02lX not supported", rel, line_no, a >> 24);
+            break;
+        }
+    }
+    free(txt);
+    if (m->ncheat > before)
+        NR_WARN("mods", "mods/%s: %d cheat code(s) active - the game's own values are changed (modded run)", rel, m->ncheat - before);
+}
+
 static void load_mod(nr_mods *m, const char *rel, nr_disc *disc)
 {
     char dir[1024], p[1600];
@@ -313,6 +388,9 @@ static void load_mod(nr_mods *m, const char *rel, nr_disc *disc)
     strncat(m->names, rel, sizeof(m->names) - strlen(m->names) - 1);
     nr_path_join(p, sizeof(p), dir, "text.txt");
     if (nr_file_exists(p)) load_text(m, dir, "text.txt", p);
+    nr_path_join(p, sizeof(p), dir, "cheats.txt");
+    if (nr_file_exists(p)) load_cheats(m, rel, p);
+    nr_assets_load_mod(dir, rel, disc);
     nr_path_join(w.base, sizeof(w.base), dir, "files");
     w.m = m;
     w.disc = disc;
@@ -342,7 +420,7 @@ nr_mods *nr_mods_open(const char *language, const char *extra, nr_disc *disc)
         }
     }
     if (m->nfe) qsort(m->fe, (size_t)m->nfe, sizeof(fe_entry), cmp_fe);
-    NR_INFO("mods", "active mods: %s (%d menu texts, %d messages, %d files)", m->names, m->nfe, m->nex, m->files);
+    NR_INFO("mods", "active mods: %s (%d menu texts, %d messages, %d files, %d cheat codes)", m->names, m->nfe, m->nex, m->files, m->ncheat);
     return m;
 }
 
@@ -420,7 +498,25 @@ void nr_mods_attach(nr_mods *m, psx *p)
     NR_INFO("mods", "%d menu texts in memory (%u bytes)", i, at - K_MODSTR_BASE);
 }
 
-void nr_mods_frame(nr_mods *m, psx *p) { (void)m; (void)p; }
+void nr_mods_frame(nr_mods *m, psx *p)
+{
+    int i;
+    if (!m) return;
+    for (i = 0; i < m->ncheat; i++) {
+        const cheat_code *c = &m->cheat[i];
+        u8 *r = psx_ram_ptr(p, c->addr);
+        if (!r) continue;
+        switch (c->type) {
+        case 0x80: if (psx_ram_ptr(p, c->addr + 1)) nr_wr16(r, c->value); break;
+        case 0x30: r[0] = (u8)c->value; break;
+        case 0xD0: if (!psx_ram_ptr(p, c->addr + 1) || nr_rd16(r) != c->value) i++; break;
+        case 0xD1: if (!psx_ram_ptr(p, c->addr + 1) || nr_rd16(r) == c->value) i++; break;
+        case 0xE0: if (r[0] != (u8)c->value) i++; break;
+        case 0xE1: if (r[0] == (u8)c->value) i++; break;
+        default: break;
+        }
+    }
+}
 
 /* A snapshot replaces the whole RAM: it may have been taken without this mod
  * (or with another one), so the translated texts are written again at the
@@ -448,6 +544,7 @@ void nr_mods_close(nr_mods *m)
     for (i = 0; i < m->nex; i++) { free(m->ex[i].orig); free(m->ex[i].repl); }
     free(m->fe);
     free(m->ex);
+    free(m->cheat);
     free(m);
 }
 

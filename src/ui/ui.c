@@ -90,6 +90,15 @@ bool nr_ui_render(nr_ui *u, int win_w, int win_h, u32 now)
         nr_canvas_text(&u->cv, 4, 4, 1, 0xFF80FF80u, buf);
         any = true;
     }
+    if (u->show_telemetry) {
+        int k, y = u->show_fps ? 14 : 4;
+        for (k = 0; k < 2; k++) {
+            if (!u->telemetry[k][0]) continue;
+            nr_canvas_text(&u->cv, 4, y, 1, 0xFF80E0FFu, u->telemetry[k]);
+            y += 10;
+            any = true;
+        }
+    }
     for (i = 0; i < u->nmsg; i++) {
         nr_canvas_text(&u->cv, 4, ch - 12 - (u->nmsg - 1 - i) * 10, 1, 0xFFFFFFC0u, u->msg[i].text);
         any = true;

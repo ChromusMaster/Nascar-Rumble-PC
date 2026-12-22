@@ -271,7 +271,7 @@ void cpu_run(psx *p, u64 until)
             NR_TRACE("cpu", "%08X: %08X  %s", c->pc, instr, buf);
         }
         if (NR_UNLIKELY(c->pc == p->watch_pc && p->watch_pc)) {
-            NR_INFO("cpu", "watch pc %08X hit (ra=%08X sp=%08X a0=%08X a1=%08X SR=%08X I_STAT=%03X I_MASK=%03X frame=%llu)", c->pc, c->r[31], c->r[29], c->r[4], c->r[5], c->cop0[C0_SR], p->i_stat, p->i_mask, (unsigned long long)p->gpu.frame_count);
+            NR_INFO("cpu", "watch pc %08X hit (ra=%08X sp=%08X a0=%08X a1=%08X a2=%08X a3=%08X s0=%08X s1=%08X s2=%08X s3=%08X s4=%08X s5=%08X SR=%08X I_STAT=%03X I_MASK=%03X frame=%llu)", c->pc, c->r[31], c->r[29], c->r[4], c->r[5], c->r[6], c->r[7], c->r[16], c->r[17], c->r[18], c->r[19], c->r[20], c->r[21], c->cop0[C0_SR], p->i_stat, p->i_mask, (unsigned long long)p->gpu.frame_count);
         }
         if (NR_UNLIKELY(p->gte.pgxp != NULL) && NR_PGXP_FOLLOWS(instr)) pgxp_cpu(p, instr);
         c->last_instr = instr;

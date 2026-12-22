@@ -42,17 +42,29 @@ if(NR_DLSS)
   message(STATUS "NVIDIA DLSS SDK: ${NR_DLSS_SDK_DIR} (renderer integration not implemented yet)")
 endif()
 
-# AMD FidelityFX CAS (preparation): reference code outside the repository,
-# like FSR 1.0. Accepts the FidelityFX-CAS repository (ffx-cas/ffx_cas.h) or
-# the FidelityFX SDK (sdk/include/FidelityFX/gpu/cas/ffx_cas.h).
-option(NR_CAS "Look for the AMD CAS reference code (outside the repository)" OFF)
-set(NR_CAS_SDK_DIR "" CACHE PATH "Folder of the AMD FidelityFX CAS code (FidelityFX-CAS or FidelityFX SDK)")
+# AMD FidelityFX CAS and FSR 1.0: the AMD reference code (MIT) stays outside
+# the repository. -DNR_CAS=ON -DNR_CAS_SDK_DIR=<FidelityFX-CAS checkout> and
+# -DNR_FSR=ON -DNR_FSR_SDK_DIR=<FidelityFX-FSR checkout> embed its headers
+# (ffx_a.h + ffx_cas.h / ffx_fsr1.h) as text in a file generated in the build
+# folder; the GPU renderers compile them at run time inside their own shader
+# code (src/render/ffx.h). The FidelityFX SDK 1.x is not accepted: it has a
+# different header set (ffx_core.h).
+set(NR_FFX_EMBED "")
+set(NR_FFX_LICENSES "")
+option(NR_CAS "Embed the AMD FidelityFX CAS reference code (outside the repository)" OFF)
+set(NR_CAS_SDK_DIR "" CACHE PATH "Folder of the AMD FidelityFX-CAS repository (contains ffx-cas/ffx_cas.h)")
 if(NR_CAS)
-  if(NOT EXISTS "${NR_CAS_SDK_DIR}/ffx-cas/ffx_cas.h" AND NOT EXISTS "${NR_CAS_SDK_DIR}/sdk/include/FidelityFX/gpu/cas/ffx_cas.h")
-    message(FATAL_ERROR "NR_CAS: set NR_CAS_SDK_DIR to the AMD FidelityFX-CAS repository or FidelityFX SDK (ffx_cas.h not found in '${NR_CAS_SDK_DIR}')")
+  if(NOT EXISTS "${NR_CAS_SDK_DIR}/ffx-cas/ffx_cas.h" OR NOT EXISTS "${NR_CAS_SDK_DIR}/ffx-cas/ffx_a.h")
+    message(FATAL_ERROR "NR_CAS: set NR_CAS_SDK_DIR to the AMD FidelityFX-CAS repository (ffx-cas/ffx_cas.h and ffx-cas/ffx_a.h not found in '${NR_CAS_SDK_DIR}')")
+  endif()
+  list(APPEND NR_FFX_EMBED nr_ffx_cas_a_h "${NR_CAS_SDK_DIR}/ffx-cas/ffx_a.h" nr_ffx_cas_h "${NR_CAS_SDK_DIR}/ffx-cas/ffx_cas.h")
+  file(GLOB _nr_lic "${NR_CAS_SDK_DIR}/[Ll][Ii][Cc][Ee][Nn][Ss][Ee].txt")
+  if(_nr_lic)
+    list(GET _nr_lic 0 _nr_lic)
+    list(APPEND NR_FFX_LICENSES "${_nr_lic}" "FidelityFX-CAS-LICENSE.txt")
   endif()
   add_compile_definitions(NR_CAS_SDK=1)
-  message(STATUS "AMD CAS code: ${NR_CAS_SDK_DIR} (renderer integration not implemented yet)")
+  message(STATUS "AMD CAS code: ${NR_CAS_SDK_DIR} (embedded)")
 endif()
 
 # AMD FidelityFX SDK for FSR 2/3/4 (preparation, outside the repository, like
@@ -72,23 +84,34 @@ if(NR_FFX)
   message(STATUS "AMD FidelityFX SDK: ${NR_FFX_SDK_DIR} (renderer integration not implemented yet)")
 endif()
 
-# AMD FSR 1.0 (preparation): the AMD reference code stays outside the
-# repository. -DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder> accepts the FidelityFX-FSR
-# repository (ffx-fsr/ffx_fsr1.h) or the FidelityFX SDK
-# (sdk/include/FidelityFX/gpu/fsr1/ffx_fsr1.h); the renderer integration is
-# not written yet, so FSR stays unavailable at run time either way.
-option(NR_FSR "Look for the AMD FSR 1.0 reference code (outside the repository)" OFF)
-set(NR_FSR_SDK_DIR "" CACHE PATH "Folder of the AMD FidelityFX FSR 1.0 code (FidelityFX-FSR or FidelityFX SDK)")
+# AMD FSR 1.0: see NR_CAS above (same rules, FidelityFX-FSR repository).
+option(NR_FSR "Embed the AMD FSR 1.0 reference code (outside the repository)" OFF)
+set(NR_FSR_SDK_DIR "" CACHE PATH "Folder of the AMD FidelityFX-FSR repository (contains ffx-fsr/ffx_fsr1.h)")
 if(NR_FSR)
-  if(EXISTS "${NR_FSR_SDK_DIR}/ffx-fsr/ffx_fsr1.h")
-    set(NR_FSR_INCLUDE "${NR_FSR_SDK_DIR}/ffx-fsr")
-  elseif(EXISTS "${NR_FSR_SDK_DIR}/sdk/include/FidelityFX/gpu/fsr1/ffx_fsr1.h")
-    set(NR_FSR_INCLUDE "${NR_FSR_SDK_DIR}/sdk/include/FidelityFX/gpu/fsr1")
-  else()
-    message(FATAL_ERROR "NR_FSR: set NR_FSR_SDK_DIR to the AMD FidelityFX-FSR repository or FidelityFX SDK (ffx_fsr1.h not found in '${NR_FSR_SDK_DIR}')")
+  if(NOT EXISTS "${NR_FSR_SDK_DIR}/ffx-fsr/ffx_fsr1.h" OR NOT EXISTS "${NR_FSR_SDK_DIR}/ffx-fsr/ffx_a.h")
+    message(FATAL_ERROR "NR_FSR: set NR_FSR_SDK_DIR to the AMD FidelityFX-FSR repository (ffx-fsr/ffx_fsr1.h and ffx-fsr/ffx_a.h not found in '${NR_FSR_SDK_DIR}')")
+  endif()
+  list(APPEND NR_FFX_EMBED nr_ffx_fsr_a_h "${NR_FSR_SDK_DIR}/ffx-fsr/ffx_a.h" nr_ffx_fsr1_h "${NR_FSR_SDK_DIR}/ffx-fsr/ffx_fsr1.h")
+  file(GLOB _nr_lic "${NR_FSR_SDK_DIR}/[Ll][Ii][Cc][Ee][Nn][Ss][Ee].txt")
+  if(_nr_lic)
+    list(GET _nr_lic 0 _nr_lic)
+    list(APPEND NR_FFX_LICENSES "${_nr_lic}" "FidelityFX-FSR-LICENSE.txt")
   endif()
   add_compile_definitions(NR_FSR_SDK=1)
-  message(STATUS "AMD FSR 1.0 code: ${NR_FSR_INCLUDE} (renderer integration not implemented yet)")
+  message(STATUS "AMD FSR 1.0 code: ${NR_FSR_SDK_DIR} (embedded)")
+endif()
+
+# Valve Steam Audio (Apache-2.0) as an optional backend of the spatial audio:
+# -DNR_STEAMAUDIO=ON -DNR_STEAMAUDIO_SDK_DIR=<steamaudio folder of the SDK zip>
+# compiles the backend against the SDK's headers (outside the repository);
+# phonon.dll / libphonon.so is loaded at run time from the program's folder.
+option(NR_STEAMAUDIO "Build the Steam Audio backend of the spatial audio (SDK outside the repository)" OFF)
+set(NR_STEAMAUDIO_SDK_DIR "" CACHE PATH "Folder of the Steam Audio SDK (contains include/phonon.h)")
+if(NR_STEAMAUDIO)
+  if(NOT EXISTS "${NR_STEAMAUDIO_SDK_DIR}/include/phonon.h")
+    message(FATAL_ERROR "NR_STEAMAUDIO: set NR_STEAMAUDIO_SDK_DIR to the Steam Audio SDK folder (include/phonon.h not found in '${NR_STEAMAUDIO_SDK_DIR}')")
+  endif()
+  message(STATUS "Steam Audio SDK: ${NR_STEAMAUDIO_SDK_DIR} (loaded at run time)")
 endif()
 
 # AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)
@@ -113,16 +136,38 @@ if(WIN32)
 endif()
 
 set(NR_CORE_SOURCES
-  src/common/common.c src/common/image.c src/common/config.c
-  src/disc/disc.c src/disc/gameid.c src/disc/manifest_slus01068.c
+  src/common/common.c src/common/image.c src/common/config.c src/common/inflate.c
+  src/disc/disc.c src/disc/chd.c src/disc/chd_lzma.c src/disc/chd_flac.c src/disc/gameid.c src/disc/manifest_slus01068.c
   src/psx/psx.c src/psx/cpu.c src/psx/pgxp_cpu.c src/psx/bus.c src/psx/gte.c src/psx/dma.c src/psx/timers.c
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
-  src/formats/ctrl.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/native/native.c src/native/pace.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
-  src/render/rlist.c src/render/gfx.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
-  src/disc/discsel.c src/common/thread.c src/mods/mods.c
+  src/formats/ctrl.c src/formats/eares.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
+  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/native/native.c src/native/pace.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
+  src/render/rlist.c src/render/gfx.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/gpu_replay.c
+  src/disc/discsel.c src/common/thread.c src/mods/mods.c src/mods/assets.c
+  src/audio/rtscene.c src/audio/spatial.c src/audio/steamaudio.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
+
+# AMD headers selected by NR_CAS / NR_FSR, embedded as byte arrays (never
+# copied into the source tree). The file is rewritten only when it changes.
+if(NR_FFX_EMBED)
+  set(_nr_ffx_c "/* Generated by CMake from the AMD FidelityFX reference code (MIT licence,\n * outside the repository). Do not edit or commit. */\n#include \"${CMAKE_SOURCE_DIR}/src/render/ffx.h\"\n")
+  list(LENGTH NR_FFX_EMBED _nr_n)
+  math(EXPR _nr_last "${_nr_n} - 1")
+  foreach(_nr_i RANGE 0 ${_nr_last} 2)
+    math(EXPR _nr_j "${_nr_i} + 1")
+    list(GET NR_FFX_EMBED ${_nr_i} _nr_name)
+    list(GET NR_FFX_EMBED ${_nr_j} _nr_file)
+    file(READ "${_nr_file}" _nr_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _nr_hex "${_nr_hex}")
+    string(REGEX REPLACE "((0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],))" "\\1\n" _nr_hex "${_nr_hex}")
+    string(APPEND _nr_ffx_c "const unsigned char ${_nr_name}[] = {\n${_nr_hex}0x00};\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_nr_file}")
+  endforeach()
+  file(WRITE "${CMAKE_BINARY_DIR}/generated/nr_ffx_src.c.tmp" "${_nr_ffx_c}")
+  configure_file("${CMAKE_BINARY_DIR}/generated/nr_ffx_src.c.tmp" "${CMAKE_BINARY_DIR}/generated/nr_ffx_src.c" COPYONLY)
+  list(APPEND NR_CORE_SOURCES "${CMAKE_BINARY_DIR}/generated/nr_ffx_src.c")
+endif()
 
 # Where crash and error reports tell the user to report problems: the issues
 # page of the `origin` remote of this checkout (a fork reports to itself),
@@ -214,7 +259,18 @@ else()
   target_link_libraries(nrcore PUBLIC Threads::Threads m)
 endif()
 
+if(NR_STEAMAUDIO)
+  set_source_files_properties(src/audio/steamaudio.c PROPERTIES INCLUDE_DIRECTORIES "${NR_STEAMAUDIO_SDK_DIR}/include" COMPILE_DEFINITIONS NR_STEAMAUDIO=1)
+  if(NOT WIN32)
+    target_link_libraries(nrcore PUBLIC ${CMAKE_DL_LIBS})
+  endif()
+endif()
 add_executable(nrengine_headless src/app/main_headless.c)
+# development convenience: the SDK's library next to the programs (never committed or packaged by this rule)
+if(NR_STEAMAUDIO AND WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${NR_STEAMAUDIO_SDK_DIR}/lib/windows-x64/phonon.dll")
+  add_custom_command(TARGET nrengine_headless POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                     "${NR_STEAMAUDIO_SDK_DIR}/lib/windows-x64/phonon.dll" "$<TARGET_FILE_DIR:nrengine_headless>")
+endif()
 target_link_libraries(nrengine_headless nrcore)
 if(WIN32)
   enable_language(RC)
@@ -333,6 +389,16 @@ if(NR_BUILD_TESTS)
   add_executable(nr_render_security tests/test_render_security.c)
   target_link_libraries(nr_render_security nrcore)
   add_test(NAME render_security COMMAND nr_render_security)
+  add_executable(nr_audio3d_tests tests/test_audio3d.c)
+  target_link_libraries(nr_audio3d_tests nrcore)
+  add_test(NAME audio3d COMMAND nr_audio3d_tests)
+  add_executable(nr_asset_tests tests/test_assets.c)
+  target_link_libraries(nr_asset_tests nrcore)
+  add_test(NAME assets COMMAND nr_asset_tests)
+  add_executable(nr_chd_tests tests/test_chd.c)
+  target_link_libraries(nr_chd_tests nrcore)
+  target_compile_definitions(nr_chd_tests PRIVATE NR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+  add_test(NAME chd COMMAND nr_chd_tests)
   add_executable(nr_regressions tests/test_regressions.c)
   target_link_libraries(nr_regressions nrcore)
   add_test(NAME regressions COMMAND nr_regressions)
@@ -384,6 +450,17 @@ if(UNIX AND NOT APPLE AND NOT NR_RACE_AOT_MAP)
   install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME copyright)
   install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES CHANGELOG.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+  # licences of the AMD code embedded with NR_CAS / NR_FSR
+  list(LENGTH NR_FFX_LICENSES _nr_n)
+  if(_nr_n GREATER 0)
+    math(EXPR _nr_last "${_nr_n} - 1")
+    foreach(_nr_i RANGE 0 ${_nr_last} 2)
+      math(EXPR _nr_j "${_nr_i} + 1")
+      list(GET NR_FFX_LICENSES ${_nr_i} _nr_file)
+      list(GET NR_FFX_LICENSES ${_nr_j} _nr_name)
+      install(FILES "${_nr_file}" DESTINATION ${CMAKE_INSTALL_DOCDIR} RENAME "${_nr_name}")
+    endforeach()
+  endif()
   install(FILES packaging/linux/nrengine.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES packaging/icons/nrlauncher.svg packaging/icons/nrengine_headless.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
   install(FILES packaging/linux/nrengine.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

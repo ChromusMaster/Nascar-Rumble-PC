@@ -26,9 +26,11 @@
 verify = 0
 
 [mods]
-; Other folders of mods/ (comma separated). Prepared infrastructure;
-; car/track formats are not documented yet.
-; load = Cars/my-paint
+; Other folders of mods/ (comma separated): asset packs (textures, sounds,
+; music), cheats, file replacements - see docs/MODS.md
+; load = Packs/my-pack, Cheats/endless-race
+; write the textures and sounds the game uses to a folder (to make a pack)
+; dump_assets = dump
 
 [memcard]
 ; Memory card images (128 KB, raw .mcd/.mcr format).
@@ -60,8 +62,11 @@ true_color = 0
 dithering = 1
 ; 0 none (console) | 1 bilinear on 3D | 2 bilinear on everything
 texture_filter = 0
-; integer | nearest | bilinear | sharp
+; integer | nearest | bilinear | sharp | fsr1 (AMD FSR 1.0: OpenGL or Direct3D
+; 10/11/12, builds made with -DNR_FSR=ON; bilinear when it does not apply)
 scaling = bilinear
+; FSR 1.0 sharpening (RCAS): 0 sharpest .. 2 softest
+fsr1_sharpness = 0.20
 ; 4:3 | stretch | 16:9
 aspect = 4:3
 ; off | crt | scanlines | vignette | colorgrade | grain | sharpen | cinematic
@@ -73,9 +78,33 @@ brightness = 0.00
 contrast = 1.00
 saturation = 1.00
 gamma = 1.00
+; AMD FidelityFX CAS on the final picture (GPU renderers, builds made with
+; -DNR_CAS=ON; not with fsr1): 1 = on, strength 0..1
+cas = 0
+cas_sharpness = 0.50
 ; experimental
 pgxp = 0
 widescreen = 0
+
+[audio]
+; 3D sound, ray tracing and output quality (docs/AUDIO.md). With every key
+; at its default the console's stereo output is played as before.
+; spatial = off | speakers | headphones
+spatial = off
+; raytracing = off | occlusion | full   (occlusion, echoes and reverb)
+raytracing = off
+; engine = own | steam   (Steam Audio needs a build with NR_STEAMAUDIO and phonon.dll)
+engine = own
+; output_rate = 44100 | 48000 | 96000
+output_rate = 44100
+; channels = stereo | 5.1 | 7.1   (headphones are always stereo)
+channels = stereo
+upmix = 0
+; interpolation = gaussian (console) | cubic
+interpolation = gaussian
+; levels in percent: the console's reverb and the ray-traced reverb
+game_reverb = 100
+reverb = 100
 
 [input]
 ; Player 1 keys: SDL2 key names (https://wiki.libsdl.org/SDL2/SDL_Scancode).

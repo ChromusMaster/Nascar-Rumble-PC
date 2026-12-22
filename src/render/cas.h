@@ -1,5 +1,4 @@
-/* AMD FidelityFX CAS (Contrast Adaptive Sharpening) on the final picture
- * (preparation).
+/* AMD FidelityFX CAS (Contrast Adaptive Sharpening) on the final picture.
  *
  * CAS sharpens each pixel by an amount that depends on the local contrast, so
  * flat areas and strong edges are not over-sharpened. It runs on any GPU and
@@ -8,10 +7,11 @@
  *
  * Renderers: OpenGL and Direct3D 9/10/11/12 ("auto" selects one of them); not
  * the software renderer. It is not applied together with FSR 1.0, whose RCAS
- * pass already sharpens. No renderer runs CAS yet
- * (nr_cas_backend_available() is false): the setting is saved, logged and
- * ignored. The AMD reference code (ffx_cas.h + ffx_a.h, MIT) stays outside the
- * repository: -DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>. */
+ * pass already sharpens. The AMD reference code (ffx_cas.h + ffx_a.h, MIT)
+ * stays outside the repository and is embedded by builds configured with
+ * -DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>; other builds log the setting and
+ * ignore it (nr_cas_backend_available() is false). The passes are described
+ * in ffx.h. */
 #ifndef NR_CAS_H
 #define NR_CAS_H
 

@@ -3,7 +3,9 @@
  * Rasterises the render command list into a high-resolution VRAM render
  * target (internal resolution x supersampling), resolves the displayed area
  * with a box filter (the anti-aliasing step) and presents it with the
- * scaling filters / effects / colour grading of the present shader.
+ * scaling filters / effects / colour grading of the present shader; AMD FSR
+ * 1.0 or CAS run around the present pass when the build includes them
+ * (render/ffx.h).
  * Direct3D is loaded at run time, so the executable also starts on systems
  * without it (the frontend then falls back to another renderer). */
 #define COBJMACROS
@@ -16,6 +18,10 @@
 #include <string.h>
 
 #include "../video.h"
+#include "../../render/cas.h"
+#include "../../render/ffx.h"
+#include "../../render/fsr1.h"
+#include "../../render/texrep.h"
 #include "d3d_common.h"
 #include "d3d_shaders.h"
 
@@ -40,6 +46,8 @@ typedef struct {
     D3D_FEATURE_LEVEL fl;
     ID3D11VertexShader *vs;
     ID3D11PixelShader *ps_prim, *ps_upload, *ps_copy, *ps_fill, *ps_resolve, *ps_present, *ps_overlay;
+    ID3D11PixelShader *ps_cas, *ps_easu, *ps_rcas;   /* AMD passes, built when first enabled */
+    bool cas_tried, fsr_tried;
     ID3D11InputLayout *layout;
     ID3D11Buffer *vb, *cb;
     UINT vb_size, vb_pos;
@@ -48,6 +56,9 @@ typedef struct {
     ID3D11SamplerState *smp;
     rt_tex vram, vread, internal;
     rt_tex upload, picture, overlay;   /* no rtv */
+    rt_tex ffx_a, ffx_b;               /* output-size targets of the AMD passes */
+    rt_tex atlas;                      /* texture replacements (render/texrep.h), t1 */
+    int atlas_n;
     int sx, sy, S, ax, ay;
     nr_gfx_settings s;
     nr_gcb cbd;
@@ -207,15 +218,62 @@ static void op_refresh(void *ctx, int x0, int y0, int x1, int y1)
 
 /* ------------------------------------------------------------ setup */
 
-static bool make_ps(d11 *d, const char *entry, const char *target, ID3D11PixelShader **ps, char *err, size_t n)
+static bool make_ps_src(d11 *d, const char *src, const char *entry, const char *target, ID3D11PixelShader **ps, char *err, size_t n)
 {
-    void *blob = nr_d3d_compile(k_hlsl_sm4, entry, target, err, n);
+    void *blob = nr_d3d_compile(src, entry, target, err, n);
     HRESULT hr;
     if (!blob) return false;
     hr = ID3D11Device_CreatePixelShader(d->dev, nr_d3d_blob_ptr(blob), nr_d3d_blob_size(blob), NULL, ps);
     nr_d3d_blob_release(blob);
     if (FAILED(hr)) { snprintf(err, n, "CreatePixelShader(%s) failed (0x%08lX)", entry, (unsigned long)hr); return false; }
     return true;
+}
+
+static bool make_ps(d11 *d, const char *entry, const char *target, ID3D11PixelShader **ps, char *err, size_t n)
+{
+    return make_ps_src(d, k_hlsl_sm4, entry, target, ps, err, n);
+}
+
+/* AMD pass: k_hlsl_sm4 + the AMD headers a and h around the glue, then the
+ * entry points (see d3d_shaders.h) */
+static bool make_ffx_ps(d11 *d, const char *glue, nr_ffx_src a, nr_ffx_src h, const char *main_src, const char *entry,
+                        ID3D11PixelShader **ps, char *err, size_t n)
+{
+    const char *parts[6];
+    char *src;
+    bool ok;
+    parts[0] = k_hlsl_sm4; parts[1] = k_hlsl_ffx_defs; parts[2] = nr_ffx_source(a);
+    parts[3] = glue; parts[4] = nr_ffx_source(h); parts[5] = main_src;
+    src = nr_ffx_join(parts, 6);
+    if (!src) { snprintf(err, n, "the AMD code is not in this build"); return false; }
+    ok = make_ps_src(d, src, entry, "ps_4_0", ps, err, n);
+    free(src);
+    return ok;
+}
+
+/* builds the AMD passes the settings need (once; a failure is logged and
+ * the frame falls back to the scaling filter / no sharpening) */
+static void ffx_prepare(d11 *d, const nr_gfx_settings *s)
+{
+    char err[700];
+    if (s->cas && nr_cas_backend_available() && !d->cas_tried) {
+        d->cas_tried = true;
+        if (make_ffx_ps(d, k_hlsl_cas_glue, NR_FFX_CAS_A, NR_FFX_CAS_H, k_hlsl_cas_main, "ps_cas", &d->ps_cas, err, sizeof(err)))
+            NR_INFO("video", "AMD FidelityFX CAS ready (d3d11)");
+        else
+            NR_WARN("video", "CAS not used: %s", err);
+    }
+    if (s->fsr1 && nr_fsr1_backend_available() && !d->fsr_tried) {
+        d->fsr_tried = true;
+        if (make_ffx_ps(d, k_hlsl_fsr_glue, NR_FFX_FSR_A, NR_FFX_FSR1_H, k_hlsl_fsr_main, "ps_easu", &d->ps_easu, err, sizeof(err)) &&
+            make_ffx_ps(d, k_hlsl_fsr_glue, NR_FFX_FSR_A, NR_FFX_FSR1_H, k_hlsl_fsr_main, "ps_rcas", &d->ps_rcas, err, sizeof(err))) {
+            NR_INFO("video", "AMD FSR 1.0 ready (d3d11)");
+        } else {
+            if (d->ps_easu) { ID3D11PixelShader_Release(d->ps_easu); d->ps_easu = NULL; }
+            if (d->ps_rcas) { ID3D11PixelShader_Release(d->ps_rcas); d->ps_rcas = NULL; }
+            NR_WARN("video", "FSR 1.0 not used (the scaling filter is used instead): %s", err);
+        }
+    }
 }
 
 static ID3D11BlendState *blend(d11 *d, BOOL on, D3D11_BLEND src, D3D11_BLEND dst, D3D11_BLEND_OP op, D3D11_BLEND srca, D3D11_BLEND dsta)
@@ -378,6 +436,7 @@ static bool d11_configure(nr_vbackend *b, const nr_gfx_settings *s)
     d->cbd.vram[2] = (float)d->sx; d->cbd.vram[3] = (float)d->sy;
     d->cbd.pass[1] = s->true_color ? 1.0f : 0.0f;
     d->cbd.pass[2] = s->dithering ? 1.0f : 0.0f;
+    ffx_prepare(d, s);
     return true;
 }
 
@@ -388,9 +447,26 @@ static void d11_sync(nr_vbackend *b, const u16 *vram)
     nr_gpu_sync(&d->rp, vram, &d->ops);
 }
 
+/* new texture replacements go to the atlas (slot t1) */
+static void atlas_update(d11 *d)
+{
+    int n = nr_texrep_placed();
+    if (n <= d->atlas_n) return;
+    if (!d->atlas.tex && !rt_make(d, &d->atlas, NR_TEXREP_ATLAS, NR_TEXREP_ATLAS, false)) { d->atlas_n = n; return; }
+    for (; d->atlas_n < n; d->atlas_n++) {
+        nr_texrep_image im;
+        D3D11_BOX box;
+        if (!nr_texrep_image_get(d->atlas_n + 1, &im)) continue;
+        box.left = (UINT)im.ax; box.top = (UINT)im.ay; box.front = 0; box.right = (UINT)(im.ax + im.w); box.bottom = (UINT)(im.ay + im.h); box.back = 1;
+        ID3D11DeviceContext_UpdateSubresource(d->ctx, (ID3D11Resource *)d->atlas.tex, 0, &box, im.rgba, (UINT)im.w * 4, 0);
+    }
+    ID3D11DeviceContext_PSSetShaderResources(d->ctx, 1, 1, &d->atlas.srv);
+}
+
 static void d11_execute(nr_vbackend *b, const nr_rlist *l)
 {
     d11 *d = (d11 *)b->impl;
+    atlas_update(d);
     set_target(d, d->vram.rtv, d->vram.w, d->vram.h);
     nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
 }
@@ -435,6 +511,16 @@ static void capture(nr_vbackend *b, d11 *d)
     ID3D11DeviceContext_Unmap(d->ctx, (ID3D11Resource *)d->staging, 0);
 }
 
+/* one AMD pass (EASU or RCAS) from a sw x sh picture into dst */
+static void ffx_pass(d11 *d, ID3D11PixelShader *ps, ID3D11ShaderResourceView *src, int sw, int sh, rt_tex *dst, float sharpness)
+{
+    set_target(d, dst->rtv, dst->w, dst->h);
+    d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)dst->w; d->cbd.psize[3] = (float)dst->h;
+    d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+    d->cbd.color[0] = sharpness;
+    quad_draw(d, ps, src, 0, 0, dst->w, dst->h);
+}
+
 static void d11_present(nr_vbackend *b, const nr_vpresent *p)
 {
     d11 *d = (d11 *)b->impl;
@@ -456,16 +542,43 @@ static void d11_present(nr_vbackend *b, const nr_vpresent *p)
     } else if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
         if (upload_rgba(d, &d->picture, p->picture, p->pic_w, p->pic_h)) { src = d->picture.srv; sw = p->pic_w; sh = p->pic_h; }
     }
-    set_target(d, d->bb_rtv, d->bb_w, d->bb_h);
-    ID3D11DeviceContext_ClearRenderTargetView(d->ctx, d->bb_rtv, black);
     if (src) {
+        nr_ffx_plan fx;
+        int scaling = (int)d->s.scaling, native_h = p->native_h > 0 ? p->native_h : sh;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
+        fx = nr_ffx_plan_frame(&d->s, d->ps_easu && d->ps_rcas, d->ps_cas != NULL, sw, sh, w, h);
+        if (fx.fsr1 && rt_make(d, &d->ffx_a, w, h, true) && rt_make(d, &d->ffx_b, w, h, true)) {
+            /* FSR 1.0 enlarges to the output size; present then maps 1:1 */
+            ffx_pass(d, d->ps_easu, src, sw, sh, &d->ffx_a, 0.0f);
+            ffx_pass(d, d->ps_rcas, d->ffx_a.srv, w, h, &d->ffx_b, d->s.fsr1_sharpness);
+            src = d->ffx_b.srv; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+        }
+        if (fx.cas && !rt_make(d, &d->ffx_a, w, h, true)) fx.cas = false;
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
-        d->cbd.pfx[0] = (float)(p->native_h > 0 ? p->native_h : sh);
+        d->cbd.pfx[0] = (float)native_h;
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
         d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
-        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)d->s.scaling; d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-        quad_draw(d, d->ps_present, src, x, y, x + w, y + h);
+        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)scaling;
+        if (fx.cas) {
+            /* CAS sharpens the finished picture: present off screen first */
+            set_target(d, d->ffx_a.rtv, w, h);
+            d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+            quad_draw(d, d->ps_present, src, 0, 0, w, h);
+        }
+        set_target(d, d->bb_rtv, d->bb_w, d->bb_h);
+        ID3D11DeviceContext_ClearRenderTargetView(d->ctx, d->bb_rtv, black);
+        if (fx.cas) {
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            quad_draw(d, d->ps_cas, d->ffx_a.srv, x, y, x + w, y + h);
+        } else {
+            d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
+            quad_draw(d, d->ps_present, src, x, y, x + w, y + h);
+        }
+    } else {
+        set_target(d, d->bb_rtv, d->bb_w, d->bb_h);
+        ID3D11DeviceContext_ClearRenderTargetView(d->ctx, d->bb_rtv, black);
     }
     if (p->overlay && p->overlay->px && upload_rgba(d, &d->overlay, p->overlay->px, p->overlay->w, p->overlay->h)) {
         nr_gvtx q[6];
@@ -489,11 +602,13 @@ static void d11_shutdown(nr_vbackend *b)
     if (!d) return;
     if (d->ctx) ID3D11DeviceContext_ClearState(d->ctx);
     rt_free(&d->vram); rt_free(&d->vread); rt_free(&d->internal); rt_free(&d->upload); rt_free(&d->picture); rt_free(&d->overlay);
+    rt_free(&d->ffx_a); rt_free(&d->ffx_b); rt_free(&d->atlas);
     if (d->staging) ID3D11Texture2D_Release(d->staging);
 #define REL(x, T) if (x) T##_Release(x)
     REL(d->ps_prim, ID3D11PixelShader); REL(d->ps_upload, ID3D11PixelShader); REL(d->ps_copy, ID3D11PixelShader);
     REL(d->ps_fill, ID3D11PixelShader); REL(d->ps_resolve, ID3D11PixelShader); REL(d->ps_present, ID3D11PixelShader);
     REL(d->ps_overlay, ID3D11PixelShader); REL(d->vs, ID3D11VertexShader); REL(d->layout, ID3D11InputLayout);
+    REL(d->ps_cas, ID3D11PixelShader); REL(d->ps_easu, ID3D11PixelShader); REL(d->ps_rcas, ID3D11PixelShader);
     REL(d->vb, ID3D11Buffer); REL(d->cb, ID3D11Buffer);
     for (i = 0; i < 4; i++) REL(d->bs_semi[i], ID3D11BlendState);
     REL(d->bs_opaque, ID3D11BlendState); REL(d->bs_alpha, ID3D11BlendState); REL(d->rs, ID3D11RasterizerState);

@@ -6,8 +6,9 @@
  * (internal resolution x supersampling) with the GLSL port of the HLSL
  * shaders, the displayed area is resolved with a box filter (the
  * anti-aliasing step) and presented with the scaling filters, effects and
- * colour grading. GL entry points are resolved through SDL_GL_GetProcAddress,
- * so no GL loader library is needed. */
+ * colour grading; AMD FSR 1.0 or CAS run around the present pass when the
+ * build includes them (render/ffx.h). GL entry points are resolved through
+ * SDL_GL_GetProcAddress, so no GL loader library is needed. */
 #include "../nr_sdl.h"
 #ifdef NR_SDL3
 #include <SDL3/SDL_opengl.h>
@@ -20,7 +21,16 @@
 
 #include "../video.h"
 #include "../../render/gpu_replay.h"
+#include "../../render/cas.h"
+#include "../../render/ffx.h"
+#include "../../render/fsr1.h"
+#include "../../render/texrep.h"
 #include "../gl_shaders.h"
+
+#ifndef GL_MAJOR_VERSION
+#define GL_MAJOR_VERSION 0x821B
+#define GL_MINOR_VERSION 0x821C
+#endif
 
 /* GL 2.0+ entry points (GL 1.1 ones come from the system GL header/library
  * on every platform, but are also resolved here for uniformity). */
@@ -80,7 +90,8 @@ typedef struct {
     int w, h;
 } gtex;
 
-enum { GP_PRIM, GP_UPLOAD, GP_COPY, GP_FILL, GP_RESOLVE, GP_PRESENT, GP_OVERLAY, GP_COUNT };
+/* GP_CAS.. are the AMD passes, built only when their setting is on */
+enum { GP_PRIM, GP_UPLOAD, GP_COPY, GP_FILL, GP_RESOLVE, GP_PRESENT, GP_OVERLAY, GP_BASE, GP_CAS = GP_BASE, GP_EASU, GP_RCAS, GP_COUNT };
 
 typedef struct {
     SDL_Window *win;
@@ -90,9 +101,14 @@ typedef struct {
     GLint uloc[GP_COUNT], tloc[GP_COUNT];
     GLuint vao, vbo;
     gtex vram, vread, internal, upload, picture, overlay;
+    gtex ffx_a, ffx_b;            /* output-size targets of the AMD passes */
+    gtex atlas;                   /* texture replacements (render/texrep.h), unit 1 */
+    int atlas_n;                  /* pictures uploaded to it */
     int sx, sy, S, ax, ay;
     int win_w, win_h;
     int max_tex;
+    bool glsl420;                 /* the context accepts #version 420 */
+    bool cas_tried, fsr_tried;    /* AMD programs built once, when first enabled */
     nr_gfx_settings s;
     nr_gcb cbd;
     int cur_prog;
@@ -303,21 +319,12 @@ static GLuint compile(glb *d, GLenum type, const char *a, const char *b, char *e
     return s;
 }
 
-static bool make_program(glb *d, int idx, const char *entry, char *err, size_t n)
+/* links k_glsl_vs with the fragment source fsrc into prog[idx] */
+static bool link_program(glb *d, int idx, const char *fsrc, const char *entry, char *err, size_t n)
 {
-    char tail[96];
     GLuint vs, fs, p;
     GLint ok = 0;
-    snprintf(tail, sizeof(tail), "void main() { o_col = %s(); }\n", entry);
-    {
-        size_t l1 = strlen(k_glsl_fs_common), l2 = strlen(tail);
-        char *full = (char *)malloc(l1 + l2 + 1);
-        if (!full) return false;
-        memcpy(full, k_glsl_fs_common, l1);
-        memcpy(full + l1, tail, l2 + 1);
-        fs = compile(d, GL_FRAGMENT_SHADER, full, NULL, err, n);
-        free(full);
-    }
+    fs = compile(d, GL_FRAGMENT_SHADER, fsrc, NULL, err, n);
     if (!fs) return false;
     vs = compile(d, GL_VERTEX_SHADER, k_glsl_vs, NULL, err, n);
     if (!vs) { GL.DeleteShader(fs); return false; }
@@ -340,7 +347,83 @@ static bool make_program(glb *d, int idx, const char *entry, char *err, size_t n
     d->tloc[idx] = GL.GetUniformLocation(p, "t0");
     GL.UseProgram(p);
     if (d->tloc[idx] >= 0) GL.Uniform1i(d->tloc[idx], 0);
+    {
+        GLint l1 = GL.GetUniformLocation(p, "t1");
+        if (l1 >= 0) GL.Uniform1i(l1, 1);
+    }
+    d->cur_prog = -1;   /* use() binds again */
     return true;
+}
+
+static bool make_program(glb *d, int idx, const char *entry, char *err, size_t n)
+{
+    char tail[96];
+    const char *parts[2];
+    char *full;
+    bool ok;
+    snprintf(tail, sizeof(tail), "void main() { o_col = %s(); }\n", entry);
+    parts[0] = k_glsl_fs_common; parts[1] = tail;
+    full = nr_ffx_join(parts, 2);
+    if (!full) { snprintf(err, n, "out of memory"); return false; }
+    ok = link_program(d, idx, full, entry, err, n);
+    free(full);
+    return ok;
+}
+
+/* AMD pass: k_glsl_fs_common under the FFX #version header, the AMD headers
+ * a and h around the glue, then the entry (see gl_shaders.h) */
+static bool make_ffx_program(glb *d, int idx, const char *glue, nr_ffx_src a, nr_ffx_src h, const char *main_src, const char *name,
+                             char *err, size_t n)
+{
+    const size_t vl = sizeof(NR_GLSL_VERSION_LINE) - 1;
+    const char *parts[7];
+    char *src;
+    bool ok;
+    if (strncmp(k_glsl_fs_common, NR_GLSL_VERSION_LINE, vl) != 0) { snprintf(err, n, "unexpected GLSL header"); return false; }
+    parts[0] = d->glsl420 ? k_glsl_ffx_v420 : k_glsl_ffx_v330;
+    parts[1] = k_glsl_fs_common + vl;
+    parts[2] = k_glsl_ffx_defs;
+    parts[3] = nr_ffx_source(a);
+    parts[4] = glue;
+    parts[5] = nr_ffx_source(h);
+    parts[6] = main_src;
+    src = nr_ffx_join(parts, 7);
+    if (!src) { snprintf(err, n, "the AMD code is not in this build"); return false; }
+    ok = link_program(d, idx, src, name, err, n);
+    free(src);
+    return ok;
+}
+
+static void drop_program(glb *d, int idx)
+{
+    if (d->prog[idx]) GL.DeleteProgram(d->prog[idx]);
+    d->prog[idx] = 0;
+    d->cur_prog = -1;
+}
+
+/* builds the AMD programs the settings need (once; a failure is logged and
+ * the frame falls back to the scaling filter / no sharpening) */
+static void ffx_prepare(glb *d, const nr_gfx_settings *s)
+{
+    char err[700];
+    if (s->cas && nr_cas_backend_available() && !d->cas_tried) {
+        d->cas_tried = true;
+        if (make_ffx_program(d, GP_CAS, k_glsl_cas_glue, NR_FFX_CAS_A, NR_FFX_CAS_H, k_glsl_cas_main, "ps_cas", err, sizeof(err)))
+            NR_INFO("video", "AMD FidelityFX CAS ready (OpenGL, GLSL %s)", d->glsl420 ? "4.20" : "3.30 + extensions");
+        else
+            NR_WARN("video", "CAS not used: %s", err);
+    }
+    if (s->fsr1 && nr_fsr1_backend_available() && !d->fsr_tried) {
+        d->fsr_tried = true;
+        if (make_ffx_program(d, GP_EASU, k_glsl_fsr_glue, NR_FFX_FSR_A, NR_FFX_FSR1_H, k_glsl_easu_main, "ps_easu", err, sizeof(err)) &&
+            make_ffx_program(d, GP_RCAS, k_glsl_fsr_glue, NR_FFX_FSR_A, NR_FFX_FSR1_H, k_glsl_rcas_main, "ps_rcas", err, sizeof(err))) {
+            NR_INFO("video", "AMD FSR 1.0 ready (OpenGL, GLSL %s)", d->glsl420 ? "4.20" : "3.30 + extensions");
+        } else {
+            drop_program(d, GP_EASU);
+            drop_program(d, GP_RCAS);
+            NR_WARN("video", "FSR 1.0 not used (the scaling filter is used instead): %s", err);
+        }
+    }
 }
 
 static bool gl_configure(nr_vbackend *b, const nr_gfx_settings *s);
@@ -350,7 +433,7 @@ static bool gl_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char
     nr_gfx_settings fit;
     glb *d;
     int i;
-    static const char *const entries[GP_COUNT] = { "ps_prim", "ps_upload", "ps_copy", "ps_fill", "ps_resolve", "ps_present", "ps_overlay" };
+    static const char *const entries[GP_BASE] = { "ps_prim", "ps_upload", "ps_copy", "ps_fill", "ps_resolve", "ps_present", "ps_overlay" };
     if (!window) { snprintf(err, n, "no window"); return false; }
     d = (glb *)calloc(1, sizeof(glb));
     if (!d) return false;
@@ -367,7 +450,13 @@ static bool gl_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char
     NR_GL_FUNCS(LOAD)
     NR_GL11_FUNCS(LOAD)
 #undef LOAD
-    for (i = 0; i < GP_COUNT; i++) if (!make_program(d, i, entries[i], err, n)) return false;
+    {
+        GLint major = 0, minor = 0;
+        GL.GetIntegerv(GL_MAJOR_VERSION, &major);
+        GL.GetIntegerv(GL_MINOR_VERSION, &minor);
+        d->glsl420 = major > 4 || (major == 4 && minor >= 2);
+    }
+    for (i = 0; i < GP_BASE; i++) if (!make_program(d, i, entries[i], err, n)) return false;
     GL.GenVertexArrays(1, &d->vao);
     GL.BindVertexArray(d->vao);
     GL.GenBuffers(1, &d->vbo);
@@ -414,6 +503,7 @@ static bool gl_configure(nr_vbackend *b, const nr_gfx_settings *s)
     d->cbd.pass[1] = s->true_color ? 1.0f : 0.0f;
     d->cbd.pass[2] = s->dithering ? 1.0f : 0.0f;
     SDL_GL_SetSwapInterval(s->vsync ? 1 : 0);
+    ffx_prepare(d, s);
     return true;
 }
 
@@ -424,9 +514,28 @@ static void gl_sync(nr_vbackend *b, const u16 *vram)
     nr_gpu_sync(&d->rp, vram, &d->ops);
 }
 
+/* new texture replacements go to the atlas (texture unit 1) */
+static void atlas_update(glb *d)
+{
+    int n = nr_texrep_placed();
+    if (n <= d->atlas_n) return;
+    if (!d->atlas.tex && !t_make(d, &d->atlas, NR_TEXREP_ATLAS, NR_TEXREP_ATLAS, false)) { d->atlas_n = n; return; }
+    GL.BindTexture(GL_TEXTURE_2D, d->atlas.tex);
+    GL.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    GL.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    for (; d->atlas_n < n; d->atlas_n++) {
+        nr_texrep_image im;
+        if (nr_texrep_image_get(d->atlas_n + 1, &im)) GL.TexSubImage2D(GL_TEXTURE_2D, 0, im.ax, im.ay, im.w, im.h, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba);
+    }
+    GL.ActiveTexture(GL_TEXTURE1);
+    GL.BindTexture(GL_TEXTURE_2D, d->atlas.tex);
+    GL.ActiveTexture(GL_TEXTURE0);
+}
+
 static void gl_execute(nr_vbackend *b, const nr_rlist *l)
 {
     glb *d = (glb *)b->impl;
+    atlas_update(d);
     set_target(d, &d->vram);
     nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
 }
@@ -463,6 +572,16 @@ static void capture(nr_vbackend *b, glb *d)
     b->cap_w = w; b->cap_h = h;
 }
 
+/* one AMD pass (EASU or RCAS) from a sw x sh picture into dst */
+static void ffx_pass(glb *d, int prog, GLuint src, int sw, int sh, gtex *dst, float sharpness)
+{
+    set_target(d, dst);
+    d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)dst->w; d->cbd.psize[3] = (float)dst->h;
+    d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+    d->cbd.color[0] = sharpness;
+    quad_draw(d, prog, src, 0, 0, dst->w, dst->h);
+}
+
 static void gl_present(nr_vbackend *b, const nr_vpresent *p)
 {
     glb *d = (glb *)b->impl;
@@ -482,18 +601,47 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
     } else if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
         if (upload_rgba(d, &d->picture, p->picture, p->pic_w, p->pic_h)) { src = d->picture.tex; sw = p->pic_w; sh = p->pic_h; }
     }
-    set_target(d, NULL);
-    GL.Disable(GL_SCISSOR_TEST);
-    GL.ClearColor(0, 0, 0, 1);
-    GL.Clear(GL_COLOR_BUFFER_BIT);
     if (src) {
+        nr_ffx_plan fx;
+        int scaling = (int)d->s.scaling, native_h = p->native_h > 0 ? p->native_h : sh;
         nr_video_frame_rect(&d->s, p, d->win_w, d->win_h, sw, sh, &x, &y, &w, &h);
+        fx = nr_ffx_plan_frame(&d->s, d->prog[GP_EASU] && d->prog[GP_RCAS], d->prog[GP_CAS] != 0, sw, sh, w, h);
+        if (fx.fsr1 && t_make(d, &d->ffx_a, w, h, true) && t_make(d, &d->ffx_b, w, h, true)) {
+            /* FSR 1.0 enlarges to the output size; present then maps 1:1 */
+            ffx_pass(d, GP_EASU, src, sw, sh, &d->ffx_a, 0.0f);
+            ffx_pass(d, GP_RCAS, d->ffx_a.tex, w, h, &d->ffx_b, d->s.fsr1_sharpness);
+            src = d->ffx_b.tex; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+        }
+        if (fx.cas && !t_make(d, &d->ffx_a, w, h, true)) fx.cas = false;
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
-        d->cbd.pfx[0] = (float)(p->native_h > 0 ? p->native_h : sh);
+        d->cbd.pfx[0] = (float)native_h;
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
         d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
-        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)d->s.scaling; d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-        quad_draw(d, GP_PRESENT, src, x, y, x + w, y + h);
+        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)scaling;
+        if (fx.cas) {
+            /* CAS sharpens the finished picture: present off screen first */
+            set_target(d, &d->ffx_a);
+            d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+            quad_draw(d, GP_PRESENT, src, 0, 0, w, h);
+        }
+        set_target(d, NULL);
+        GL.Disable(GL_SCISSOR_TEST);
+        GL.ClearColor(0, 0, 0, 1);
+        GL.Clear(GL_COLOR_BUFFER_BIT);
+        if (fx.cas) {
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            quad_draw(d, GP_CAS, d->ffx_a.tex, x, y, x + w, y + h);
+        } else {
+            d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
+            quad_draw(d, GP_PRESENT, src, x, y, x + w, y + h);
+        }
+    } else {
+        set_target(d, NULL);
+        GL.Disable(GL_SCISSOR_TEST);
+        GL.ClearColor(0, 0, 0, 1);
+        GL.Clear(GL_COLOR_BUFFER_BIT);
     }
     if (p->overlay && p->overlay->px && upload_rgba(d, &d->overlay, p->overlay->px, p->overlay->w, p->overlay->h)) {
         nr_gvtx q[6];
@@ -517,6 +665,7 @@ static void gl_shutdown(nr_vbackend *b)
         if (d->gl.DeleteFramebuffers) {
             t_free(d, &d->vram); t_free(d, &d->vread); t_free(d, &d->internal);
             t_free(d, &d->upload); t_free(d, &d->picture); t_free(d, &d->overlay);
+            t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->atlas);
             for (i = 0; i < GP_COUNT; i++) if (d->prog[i]) GL.DeleteProgram(d->prog[i]);
             if (d->vbo) GL.DeleteBuffers(1, &d->vbo);
             if (d->vao) GL.DeleteVertexArrays(1, &d->vao);

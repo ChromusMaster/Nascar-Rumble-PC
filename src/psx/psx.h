@@ -275,6 +275,11 @@ typedef struct {
     /* returns active-low 16-bit button mask for port 0/1 (0xFFFF = none) */
     u16 (*read_pad)(void *user, int port);
     bool (*pad_connected)(void *user, int port);
+    /* asset packs (optional): at key on, the SPU-ADPCM bytes of the sample
+     * (up to its end block) and the pitch; returns mono PCM that replaces
+     * what the voice plays, stretched over the original's length, or NULL.
+     * Only the sound changes: the voice still runs the original sample. */
+    const s16 *(*sound_lookup)(void *user, const u8 *adpcm, u32 bytes, u16 pitch, u32 *samples);
 } psx_host;
 
 /* Native override (reimplemented function) -------------------------------- */
@@ -490,6 +495,9 @@ void gte_write_data(psx_gte *g, int r, u32 v);
 u32 gte_read_ctrl(psx_gte *g, int r);
 void gte_write_ctrl(psx_gte *g, int r, u32 v);
 int gte_command(psx_gte *g, u32 cmd);   /* returns cycles */
+/* analysis only (--gte-log): called after every perspective transform with
+ * the rotation, the input vertex and the translation; NULL in normal runs */
+extern void (*gte_probe)(const psx_gte *g, const s16 m[3][3], const s16 v[3], const s32 tr[3]);
 
 /* dma.c */
 void dma_reset(psx *p);
@@ -549,6 +557,13 @@ void spu_dma_write(psx *p, u32 v);
 u32 spu_dma_read(psx *p);
 /* Pull up to n stereo frames (44.1 kHz) into out. Returns frames copied. */
 u32 spu_pull_audio(psx *p, s16 *out, u32 n);
+/* output path for the host's audio processing (never changes the emulation):
+ * per sample, the voices of spu_render_mask one by one and the rest mixed */
+typedef struct { s16 bed[2]; s16 v[24]; } nr_spu_frame;
+enum { NR_SPU_INTERP_GAUSSIAN = 0, NR_SPU_INTERP_CUBIC = 1 };
+bool spu_render_config(psx *p, bool on, int interp, int game_reverb_pct);
+void spu_render_mask(psx *p, u32 mask);
+u32 spu_pull_render(psx *p, nr_spu_frame *out, u32 n);
 u32 spu_audio_available(psx *p);
 
 /* mdec.c */

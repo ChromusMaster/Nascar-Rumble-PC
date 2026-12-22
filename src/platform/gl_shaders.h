@@ -43,6 +43,7 @@ static const char k_glsl_fs_common[] =
 "#define g_pmisc U[8]\n"
 "#define g_resolve U[9]\n"
 "uniform sampler2D t0;\n"
+"uniform sampler2D t1;   /* texture replacement atlas (render/texrep.h) */\n"
 "in vec4 v_col; in vec2 v_uv;\n"
 "flat in vec4 v_tp; flat in vec4 v_fl; flat in vec4 v_rc; flat in vec4 v_tw;\n"
 "out vec4 o_col;\n"
@@ -78,6 +79,18 @@ static const char k_glsl_fs_common[] =
 "  c = vec4(acc / max(ws, 1e-6), nearest.a);\n"
 "  return ws >= 0.5;\n"
 "}\n"
+"bool repl(vec2 uv, bool sprite, out vec4 c) {\n"
+"  vec2 f = clamp((uv + (sprite ? 0.0 : 0.5) - v_rc.xy) / v_rc.zw, 0.0, 1.0);\n"
+"  vec2 p = v_tw.xy + f * v_tw.zw - 0.5; ivec2 b = ivec2(floor(p)); vec2 t = p - vec2(b);\n"
+"  ivec2 lo = ivec2(v_tw.xy), hi = ivec2(v_tw.xy + v_tw.zw) - 1; vec3 acc = vec3(0.0); float ws = 0.0; vec4 nearest = vec4(0.0);\n"
+"  for (int k = 0; k < 4; k++) {\n"
+"    ivec2 o = ivec2(k & 1, k >> 1); vec4 s = texelFetch(t1, clamp(b + o, lo, hi), 0);\n"
+"    float w = ((k & 1) != 0 ? t.x : 1.0 - t.x) * ((k >> 1) != 0 ? t.y : 1.0 - t.y);\n"
+"    if (s.a > 0.002) { acc += w * s.rgb; ws += w; }\n"
+"    if (o.x == (t.x >= 0.5 ? 1 : 0) && o.y == (t.y >= 0.5 ? 1 : 0)) nearest = s; }\n"
+"  c = vec4(acc / max(ws, 1e-6), nearest.a < 0.99 ? 1.0 : 0.0);\n"
+"  return nearest.a > 0.002 && ws > 0.0;\n"
+"}\n"
 "const float k_dither[16] = float[16](-4.0, 0.0, -3.0, 1.0, 2.0, -2.0, 3.0, -1.0, -3.0, 1.0, -4.0, 0.0, 3.0, -1.0, 2.0, -2.0);\n"
 "vec4 ps_prim() {\n"
 "  uint fl = uint(v_fl.y);\n"
@@ -86,7 +99,8 @@ static const char k_glsl_fs_common[] =
 "  vec3 c; float stp = 0.0;\n"
 "  if (textured) {\n"
 "    vec4 t;\n"
-"    if (filt) { if (!bilinear(v_uv, sprite, t)) discard; }\n"
+"    if (int(v_fl.x) == 3) { if (!repl(v_uv, sprite, t)) discard; }\n"
+"    else if (filt) { if (!bilinear(v_uv, sprite, t)) discard; }\n"
 "    else { if (!texel(clamp(ivec2(floor(v_uv + (sprite ? 0.0 : 0.5))), ivec2(v_rc.xy), ivec2(v_rc.zw)), t)) discard; }\n"
 "    stp = t.a > 0.5 ? 1.0 : 0.0;\n"
 "    if (g_pass.y > 0.5) c = raw ? t.rgb : t.rgb * v_col.rgb / 128.0;\n"
@@ -158,5 +172,47 @@ static const char k_glsl_fs_common[] =
 "  return vec4(c, 1.0);\n"
 "}\n"
 "vec4 ps_overlay() { return texelFetch(t0, ivec2(floor(v_uv)), 0); }\n";
+
+/* AMD FidelityFX CAS and FSR 1.0 (see src/render/ffx.h and the HLSL versions
+ * in win32/d3d_shaders.h, same constants). A program is a #version header +
+ * k_glsl_fs_common without its own #version line + k_glsl_ffx_defs + ffx_a.h
+ * + glue + ffx_cas.h or ffx_fsr1.h + main. The GLSL helpers of ffx_a.h need
+ * GLSL 4.20, or GL_ARB_gpu_shader5 and GL_ARB_shading_language_packing on
+ * older contexts; without them the pass is not offered. */
+static const char k_glsl_ffx_v420[] = "#version 420 core\n";
+static const char k_glsl_ffx_v330[] =
+"#version 330 core\n"
+"#extension GL_ARB_gpu_shader5 : enable\n"
+"#extension GL_ARB_shading_language_packing : enable\n";
+#define NR_GLSL_VERSION_LINE "#version 330 core\n"
+static const char k_glsl_ffx_defs[] = "#define A_GPU 1\n#define A_GLSL 1\n";
+static const char k_glsl_cas_glue[] =
+"AF3 CasLoad(ASU2 p) { p = clamp(p, ivec2(0, 0), ivec2(g_psize.xy) - 1); return texelFetch(t0, p, 0).rgb; }\n"
+"void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) { r *= r; g *= g; b *= b; }\n";
+static const char k_glsl_cas_main[] =
+"vec4 ps_cas() { AU4 c0, c1; CasSetup(c0, c1, g_color.x, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
+"  AF3 c; CasFilter(c.r, c.g, c.b, AU2(floor(fragpos() - g_pmisc.zw)), c0, c1, true); return vec4(sqrt(c), 1.0); }\n"
+"void main() { o_col = ps_cas(); }\n";
+static const char k_glsl_fsr_glue[] =
+"vec3 ffx_ld(ivec2 p) { p = clamp(p, ivec2(0, 0), ivec2(g_psize.xy) - 1); return texelFetch(t0, p, 0).rgb; }\n"
+"vec4 ffx_gather(vec2 p, int c) { ivec2 b = ivec2(floor(p * g_psize.xy - 0.5));\n"
+"  vec3 ta = ffx_ld(b + ivec2(0, 1)), tb = ffx_ld(b + ivec2(1, 1)), tc = ffx_ld(b + ivec2(1, 0)), td = ffx_ld(b);\n"
+"  return vec4(ta[c], tb[c], tc[c], td[c]); }\n"
+"#define FSR_EASU_F 1\n"
+"#define FSR_RCAS_F 1\n"
+"AF4 FsrEasuRF(AF2 p) { return ffx_gather(p, 0); }\n"
+"AF4 FsrEasuGF(AF2 p) { return ffx_gather(p, 1); }\n"
+"AF4 FsrEasuBF(AF2 p) { return ffx_gather(p, 2); }\n"
+"AF4 FsrRcasLoadF(ASU2 p) { return vec4(ffx_ld(p), 1.0); }\n"
+"void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}\n";
+static const char k_glsl_easu_main[] =
+"vec4 ps_easu() { AU4 c0, c1, c2, c3;\n"
+"  FsrEasuCon(c0, c1, c2, c3, g_psize.x, g_psize.y, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
+"  AF3 c; FsrEasuF(c, AU2(floor(fragpos() - g_pmisc.zw)), c0, c1, c2, c3); return vec4(c, 1.0); }\n"
+"void main() { o_col = ps_easu(); }\n";
+static const char k_glsl_rcas_main[] =
+"vec4 ps_rcas() { AU4 c0; FsrRcasCon(c0, g_color.x);\n"
+"  AF3 c; FsrRcasF(c.r, c.g, c.b, AU2(floor(fragpos() - g_pmisc.zw)), c0); return vec4(c, 1.0); }\n"
+"void main() { o_col = ps_rcas(); }\n";
 
 #endif

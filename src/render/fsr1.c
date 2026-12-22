@@ -1,17 +1,25 @@
-/* AMD FSR 1.0 window scaling: rules only (see fsr1.h). */
+/* AMD FSR 1.0 window scaling: rules (see fsr1.h); the passes are in the
+ * renderers. */
 #include "fsr1.h"
 
 #include <stdio.h>
 #include <string.h>
 
-bool nr_fsr1_backend_available(void) { return false; }
+bool nr_fsr1_backend_available(void)
+{
+#ifdef NR_FSR_SDK
+    return true;
+#else
+    return false;
+#endif
+}
 
 const char *nr_fsr1_backend_note(void)
 {
 #ifdef NR_FSR_SDK
-    return "the AMD FSR 1.0 reference code was found at build time, but the renderer integration is not implemented yet";
+    return "FSR 1.0 runs on the OpenGL and Direct3D 10/11/12 renderers";
 #else
-    return "this build has no FSR 1.0 renderer (it needs the AMD FSR 1.0 reference code, -DNR_FSR=ON, and the renderer integration, not implemented yet)";
+    return "this build does not include FSR 1.0 (it needs the AMD FidelityFX-FSR code at build time: -DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>)";
 #endif
 }
 

@@ -1,17 +1,24 @@
-/* AMD FidelityFX CAS: rules only (see cas.h). */
+/* AMD FidelityFX CAS: rules (see cas.h); the passes are in the renderers. */
 #include "cas.h"
 
 #include <stdio.h>
 #include <string.h>
 
-bool nr_cas_backend_available(void) { return false; }
+bool nr_cas_backend_available(void)
+{
+#ifdef NR_CAS_SDK
+    return true;
+#else
+    return false;
+#endif
+}
 
 const char *nr_cas_backend_note(void)
 {
 #ifdef NR_CAS_SDK
-    return "the AMD CAS reference code was found at build time, but the renderer integration is not implemented yet";
+    return "CAS runs on the OpenGL and Direct3D 9/10/11/12 renderers";
 #else
-    return "this build has no CAS renderer (it needs the AMD CAS reference code, -DNR_CAS=ON, and the renderer integration, not implemented yet)";
+    return "this build does not include CAS (it needs the AMD FidelityFX-CAS code at build time: -DNR_CAS=ON -DNR_CAS_SDK_DIR=<folder>)";
 #endif
 }
 

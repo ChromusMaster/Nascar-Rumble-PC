@@ -13,6 +13,7 @@
 #include "psx.h"
 #include "../render/rlist.h"
 #include "../render/pgxp.h"
+#include "../render/texrep.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -400,6 +401,7 @@ static nr_rcmd *rec_begin(psx_gpu *g, u8 type, const prim_state *ps, u16 flags)
     if (!c) return NULL;
     c->type = type;
     c->flags = flags | (g->set_mask ? RF_SET_MASK : 0) | (g->check_mask ? RF_CHECK_MASK : 0);
+    c->rep = 0;
     if (ps) {
         c->tp_mode = (u8)ps->tp_mode;
         c->semi_mode = (u8)ps->semi_mode;
@@ -627,6 +629,22 @@ static void rec_tri(psx_gpu *g, const vtx *a, const vtx *b, const vtx *c, const 
         if (known == 3) r->flags |= RF_PROJECTED_ALL;
     }
     r->uv_min_u = uvb[0]; r->uv_min_v = uvb[1]; r->uv_max_u = uvb[2]; r->uv_max_v = uvb[3];
+    if (nr_texrep_active()) {
+        /* asset packs: the picture this primitive samples, and the area it draws over */
+        int k, x0 = r->v[0].x, y0 = r->v[0].y, x1 = x0, y1 = y0;
+        nr_texrep_resolve(g->vram, r);
+        for (k = 1; k < 3; k++) {
+            if (r->v[k].x < x0) x0 = r->v[k].x;
+            if (r->v[k].x > x1) x1 = r->v[k].x;
+            if (r->v[k].y < y0) y0 = r->v[k].y;
+            if (r->v[k].y > y1) y1 = r->v[k].y;
+        }
+        if (x0 < g->draw_x1) x0 = g->draw_x1;
+        if (y0 < g->draw_y1) y0 = g->draw_y1;
+        if (x1 > g->draw_x2) x1 = g->draw_x2;
+        if (y1 > g->draw_y2) y1 = g->draw_y2;
+        if (x1 >= x0 && y1 >= y0) nr_texrep_vram_draw(x0, y0, x1, y1);
+    }
 }
 
 static void rec_upload(psx_gpu *g, u32 x, u32 y, u32 w, u32 h)
@@ -641,6 +659,7 @@ static void rec_upload(psx_gpu *g, u32 x, u32 y, u32 w, u32 h)
     c->x = (u16)x; c->y = (u16)y; c->w = (u16)w; c->h = (u16)h; c->data = at;
     for (j = 0; j < h; j++)
         for (i = 0; i < w; i++) g->rec->data[at + j * w + i] = VRAM(g, x + i, y + j);
+    nr_texrep_vram_upload((int)x, (int)y, (int)w, (int)h);
 }
 
 static void cmd_polygon(psx *p)
@@ -859,6 +878,7 @@ static void cmd_fill(psx *p)
     if (g->rec && w && h) {
         nr_rcmd *r = rec_begin(g, R_FILL, NULL, 0);
         if (r) { r->x = (u16)x0; r->y = (u16)y0; r->w = (u16)w; r->h = (u16)h; r->color = col; }
+        nr_texrep_vram_write((int)x0, (int)y0, (int)w, (int)h);
     }
     gpu_add_ticks(p, 46 + (u64)w * h / 2);
 }
@@ -883,6 +903,7 @@ static void cmd_copy(psx *p)
     if (g->rec) {
         nr_rcmd *r = rec_begin(g, R_COPY, NULL, 0);
         if (r) { r->sx = (u16)sx; r->sy = (u16)sy; r->x = (u16)dx; r->y = (u16)dy; r->w = (u16)w; r->h = (u16)h; }
+        nr_texrep_vram_write((int)dx, (int)dy, (int)w, (int)h);
     }
     gpu_add_ticks(p, (u64)w * h * 2);
 }

@@ -4,10 +4,9 @@ The `mods/` folder is the engine's extension point for content supplied by the
 user. **No file of your disc image is changed**: whatever a mod replaces is
 handed to the game in memory while it runs.
 
-The officially supported kind in this version is **language**
-(`mods/Language`). The same structure (file replacement) is ready for future
-track or car mods, but those formats are not documented or validated yet —
-see "Other mods" at the end.
+Kinds supported in this version: **language** (`mods/Language`), file
+replacement, **asset packs** (textures, sound effects, music and speech) and
+**cheats**. See "Other mods", "Asset packs" and "Cheats" below.
 
 The launcher's own language (menu texts of the launcher) is a separate
 setting and does not need a mod; see [CONFIG.md](CONFIG.md).
@@ -108,18 +107,91 @@ correctly.
 
 ## Other mods
 
-`mods.load` in `nrengine.ini` (or `--mod` for `nrengine_headless`) loads other
-folders of `mods/`, comma separated, with the same structure (`text.txt`
-and/or `files/`):
+Other folders of `mods/` (`mods/<category>/<name>`) are turned on in the
+launcher (**Advanced** tab: the first three found get a switch) or with
+`mods.load` in `nrengine.ini` (or `--mod` for `nrengine_headless`), comma
+separated:
 
 ```ini
 [mods]
-load = Cars/my-paint, Tracks/test
+load = Packs/hd-cars, Cheats/endless-race
 ```
 
-File replacement works for any file on the disc, but the car (textures/models)
-and track formats are **not yet documented or validated** by this project; it
-is prepared infrastructure, not a tested feature.
+Each may hold `text.txt`, `files/`, an asset pack (`textures/`, `sounds/`,
+`audio/`) and `cheats.txt`. The structure of the game's texture pages, tracks
+and car roster is in [FORMATS.md](FORMATS.md); `nrtool cpag`, `ctrk` and
+`cars` read them from your disc.
+
+## Asset packs
+
+An asset pack replaces what the game hands to the console hardware, without
+touching the disc image: a texture when the GPU draws with it, a sound when
+the SPU plays it, an audio stream when the game reads it from the CD.
+
+```
+mods/Packs/my-pack/
+  textures/<index>_<clut>.png    a texture with one palette
+  textures/<index>.png           a texture with any palette
+  sounds/<hash>.wav              a sound effect (SPU sample)
+  audio/<FILE.AV>/<stream>.wav   a stream of an .AV file (music or speech)
+```
+
+**Making one.** Run the game once with a dump folder (`mods.dump_assets =
+<folder>` in `nrengine.ini`, or `--dump-assets <folder>`): every texture and
+sound the game uses is written there, already named as a pack expects
+(`textures/*.png`, `sounds/*.wav`). Edit or redraw the files you want and copy
+them to the pack. Streams are listed by `nrtool swvr <disc> CW/LOCxx/xx.AV`
+(the name before `.stream`) and decoded by `nrtool swvr-wav`.
+
+**Textures.** A texture is identified by the whole picture the game uploaded
+to VRAM (a page of up to 256×256 texels) and by its palette, so one page used
+with several palettes gives several files; `<index>.png` covers all of them.
+The PNG (8-bit, not interlaced, up to 1024×1024) may be larger than the
+original: higher resolutions are drawn with bilinear filtering on the GPU
+renderers. Alpha: 0 = transparent, 255 = opaque, any other value =
+semi-transparent texel (the console's STP bit), as in the dumped files.
+Pictures the game draws itself (render targets) are never replaced. Texture
+packs work on every renderer (the software renderer samples the nearest
+texel). Replacements are packed into a 4096×4096 atlas; when it is full the
+rest are skipped with a warning.
+
+**Sound effects.** A sample is identified by its SPU-ADPCM data. The WAV (PCM
+8 or 16-bit, mono or stereo, any rate) plays instead of the original for the
+same time, following the pitch and envelope the game sets, so a replacement
+should be as long as the original. Only the sound changes: the console's
+voice still runs the original sample.
+
+**Music and speech.** `audio/<FILE.AV>/<stream>.wav` is re-encoded into the
+same places of the `.AV` file when the mod loads, and the virtual CD serves
+the new file. Music streams play at 14,262 Hz (SPU pitch 052Ch, measured on
+this engine): the song is resampled to that rate and cut or padded with
+silence to the original length. Mono clips (speech) are stretched to the
+original length. OGG is not read: convert to WAV.
+
+**Rules.** Packs are your own work. Dumped textures and sounds come from your
+disc: keep them for yourself and never distribute them (see
+[LEGAL.md](LEGAL.md)). Credit: the idea of replacing assets by a hash of what
+the game hands to the hardware comes from the
+[RecompOne](https://github.com/BlackLabelHQ/RecompOne) project; this is this
+engine's own implementation (no code was copied).
+
+## Cheats
+
+`mods/<category>/<name>/cheats.txt`, one code per line, applied once per
+frame:
+
+```
+# GameShark-style codes: TTAAAAAA VVVV (hexadecimal)
+#   80  write 16-bit VVVV at 80AAAAAA     30  write 8-bit VV (00VV)
+#   D0  next code only if the 16-bit value is VVVV   D1  ... is not VVVV
+#   E0  next code only if the 8-bit value is VV      E1  ... is not VV
+301A2E00 0000
+# named values of the RAM map (docs/RAM_MAP.md)
+p1_lap = 3
+```
+
+Cheats change what the game computes (a "modded run"): the engine says so in
+the log, and results of such runs are not comparable with the reference.
 
 ## What is never done
 

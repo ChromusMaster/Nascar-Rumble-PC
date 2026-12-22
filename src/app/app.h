@@ -8,6 +8,7 @@
 #include "../disc/discsel.h"
 #include "../render/rlist.h"
 #include "../render/gfx.h"
+#include "audio_out.h"
 
 /* PlayStation digital pad bits (active low in the wire format) */
 enum {
@@ -26,6 +27,7 @@ typedef struct {
     char renderer[16];             /* auto | opengl | d3d9 | d3d10 | d3d11 | d3d12 | software */
     char language[32];             /* mods/Language/<language> ("" = original) */
     char mods_extra[512];          /* mods.load: other mod folders under mods/ */
+    char dump_assets[512];         /* mods.dump_assets: write the textures and sounds the game uses there */
     nr_gfx_settings gfx;
     int threads;                   /* software renderer threads (0 = auto) */
     bool list_discs;
@@ -35,10 +37,14 @@ typedef struct {
     char log_file[1024];
     char wav_path[1024];           /* headless: write SPU output to WAV */
     int frames;                    /* 0 = unlimited */
+    int telemetry_every;           /* headless: log speed and lap every N frames (0 = off) */
+    nr_audio_opts audio;           /* [audio]: output rate, channels, 3D, ray tracing */
     int screenshot_every;          /* 0 = off */
     int screenshot_at[64]; int n_screenshot_at;
     int vram_at[16]; int n_vram_at;     /* debug: dump full VRAM PNG at these frames */
     int ram_at[64]; int n_ram_at;       /* debug: dump the 2 MB main RAM at these frames */
+    int gte_log_at[16]; int n_gte_log;  /* debug: log every perspective transform of these frames */
+    int voice_log_from, voice_log_to;   /* debug: log the SPU voices of these frames (voices.txt) */
     int state_save_at;                  /* debug: write a snapshot at this frame (0 = off) */
     char state_save_path[1024];
     char state_load_path[1024];         /* debug: start from a snapshot */
@@ -71,7 +77,7 @@ typedef struct {
     u16 buttons[2];                /* bitmask of PAD_* pressed, per port */
 } nr_input_event;
 
-typedef struct {
+typedef struct nr_app {
     nr_options opt;
     nr_disc *disc;
     psx *p;
@@ -94,6 +100,7 @@ typedef struct {
     size_t post_cap;
     struct nr_mods *mods;
     struct nr_pgxp_s *pgxp;
+    struct nr_audio_out *aout;     /* processed audio output (NULL: the console's stereo) */
 } nr_app;
 
 void nr_options_default(nr_options *o);

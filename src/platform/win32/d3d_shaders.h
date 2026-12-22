@@ -29,6 +29,7 @@
 static const char k_hlsl_sm4[] =
 NR_HLSL_COMMON_DECL
 "Texture2D<float4> t0 : register(t0);\n"
+"Texture2D<float4> t1 : register(t1);   /* texture replacement atlas (render/texrep.h) */\n"
 "struct VSIn { float2 pos : POSITION; float4 col : COLOR0; float2 uv : TEXCOORD0; float4 tp : TEXCOORD1;\n"
 "              float4 fl : TEXCOORD2; float4 rc : TEXCOORD3; float4 tw : TEXCOORD4; };\n"
 "struct PSIn { float4 pos : SV_Position; float4 col : COLOR0; float2 uv : TEXCOORD0;\n"
@@ -72,6 +73,20 @@ NR_HLSL_COMMON_DECL
 "  c = float4(acc / max(ws, 1e-6), nearest.a);\n"
 "  return ws >= 0.5;\n"
 "}\n"
+/* replaced texture: atlas rectangle in tw, page rectangle in rc; alpha 0 is
+ * transparent, below 1 semi-transparent (STP) */
+"bool repl(PSIn i, float2 uv, bool sprite, out float4 c) {\n"
+"  float2 f = saturate((uv + (sprite ? 0.0 : 0.5) - i.rc.xy) / i.rc.zw);\n"
+"  float2 p = i.tw.xy + f * i.tw.zw - 0.5; int2 b = (int2)floor(p); float2 t = p - (float2)b;\n"
+"  int2 lo = (int2)i.tw.xy, hi = (int2)(i.tw.xy + i.tw.zw) - 1; float3 acc = 0; float ws = 0; float4 nearest = 0; int k;\n"
+"  [unroll] for (k = 0; k < 4; k++) {\n"
+"    int2 o = int2(k & 1, k >> 1); float4 s = t1.Load(int3(clamp(b + o, lo, hi), 0));\n"
+"    float w = ((k & 1) ? t.x : 1.0 - t.x) * ((k >> 1) ? t.y : 1.0 - t.y);\n"
+"    if (s.a > 0.002) { acc += w * s.rgb; ws += w; }\n"
+"    if (o.x == (t.x >= 0.5 ? 1 : 0) && o.y == (t.y >= 0.5 ? 1 : 0)) nearest = s; }\n"
+"  c = float4(acc / max(ws, 1e-6), nearest.a < 0.99 ? 1.0 : 0.0);\n"
+"  return nearest.a > 0.002 && ws > 0.0;\n"
+"}\n"
 "static const float k_dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };\n"
 "float4 ps_prim(PSIn i) : SV_Target {\n"
 "  uint fl = (uint)i.fl.y;\n"
@@ -80,7 +95,8 @@ NR_HLSL_COMMON_DECL
 "  float3 c; float stp = 0;\n"
 "  if (textured) {\n"
 "    float4 t;\n"
-"    if (filt) { if (!bilinear(i, i.uv, sprite, t)) discard; }\n"
+"    if ((int)i.fl.x == 3) { if (!repl(i, i.uv, sprite, t)) discard; }\n"
+"    else if (filt) { if (!bilinear(i, i.uv, sprite, t)) discard; }\n"
 "    else { if (!texel(i, clamp((int2)floor(i.uv + (sprite ? 0.0 : 0.5)), (int2)i.rc.xy, (int2)i.rc.zw), t)) discard; }\n"
 "    stp = t.a > 0.5 ? 1.0 : 0.0;\n"
 "    if (g_pass.y > 0.5) c = raw ? t.rgb : t.rgb * i.col.rgb / 128.0;\n"
@@ -160,7 +176,12 @@ NR_HLSL_COMMON_DECL
 /* ------------------------------------------------------------------ SM3 */
 /* Direct3D 9: no integer ops nor Load(); texels are read with tex2Dlod at
  * texel centres through point samplers and bit fields are extracted with
- * exact float arithmetic (all values < 2^24). */
+ * exact float arithmetic (all values < 2^24). Shader Model 3 has no
+ * nointerpolation either: the per-primitive attributes (texture page and
+ * palette, mode and flags, UV clamp, texture window) are interpolated like
+ * the others, with perspective when PGXP gives the vertices different w, so
+ * ps_prim rounds them back to the whole numbers every vertex carries before
+ * any bit is extracted. */
 static const char k_hlsl_sm3[] =
 "float4 g_target : register(c0);\n"
 "float4 g_vram : register(c1);\n"
@@ -174,6 +195,7 @@ static const char k_hlsl_sm3[] =
 "float4 g_resolve : register(c9);\n"
 "float4 g_tsize : register(c10);   /* size of the bound texture */\n"
 "sampler2D s0 : register(s0);\n"
+"sampler2D s1 : register(s1);   /* texture replacement atlas, 4096x4096 (render/texrep.h) */\n"
 "struct VSIn { float2 pos : POSITION; float4 col : COLOR0; float2 uv : TEXCOORD0; float4 tp : TEXCOORD1;\n"
 "              float4 fl : TEXCOORD2; float4 rc : TEXCOORD3; float4 tw : TEXCOORD4; };\n"
 "struct VSOut { float4 pos : POSITION; float4 col : TEXCOORD5; float2 uv : TEXCOORD0; float4 tp : TEXCOORD1;\n"
@@ -221,19 +243,35 @@ static const char k_hlsl_sm3[] =
 "  c = float4(acc / max(ws, 1e-6), nearest.a);\n"
 "  return ws >= 0.5;\n"
 "}\n"
+"float4 aload(float2 p) { return tex2Dlod(s1, float4((p + 0.5) / 4096.0, 0, 0)); }\n"
+"bool repl(PSIn i, float2 uv, bool sprite, out float4 c) {\n"
+"  float2 f = saturate((uv + (sprite ? 0.0 : 0.5) - i.rc.xy) / i.rc.zw);\n"
+"  float2 p = i.tw.xy + f * i.tw.zw - 0.5; float2 b = floor(p); float2 t = p - b;\n"
+"  float2 lo = i.tw.xy, hi = i.tw.xy + i.tw.zw - 1.0;\n"
+"  float4 s00 = aload(clamp(b, lo, hi)), s10 = aload(clamp(b + float2(1, 0), lo, hi));\n"
+"  float4 s01 = aload(clamp(b + float2(0, 1), lo, hi)), s11 = aload(clamp(b + float2(1, 1), lo, hi));\n"
+"  float4 w = float4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);\n"
+"  w *= float4(s00.a > 0.002, s10.a > 0.002, s01.a > 0.002, s11.a > 0.002);\n"
+"  float ws = w.x + w.y + w.z + w.w;\n"
+"  float4 nearest = t.y < 0.5 ? (t.x < 0.5 ? s00 : s10) : (t.x < 0.5 ? s01 : s11);\n"
+"  c = float4((s00.rgb * w.x + s10.rgb * w.y + s01.rgb * w.z + s11.rgb * w.w) / max(ws, 1e-6), nearest.a < 0.99 ? 1.0 : 0.0);\n"
+"  return nearest.a > 0.002 && ws > 0.0;\n"
+"}\n"
 "float dither_at(float2 n) { float x = fmodp(n.x, 4.0), y = fmodp(n.y, 4.0);\n"
 "  float4 r0 = float4(-4, 0, -3, 1), r1 = float4(2, -2, 3, -1), r2 = float4(-3, 1, -4, 0), r3 = float4(3, -1, 2, -2);\n"
 "  float4 r = y < 0.5 ? r0 : y < 1.5 ? r1 : y < 2.5 ? r2 : r3;\n"
 "  return x < 0.5 ? r.x : x < 1.5 ? r.y : x < 2.5 ? r.z : r.w; }\n"
 "float flag(float f, float b) { return fmodp(floor(f / b), 2.0); }\n"
 "float4 ps_prim(PSIn i) : COLOR0 {\n"
+"  i.tp = floor(i.tp + 0.5); i.fl.xy = floor(i.fl.xy + 0.5); i.rc = floor(i.rc + 0.5); i.tw = floor(i.tw + 0.5);\n"
 "  float fl = i.fl.y;\n"
 "  bool textured = flag(fl, 1) > 0.5, raw = flag(fl, 2) > 0.5, semi = flag(fl, 4) > 0.5, dith = flag(fl, 8) > 0.5;\n"
 "  bool sprite = flag(fl, 16) > 0.5, filt = flag(fl, 32) > 0.5, setm = flag(fl, 64) > 0.5;\n"
 "  float3 c; float stp = 0;\n"
 "  if (textured) {\n"
 "    float4 t; bool ok;\n"
-"    if (filt) ok = bilinear(i, i.uv, sprite, t); else ok = texel(i, clamp(floor(i.uv + (sprite ? 0.0 : 0.5)), i.rc.xy, i.rc.zw), t);\n"
+"    if (i.fl.x > 2.5) ok = repl(i, i.uv, sprite, t);\n"
+"    else if (filt) ok = bilinear(i, i.uv, sprite, t); else ok = texel(i, clamp(floor(i.uv + (sprite ? 0.0 : 0.5)), i.rc.xy, i.rc.zw), t);\n"
 "    if (!ok) discard;\n"
 "    stp = t.a > 0.5 ? 1.0 : 0.0;\n"
 "    if (g_pass.y > 0.5) c = raw ? t.rgb : t.rgb * i.col.rgb / 128.0;\n"
@@ -305,5 +343,79 @@ static const char k_hlsl_sm3[] =
 "  return float4(c, 1.0);\n"
 "}\n"
 "float4 ps_overlay(PSIn i) : COLOR0 { return tload(floor(i.uv)); }\n";
+
+/* ------------------------------------------------------- AMD FidelityFX */
+/* CAS and FSR 1.0 (see src/render/ffx.h). The AMD headers are embedded at
+ * build time; a program is k_hlsl_sm4 + k_hlsl_ffx_defs + ffx_a.h + glue +
+ * ffx_cas.h or ffx_fsr1.h + main, compiled with the other shaders' profile.
+ * Constants of these passes: g_psize = input w, h, output w, h; g_pmisc.zw =
+ * output origin in the target; g_color.x = sharpness (CAS 0..1, RCAS stops).
+ * The constant setup of AMD (CasSetup, FsrEasuCon, FsrRcasCon) runs in the
+ * shader from those values. */
+static const char k_hlsl_ffx_defs[] = "#define A_GPU 1\n#define A_HLSL 1\n";
+/* CAS is designed for linear data: the gamma 2.0 approximation that AMD
+ * recommends for 8-bit UNORM pictures (square on load, square root on store) */
+static const char k_hlsl_cas_glue[] =
+"AF3 CasLoad(ASU2 p) { p = clamp(p, int2(0, 0), (int2)g_psize.xy - 1); return t0.Load(int3(p, 0)).rgb; }\n"
+"void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) { r *= r; g *= g; b *= b; }\n";
+static const char k_hlsl_cas_main[] =
+"float4 ps_cas(PSIn i) : SV_Target { AU4 c0, c1; CasSetup(c0, c1, g_color.x, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
+"  AF3 c; CasFilter(c.r, c.g, c.b, AU2(floor(i.pos.xy - g_pmisc.zw)), c0, c1, true); return float4(sqrt(c), 1.0); }\n";
+/* FSR 1.0: EASU reads groups of 2x2 texels (gather4 order: (0,1) (1,1) (1,0)
+ * (0,0)); Shader Model 4.0 has no Gather, so the four texels are loaded one by
+ * one, with the same clamp to the picture edge as a clamped sampler */
+static const char k_hlsl_fsr_glue[] =
+"float3 ffx_ld(int2 p) { p = clamp(p, int2(0, 0), (int2)g_psize.xy - 1); return t0.Load(int3(p, 0)).rgb; }\n"
+"float4 ffx_gather(float2 p, int c) { int2 b = (int2)floor(p * g_psize.xy - 0.5);\n"
+"  float3 ta = ffx_ld(b + int2(0, 1)), tb = ffx_ld(b + int2(1, 1)), tc = ffx_ld(b + int2(1, 0)), td = ffx_ld(b);\n"
+"  return float4(ta[c], tb[c], tc[c], td[c]); }\n"
+"#define FSR_EASU_F 1\n"
+"#define FSR_RCAS_F 1\n"
+"AF4 FsrEasuRF(AF2 p) { return ffx_gather(p, 0); }\n"
+"AF4 FsrEasuGF(AF2 p) { return ffx_gather(p, 1); }\n"
+"AF4 FsrEasuBF(AF2 p) { return ffx_gather(p, 2); }\n"
+"AF4 FsrRcasLoadF(ASU2 p) { return float4(ffx_ld(p), 1.0); }\n"
+"void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}\n";
+static const char k_hlsl_fsr_main[] =
+"float4 ps_easu(PSIn i) : SV_Target { AU4 c0, c1, c2, c3;\n"
+"  FsrEasuCon(c0, c1, c2, c3, g_psize.x, g_psize.y, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
+"  AF3 c; FsrEasuF(c, AU2(floor(i.pos.xy - g_pmisc.zw)), c0, c1, c2, c3); return float4(c, 1.0); }\n"
+"float4 ps_rcas(PSIn i) : SV_Target { AU4 c0; FsrRcasCon(c0, g_color.x);\n"
+"  AF3 c; FsrRcasF(c.r, c.g, c.b, AU2(floor(i.pos.xy - g_pmisc.zw)), c0); return float4(c, 1.0); }\n";
+/* Direct3D 9 (CAS only): Shader Model 3 has no integer operations nor bit
+ * casts, so ffx_a.h is replaced by these float-only definitions of the names
+ * ffx_cas.h uses (its constants stay plain floats) and CAS takes its exact
+ * path (CAS_GO_SLOWER, no bit-trick approximations). Program: k_hlsl_sm3 +
+ * k_hlsl_sm3_cas_glue + ffx_cas.h + k_hlsl_sm3_cas_main. */
+static const char k_hlsl_sm3_cas_glue[] =
+"#define A_GPU 1\n"
+"#define CAS_GO_SLOWER 1\n"
+"#define A_STATIC\n"
+"#define AP1 bool\n"
+"#define AF1 float\n"
+"#define AF2 float2\n"
+"#define AF3 float3\n"
+"#define AU1 float\n"
+"#define AU2 float2\n"
+"#define AU4 float4\n"
+"#define ASU2 float2\n"
+"#define outAU4 out float4\n"
+"#define varAF2(x) float2 x\n"
+"#define initAF2(x, y) float2(x, y)\n"
+"#define AF1_(a) ((float)(a))\n"
+"#define AF1_AU1(x) (x)\n"
+"#define AF2_AU2(x) (x)\n"
+"#define AU1_AF1(x) (x)\n"
+"#define AU1_AH2_AF2(x) 0.0\n"
+"float ARcpF1(float x) { return 1.0 / x; }\n"
+"float ALerpF1(float x, float y, float a) { return lerp(x, y, a); }\n"
+"float ASatF1(float x) { return saturate(x); }\n"
+"float AMin3F1(float x, float y, float z) { return min(x, min(y, z)); }\n"
+"float AMax3F1(float x, float y, float z) { return max(x, max(y, z)); }\n"
+"float3 CasLoad(float2 p) { p = clamp(p, 0.0, g_psize.xy - 1.0); return tload(p).rgb; }\n"
+"void CasInput(inout float r, inout float g, inout float b) { r *= r; g *= g; b *= b; }\n";
+static const char k_hlsl_sm3_cas_main[] =
+"float4 ps_cas(PSIn i) : COLOR0 { float4 c0, c1; CasSetup(c0, c1, g_color.x, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
+"  float3 c; CasFilter(c.r, c.g, c.b, floor(i.vpos - g_pmisc.zw), c0, c1, true); return float4(sqrt(c), 1.0); }\n";
 
 #endif

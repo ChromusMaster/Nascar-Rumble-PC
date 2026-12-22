@@ -454,6 +454,12 @@ void cpu_step_wait_muldiv(psx *p);
 /* PGXP precision through the CPU (pgxp_cpu.c): call before an instruction
  * runs, only while p->gte.pgxp is set. */
 void pgxp_cpu(psx *p, u32 instr);
+/* Primary opcodes pgxp_cpu follows (SPECIAL, ADDI, ADDIU, ANDI, COP2, LH,
+ * LW, LHU, SH, SW). Other instructions need no call: a register shadow is
+ * checked against the register's value, so any other write makes it stale. */
+#define NR_PGXP_OPS ((1ull << 0x00) | (1ull << 0x08) | (1ull << 0x09) | (1ull << 0x0C) | (1ull << 0x12) | \
+                     (1ull << 0x21) | (1ull << 0x23) | (1ull << 0x25) | (1ull << 0x29) | (1ull << 0x2B))
+#define NR_PGXP_FOLLOWS(instr) ((NR_PGXP_OPS >> ((instr) >> 26)) & 1u)
 u32 cpu_step_cop0_read(psx *p, u32 r);
 void cpu_step_cop0_write(psx *p, u32 r, u32 v);
 void cpu_run(psx *p, u64 until);

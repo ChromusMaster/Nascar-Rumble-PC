@@ -227,7 +227,7 @@ static bool step_at(nr_step *s, u32 pc)
         op->word = w;
     }
     if (!op->run) return false;
-    if (s->p->gte.pgxp) pgxp_cpu(s->p, w);
+    if (s->p->gte.pgxp && NR_PGXP_FOLLOWS(w)) pgxp_cpu(s->p, w);
     return op->run(s, op);
 }
 

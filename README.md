@@ -94,7 +94,7 @@ refused native calls and frames identical to the standard engine. See the
 | Keyboard and generic USB controllers (system driver or direct HID), remapping | ✅ |
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | Crash and error reports that say where to report | ✅ |
-| PGXP and widescreen | 🔧 experimental |
+| PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
 | Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
 | MSAA 2x/4x/8x next to SSAA (GPU renderers): settings ready; renderer integration pending | 🔧 prepared |
 | Anisotropic filtering up to 16x and AMD FidelityFX CAS (GPU renderers): settings ready; shaders pending | 🔧 prepared |

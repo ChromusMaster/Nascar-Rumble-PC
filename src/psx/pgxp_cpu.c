@@ -9,8 +9,9 @@
  * routines, exceptions) simply makes it stale. Loads find vertices by value
  * in the projection cache; a store of a packed vertex adds the derived value
  * to the cache, where the GPU recorder looks it up like any projected one.
- * Called before each instruction executes, only while PGXP is on; it never
- * changes the machine. */
+ * Called before the instructions it follows (NR_PGXP_FOLLOWS: the other
+ * ones only make shadows stale by changing the register), only while the
+ * cache exists; it never changes the machine. */
 #include "psx.h"
 #include "../render/pgxp.h"
 
@@ -206,9 +207,6 @@ void pgxp_cpu(psx *p, u32 instr)
         else if (imm == 0xFFFFu && halves(c, cpu, rs, &x1, &y1, &w1, &t1) && t1) set_scalar(c, rt, vs & 0xFFFFu, x1, w1);
         else clear(c, rt);
         return;
-    case 0x0A: case 0x0B: case 0x0D: case 0x0E: case 0x0F: /* SLTI SLTIU ORI XORI LUI */
-        if (rt) clear(c, rt);
-        return;
     case 0x23: { /* LW */
         nr_pgxp_vtx v;
         u32 word, a = vs + simm;
@@ -230,9 +228,6 @@ void pgxp_cpu(psx *p, u32 instr)
         clear(c, rt);
         return;
     }
-    case 0x20: case 0x24: case 0x22: case 0x26: /* LB LBU LWL LWR */
-        if (rt) clear(c, rt);
-        return;
     case 0x2B: { /* SW: a derived vertex becomes a cache entry */
         nr_pgxp_reg *s = reg_shadow(c, cpu, rt);
         if (s && s->kind == SH_PACKED && s->derived && s->w > 0.0f) { nr_pgxp_store(c, vt, s->x, s->y, s->w); c->derived++; }
@@ -256,15 +251,6 @@ void pgxp_cpu(psx *p, u32 instr)
             if (nr_pgxp_peek(c, word, cand)) set_loaded(c, rt, word, &cand[0]);
             else clear(c, rt);
         } else if ((rs == 0x00 || rs == 0x02) && rt) clear(c, rt);
-        return;
-    case 0x10: /* COP0 */
-        if (rs == 0x00 && rt) clear(c, rt);
-        return;
-    case 0x03: /* JAL */
-        clear(c, 31);
-        return;
-    case 0x01: /* REGIMM: BxxZAL link */
-        if (((instr >> 17) & 0xF) == 0x8) clear(c, 31);
         return;
     default:
         return;

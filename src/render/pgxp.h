@@ -23,6 +23,7 @@
 #define NR_PGXP_PROBE 64u
 #define NR_PGXP_MAX_AGE 4u
 #define NR_PGXP_CAND 4u
+#define NR_PGXP_PRES (1u << 20) /* presence filter: one byte per hash */
 
 typedef struct {
     u32 key;
@@ -50,6 +51,13 @@ typedef struct {
 
 typedef struct nr_pgxp_s {
     nr_pgxp_entry e[NR_PGXP_SIZE];
+    /* Low byte of the newest generation stored under each hash: a lookup
+     * whose byte is not live misses without touching the table (most loads
+     * the CPU tracking checks are not vertices). */
+    u8 pres[NR_PGXP_PRES];
+    /* Largest probe distance used by the stores of each generation: lookups
+     * scan only as far as a live entry can be. */
+    u8 reach[8];
     u32 now;
     /* The cache also tells 3D from 2D for widescreen: `render` is set only
      * when the precise positions are drawn (video.pgxp). */
@@ -73,8 +81,17 @@ typedef struct {
 } nr_pgxp_vtx;
 
 static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 13; }
+static inline u32 nr_pgxp_pres_slot(u32 key) { return (key * 0x85EBCA6Bu) >> 12; }
 
-static inline void nr_pgxp_tick(nr_pgxp *c) { c->now++; }
+static inline void nr_pgxp_tick(nr_pgxp *c) { c->now++; c->reach[(c->now + 1) & 7] = 0; }
+
+/* How far the live entries can be from their slot. */
+static inline u32 nr_pgxp_reach(const nr_pgxp *c)
+{
+    u32 k, r = 0;
+    for (k = 0; k <= NR_PGXP_MAX_AGE; k++) if (c->reach[(c->now + 1 - k) & 7] > r) r = c->reach[(c->now + 1 - k) & 7];
+    return r + 1;
+}
 
 /* At a display flip: count how the finished frame was shown. */
 static inline void nr_pgxp_frame_done(nr_pgxp *c)
@@ -99,12 +116,15 @@ static inline bool nr_pgxp_same_depth(float a, float b)
 static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
 {
     u32 s = nr_pgxp_slot(key), i, gen = c->now + 1, victim = s;
+    u8 *reach = &c->reach[gen & 7];
     bool seen = false;
+    c->pres[nr_pgxp_pres_slot(key)] = (u8)gen;
     for (i = 0; i < NR_PGXP_PROBE; i++) {
         u32 at = (s + i) & (NR_PGXP_SIZE - 1);
         nr_pgxp_entry *e = &c->e[at];
         if (!nr_pgxp_live(c, e)) {
             e->key = key; e->gen = gen; e->x = x; e->y = y; e->w = w;
+            if (i > *reach) *reach = (u8)i;
             return;
         }
         if (e->key == key && e->gen == gen) {
@@ -117,6 +137,7 @@ static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
     }
     /* no free entry nearby: replace the oldest one */
     c->dropped++;
+    *reach = NR_PGXP_PROBE - 1;
     c->e[victim].key = key; c->e[victim].gen = gen;
     c->e[victim].x = x; c->e[victim].y = y; c->e[victim].w = w;
 }
@@ -124,10 +145,17 @@ static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
 /* Candidates for a key, from the most recent frame that projected it. */
 static inline unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP_CAND])
 {
-    u32 s = nr_pgxp_slot(key), i, best = 0;
+    u32 s = nr_pgxp_slot(key), i, best = 0, reach;
     unsigned n = 0;
     bool stale = false;
-    for (i = 0; i < NR_PGXP_PROBE; i++) {
+    u8 p = c->pres[nr_pgxp_pres_slot(key)];
+    if ((u8)(c->now + 1 - p) > NR_PGXP_MAX_AGE) {
+        c->misses++;
+        if (p) c->expired++;
+        return 0;
+    }
+    reach = nr_pgxp_reach(c);
+    for (i = 0; i < reach; i++) {
         const nr_pgxp_entry *e = &c->e[(s + i) & (NR_PGXP_SIZE - 1)];
         if (!e->gen || e->key != key) continue;
         if (!nr_pgxp_live(c, e)) { stale = true; continue; }

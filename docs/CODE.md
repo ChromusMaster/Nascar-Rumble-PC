@@ -96,6 +96,9 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 - `NR_PGXP_SIZE` 524 288 entries (open addressing, `NR_PGXP_PROBE` 64
   probes); `NR_PGXP_MAX_AGE` 4 display flips; `NR_PGXP_CAND` 4 depths per
   pixel.
+- `pres[NR_PGXP_PRES]`: low byte of the newest generation stored under each
+  hash; a lookup whose byte is not live misses at once. `reach[8]`: largest
+  probe distance of each generation's stores; lookups scan only that far.
 - Allocated by the app when `pgxp` or `widescreen` is on; shared by the GTE,
   the CPU tracking and the GPU recorder.
 
@@ -135,7 +138,8 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 ### `void pgxp_cpu(psx *p, u32 instr)`
 
 - Purpose: called before each interpreted instruction (and each
-  instruction-level native model) while the cache exists. Follows precise
+  instruction-level native model) that `NR_PGXP_FOLLOWS` selects, while the
+  cache exists. Follows precise
   vertices through LW/LH/LHU (lookup by value), MFC2 SXY, shifts,
   ADD/ADDU/SUB/SUBU, OR packing, ADDIU, ANDI 0xFFFF, and adds derived
   vertices to the cache on SW and on the second half of an SH pair.

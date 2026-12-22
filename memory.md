@@ -208,3 +208,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-21 — Claude (claude-fixes-5) — recorded the instruction-level models and the zero-refusal ceilings.
 - 2026-12-21 — Claude (main) — refreshed the checkpoint after the claude-fixes-5 merge (eca2133).
 - 2026-12-21 — Claude (claude-fixes-6) — set the version to 0.0.5-alpha.
+- 2026-12-22 — Claude (claude-fixes-6) — PGXP and widescreen complete (cache, CPU tracking, frame sorting, view tests).

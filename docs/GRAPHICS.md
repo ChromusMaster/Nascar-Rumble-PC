@@ -228,11 +228,20 @@ render").
   sometimes falls on one by chance: everything drawn after the last
   projected polygon is drawn where the game placed it.
 
-Measured on the 5 600-frame single-player race (`--pgxp`): 1 422 827
-polygons precise (494 300 after choosing among same-pixel depths), 3 039
-partial (2 713 with an estimated depth), 2.49 million vertices built by the
-CPU, 32 004 entries replaced for lack of room (0.7 % of the 4.27 million
-hits). The log prints these figures on exit.
+Measured on the 5 600-frame single-player race (`--pgxp`): 1 413 742
+polygons precise (444 470 after choosing among same-pixel depths), 2 849
+partial (2 596 with an estimated depth), 2.50 million vertices built by the
+CPU, 33 254 entries replaced for lack of room (0.8 % of the 4.25 million
+hits); 99.87 % of the textured 3D area is drawn with precise positions and
+perspective. The log prints these figures on exit.
+
+Cost: a presence filter (one byte per hash) lets most lookups miss without
+touching the table, lookups scan only as far as the stores of the live
+generations went, and the CPU tracking runs only for the instructions it
+follows. The same race takes 33.2 s with PGXP against 25.1 s with the
+enhanced renderer alone (about 1.5 ms per frame on the test machine; 48.3 s
+before these optimisations). Widescreen alone uses the same cache and costs
+the same.
 
 ## Widescreen
 
@@ -269,9 +278,11 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   and, through the extra drawing, the pace): a scripted race diverges from
   the 4:3 run, so it is not used for fidelity tests.
 
-Measured on the same race (`--widescreen`): 747 frames shown at 16:9, 2 003
-at 4:3 (menus and loading), 120 606 HUD primitives and 7 250 billboards
-narrowed.
+Measured on the same race (`--widescreen`): 714 frames shown at 16:9, 2 003
+at 4:3 (menus and loading), 119 125 HUD primitives and 10 898 billboards
+narrowed; no holes at the edges (29.5 % of the pixels in the outer eighths
+filled in compared with the 4:3 view tests, and a test 4.5 times as wide
+adds nothing).
 
 ## Anti-aliasing: SSAA and MSAA
 

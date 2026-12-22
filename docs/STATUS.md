@@ -245,7 +245,7 @@ Each item may produce behaviour different from the real hardware.
 | D11 | Natives | native BS decoder time modelled linearly (+0.2 % aggregate over the 5 600-frame race; individual calls −7.7 % to +16 %, mean error 0.75 %) | slightly different video decoding pace; runs without overrides diverge (`B44C90EC`) |
 | D12 | MDEC/DMA | data transferred at once; completion delayed by a model | — |
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |
-| D14 | Enhanced renderers | mask bit not honoured by the GPU renderers; PGXP and widescreen experimental (widescreen changes what the game computes: the GTE projection and, to match it, the game's horizontal view tests, which keep up to about 20 pixels past the edges; see [GRAPHICS.md](GRAPHICS.md#validation-status)); 60 fps mode changes the pace | only with enhancements on |
+| D14 | Enhanced renderers | mask bit not honoured by the GPU renderers; widescreen changes what the game computes (the GTE projection while 3D is shown and, to match it, the game's horizontal view tests, which keep up to about 20 pixels past the edges; see [GRAPHICS.md](GRAPHICS.md#widescreen)); PGXP: polygons with unknown vertices drawn affine (0.13 % of the textured 3D area in the race); 60 fps mode changes the pace | only with enhancements on |
 | D15 | Physics step | the steady step (default) changes the game's timing on purpose: heavy scenes run slightly slower instead of taking longer steps | `original` restores the console behaviour |
 
 ### Original behaviour reproduced on purpose

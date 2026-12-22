@@ -15,6 +15,32 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - Version 0.0.5-alpha (Debian `1:0.0.5~alpha`). It covers every change
   below since 0.0.4-alpha01, above all the exact event dispatch (new golden
   values) and the native race routines with zero refused calls.
+- PGXP is complete (no longer experimental):
+  - the projection cache is open-addressed and keeps every vertex for four
+    display flips: the next frame's projections no longer overwrite
+    vertices the GPU is still drawing, and vertices of different depths on
+    the same pixel are all kept, each polygon taking the depths that agree
+    (`nr_pgxp_choose`);
+  - vertices the game derives from projected ones (billboard corners,
+    midpoints, unpacked and repacked coordinates) are followed through the
+    CPU (`src/psx/pgxp_cpu.c`, also called by the instruction-level
+    models) and added to the cache;
+  - polygons with some vertices unknown keep the precise positions within
+    one pixel and get an estimated depth when the known depths agree;
+    billboards get their sub-pixel position; 2D drawn after the last
+    projected polygon (the HUD) is drawn where the game placed it, even
+    where its vertices fall on projected pixels by chance;
+  - 5 600-frame race with `--pgxp`: 99.87 % of the textured 3D area is
+    drawn with precise positions and perspective (0.13 % affine);
+  - cost cut from 48.3 s to 33.2 s for that race (25.1 s without PGXP): a
+    presence filter, lookups bounded by how far the live generations'
+    stores went, and CPU tracking only for the instructions it follows.
+- Widescreen is complete (no longer experimental): the HUD and other 2D of
+  a 3D frame are narrowed around the screen centre, billboards around their
+  own centre, and frames that are mostly 2D (menus, loading screens,
+  movies) are shown at 4:3 with the GTE not narrowed meanwhile. Every
+  presenter honours the 4:3 frames (`nr_video_frame_rect`); widescreen
+  forces the 16:9 aspect. New unit test `pgxp frame`.
 - Widescreen: no more missing terrain or objects at the left and right edges.
   The game tested points against its own 4:3 view before projecting them,
   so everything only inside the wider view was dropped. An observer in the

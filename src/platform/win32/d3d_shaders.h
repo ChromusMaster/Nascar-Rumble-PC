@@ -151,6 +151,12 @@ NR_HLSL_COMMON_DECL
 "float3 grade_fx(float3 c, float k) { float3 l = s2l(c); float y0 = dot(l, float3(0.2126, 0.7152, 0.0722)); l *= float3(1.0 + 0.05 * k, 1.0, 1.0 - 0.06 * k);\n"
 "  float y1 = dot(l, float3(0.2126, 0.7152, 0.0722)); if (y1 > 0.0) l *= y0 / y1; float mx = max(l.r, max(l.g, l.b)); float mn = min(l.r, min(l.g, l.b));\n"
 "  float v = 1.0 + 0.15 * k * (1.0 - (mx > 0.0 ? (mx - mn) / mx : 0.0)); l = y0 + (l - y0) * v; return l2s(fitg(l, y0)); }\n"
+/* tone mapping and colour adjustments (nr_gfx_grade_pixel); before AMD FSR
+ * 1.0 they run on EASU's input (ffx_ld), see src/render/ffx.h */
+"float3 grade(float3 c) { c = tonemap(saturate(c), g_pfx.w);\n"
+"  c = saturate(c + g_pgrade.x * 0.5); c = saturate((c - 0.5) * g_pgrade.y + 0.5);\n"
+"  { float l = dot(c, float3(0.299, 0.587, 0.114)); c = saturate(l + (c - l) * g_pgrade.z); }\n"
+"  if (g_pgrade.w != 1.0) c = pow(c, 1.0 / g_pgrade.w); return c; }\n"
 "float4 ps_present(PSIn i) : SV_Target {\n"
 "  float2 px = floor(i.pos.xy) - g_pmisc.zw; float2 uv = (px + 0.5) / g_psize.zw;\n"
 "  int fx = (int)g_pfx.y; float k = g_pfx.z; float3 c;\n"
@@ -167,13 +173,7 @@ NR_HLSL_COMMON_DECL
 "  if (fx == 5) c += hashn((uint)px.x, (uint)px.y, (uint)g_pmisc.x) * 0.12 * k;\n"
 "  if (fx == 7) { c = grade_fx(c, k); c += hashn((uint)px.x, (uint)px.y, (uint)g_pmisc.x) * 0.06 * k; }\n"
 "  if (fx == 3 || fx == 1 || fx == 7) { float2 d = uv - 0.5; c *= 1.0 - (fx == 3 ? 0.75 : 0.45) * k * dot(d, d) * 2.0; }\n"
-"  c = saturate(c);\n"
-"  c = tonemap(c, g_pfx.w);\n"
-"  c = saturate(c + g_pgrade.x * 0.5);\n"
-"  c = saturate((c - 0.5) * g_pgrade.y + 0.5);\n"
-"  { float l = dot(c, float3(0.299, 0.587, 0.114)); c = saturate(l + (c - l) * g_pgrade.z); }\n"
-"  if (g_pgrade.w != 1.0) c = pow(c, 1.0 / g_pgrade.w);\n"
-"  return float4(c, 1.0);\n"
+"  return float4(grade(c), 1.0);\n"
 "}\n"
 "float4 ps_overlay(PSIn i) : SV_Target { return t0.Load(int3((int2)floor(i.uv), 0)); }\n";
 
@@ -356,7 +356,9 @@ static const char k_hlsl_sm3[] =
  * build time; a program is k_hlsl_sm4 + k_hlsl_ffx_defs + ffx_a.h + glue +
  * ffx_cas.h or ffx_fsr1.h + main, compiled with the other shaders' profile.
  * Constants of these passes: g_psize = input w, h, output w, h; g_pmisc.zw =
- * output origin in the target; g_color.x = sharpness (CAS 0..1, RCAS stops).
+ * output origin in the target; g_color.x = sharpness (CAS 0..1, RCAS stops);
+ * g_color.y = 1: EASU grades its input (grade(), tone mapping and colour
+ * adjustments before the upscaling, as AMD asks).
  * The constant setup of AMD (CasSetup, FsrEasuCon, FsrRcasCon) runs in the
  * shader from those values. */
 static const char k_hlsl_ffx_defs[] = "#define A_GPU 1\n#define A_HLSL 1\n";
@@ -365,30 +367,44 @@ static const char k_hlsl_ffx_defs[] = "#define A_GPU 1\n#define A_HLSL 1\n";
 static const char k_hlsl_cas_glue[] =
 "AF3 CasLoad(ASU2 p) { p = clamp(p, int2(0, 0), (int2)g_psize.xy - 1); return t0.Load(int3(p, 0)).rgb; }\n"
 "void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) { r *= r; g *= g; b *= b; }\n";
+/* Noise floor (ours, around AMD's passes): no sharpening where the 3x3
+ * neighbourhood spans less than about one 15-bit step (the console's 4x4
+ * dither, flat gradients), full sharpening from about three steps (edges).
+ * Without it CAS and RCAS turned the dither into a checkerboard of dots. */
+#define NR_HLSL_NOISE_FLOOR(LOAD) \
+"float nr_floor_k(int2 p) { float lo = 1.0, hi = 0.0; int y, x;\n" \
+"  [unroll] for (y = -1; y <= 1; y++) [unroll] for (x = -1; x <= 1; x++) {\n" \
+"    float l = dot(" LOAD "(p + int2(x, y)), float3(0.299, 0.587, 0.114)); lo = min(lo, l); hi = max(hi, l); }\n" \
+"  return smoothstep(10.0 / 255.0, 28.0 / 255.0, hi - lo); }\n"
 static const char k_hlsl_cas_main[] =
+NR_HLSL_NOISE_FLOOR("CasLoad")
 "float4 ps_cas(PSIn i) : SV_Target { AU4 c0, c1; CasSetup(c0, c1, g_color.x, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
-"  AF3 c; CasFilter(c.r, c.g, c.b, AU2(floor(i.pos.xy - g_pmisc.zw)), c0, c1, true); return float4(sqrt(c), 1.0); }\n";
+"  int2 p = (int2)floor(i.pos.xy - g_pmisc.zw); AF3 c; CasFilter(c.r, c.g, c.b, AU2(p), c0, c1, true);\n"
+"  return float4(lerp(CasLoad(p), sqrt(c), nr_floor_k(p)), 1.0); }\n";
 /* FSR 1.0: EASU reads groups of 2x2 texels (gather4 order: (0,1) (1,1) (1,0)
  * (0,0)); Shader Model 4.0 has no Gather, so the four texels are loaded one by
  * one, with the same clamp to the picture edge as a clamped sampler */
 static const char k_hlsl_fsr_glue[] =
-"float3 ffx_ld(int2 p) { p = clamp(p, int2(0, 0), (int2)g_psize.xy - 1); return t0.Load(int3(p, 0)).rgb; }\n"
+"float3 ffx_ld(int2 p) { p = clamp(p, int2(0, 0), (int2)g_psize.xy - 1); float3 c = t0.Load(int3(p, 0)).rgb; return g_color.y > 0.5 ? grade(c) : c; }\n"
 "float4 ffx_gather(float2 p, int c) { int2 b = (int2)floor(p * g_psize.xy - 0.5);\n"
 "  float3 ta = ffx_ld(b + int2(0, 1)), tb = ffx_ld(b + int2(1, 1)), tc = ffx_ld(b + int2(1, 0)), td = ffx_ld(b);\n"
 "  return float4(ta[c], tb[c], tc[c], td[c]); }\n"
 "#define FSR_EASU_F 1\n"
 "#define FSR_RCAS_F 1\n"
+"#define FSR_RCAS_DENOISE 1\n"
 "AF4 FsrEasuRF(AF2 p) { return ffx_gather(p, 0); }\n"
 "AF4 FsrEasuGF(AF2 p) { return ffx_gather(p, 1); }\n"
 "AF4 FsrEasuBF(AF2 p) { return ffx_gather(p, 2); }\n"
 "AF4 FsrRcasLoadF(ASU2 p) { return float4(ffx_ld(p), 1.0); }\n"
 "void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}\n";
 static const char k_hlsl_fsr_main[] =
+NR_HLSL_NOISE_FLOOR("ffx_ld")
 "float4 ps_easu(PSIn i) : SV_Target { AU4 c0, c1, c2, c3;\n"
 "  FsrEasuCon(c0, c1, c2, c3, g_psize.x, g_psize.y, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
 "  AF3 c; FsrEasuF(c, AU2(floor(i.pos.xy - g_pmisc.zw)), c0, c1, c2, c3); return float4(c, 1.0); }\n"
 "float4 ps_rcas(PSIn i) : SV_Target { AU4 c0; FsrRcasCon(c0, g_color.x);\n"
-"  AF3 c; FsrRcasF(c.r, c.g, c.b, AU2(floor(i.pos.xy - g_pmisc.zw)), c0); return float4(c, 1.0); }\n";
+"  int2 p = (int2)floor(i.pos.xy - g_pmisc.zw); AF3 c; FsrRcasF(c.r, c.g, c.b, AU2(p), c0);\n"
+"  return float4(lerp(ffx_ld(p), c, nr_floor_k(p)), 1.0); }\n";
 /* Direct3D 9 (CAS only): Shader Model 3 has no integer operations nor bit
  * casts, so ffx_a.h is replaced by these float-only definitions of the names
  * ffx_cas.h uses (its constants stay plain floats) and CAS takes its exact
@@ -422,7 +438,12 @@ static const char k_hlsl_sm3_cas_glue[] =
 "float3 CasLoad(float2 p) { p = clamp(p, 0.0, g_psize.xy - 1.0); return tload(p).rgb; }\n"
 "void CasInput(inout float r, inout float g, inout float b) { r *= r; g *= g; b *= b; }\n";
 static const char k_hlsl_sm3_cas_main[] =
+"float nr_floor_k(float2 p) { float lo = 1.0, hi = 0.0;\n"
+"  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n"
+"    float l = dot(CasLoad(p + float2(x, y)), float3(0.299, 0.587, 0.114)); lo = min(lo, l); hi = max(hi, l); }\n"
+"  return smoothstep(10.0 / 255.0, 28.0 / 255.0, hi - lo); }\n"
 "float4 ps_cas(PSIn i) : COLOR0 { float4 c0, c1; CasSetup(c0, c1, g_color.x, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
-"  float3 c; CasFilter(c.r, c.g, c.b, floor(i.vpos - g_pmisc.zw), c0, c1, true); return float4(sqrt(c), 1.0); }\n";
+"  float2 p = floor(i.vpos - g_pmisc.zw); float3 c; CasFilter(c.r, c.g, c.b, p, c0, c1, true);\n"
+"  return float4(lerp(CasLoad(p), sqrt(c), nr_floor_k(p)), 1.0); }\n";
 
 #endif

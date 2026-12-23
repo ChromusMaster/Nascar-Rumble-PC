@@ -111,6 +111,13 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   only hands each frame's samples and scene over. The scripted race takes
   21.7–22.2 s instead of 24.2 s (Release), no longer than with the console's
   audio; the own engine's output is identical byte for byte.
+- AMD FSR 1.0 and CAS: the passes follow AMD's order (tone mapping and
+  colour before them, CRT/scanlines/grain/vignette after them; CAS used to
+  sharpen the scanlines); RCAS runs AMD's noise detection and both leave
+  the console's dither unsharpened (a noise floor of about one 15-bit
+  step). Measured on race captures: overshoot around HUD digits with FSR
+  0.2 from 4.8 % to 1.6 % of pixels, dither noise of the asphalt with CAS
+  back to the bilinear level, less flicker in motion (docs/GRAPHICS.md).
 - `--verify-natives` no longer stalls with the native trials (seen from a
   snapshot of the race: the CD-ROM read past the end of the disc and the
   game stopped). The native now runs first; the machine (RAM, scratchpad,

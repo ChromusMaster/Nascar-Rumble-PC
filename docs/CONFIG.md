@@ -205,7 +205,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--gamedata DIR`, `--list-discs` | `gamedata` folder / list the images found |
 | `--language NAME`, `--mod LIST` | language and other mods ([MODS.md](MODS.md)) |
 | `--dump-assets DIR` | write the textures and sounds the game uses to DIR, named for an asset pack ([MODS.md](MODS.md#asset-packs)) |
-| `--telemetry N` | headless: log the player's speed and lap, the camera and the placed voices every N frames ([RAM_MAP.md](RAM_MAP.md)) |
+| `--telemetry N` | headless: log the player's speed, lap and race position (single-player races), the camera and the placed voices every N frames ([RAM_MAP.md](RAM_MAP.md)) |
 | `--audio KEY=VALUE` | an `[audio]` setting ([AUDIO.md](AUDIO.md)), e.g. `--audio spatial=headphones` |
 | `--gte-log A,B`, `--voice-log A,B` | diagnostics: every perspective transform of frames A and B, the sounding SPU voices of frames A to B (local analysis; outputs stay on your PC) |
 | `--renderer R` | renderer name (headless always draws with the software renderer) |

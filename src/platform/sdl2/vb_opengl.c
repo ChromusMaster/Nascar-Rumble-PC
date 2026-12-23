@@ -576,13 +576,22 @@ static void capture(nr_vbackend *b, glb *d)
 }
 
 /* one AMD pass (EASU or RCAS) from a sw x sh picture into dst */
-static void ffx_pass(glb *d, int prog, GLuint src, int sw, int sh, gtex *dst, float sharpness)
+static void ffx_pass(glb *d, int prog, GLuint src, int sw, int sh, gtex *dst, float sharpness, bool grade)
 {
     set_target(d, dst);
     d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)dst->w; d->cbd.psize[3] = (float)dst->h;
     d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
     d->cbd.color[0] = sharpness;
+    d->cbd.color[1] = grade ? 1.0f : 0.0f;
     quad_draw(d, prog, src, 0, 0, dst->w, dst->h);
+}
+
+/* tone mapping and colour adjustments of the settings, or none */
+static void grade_cb(glb *d, bool on)
+{
+    d->cbd.pfx[3] = on ? (float)d->s.tonemap : 0.0f;
+    d->cbd.pgrade[0] = on ? d->s.brightness : 0.0f; d->cbd.pgrade[1] = on ? d->s.contrast : 1.0f;
+    d->cbd.pgrade[2] = on ? d->s.saturation : 1.0f; d->cbd.pgrade[3] = on ? d->s.gamma : 1.0f;
 }
 
 static void gl_present(nr_vbackend *b, const nr_vpresent *p)
@@ -607,36 +616,54 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
     if (src) {
         nr_ffx_plan fx;
         int scaling = (int)d->s.scaling, native_h = p->native_h > 0 ? p->native_h : sh;
+        bool effects = d->s.post_fx != GFX_FX_OFF;
         nr_video_frame_rect(&d->s, p, d->win_w, d->win_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, d->prog[GP_EASU] && d->prog[GP_RCAS], d->prog[GP_CAS] != 0, sw, sh, w, h);
-        if (fx.fsr1 && t_make(d, &d->ffx_a, w, h, true) && t_make(d, &d->ffx_b, w, h, true)) {
-            /* FSR 1.0 enlarges to the output size; present then maps 1:1 */
-            ffx_pass(d, GP_EASU, src, sw, sh, &d->ffx_a, 0.0f);
-            ffx_pass(d, GP_RCAS, d->ffx_a.tex, w, h, &d->ffx_b, d->s.fsr1_sharpness);
-            src = d->ffx_b.tex; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
-        }
-        if (fx.cas && !t_make(d, &d->ffx_a, w, h, true)) fx.cas = false;
-        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pfx[0] = (float)native_h;
-        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
-        d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
-        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)scaling;
+        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength;
+        grade_cb(d, true);
+        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF);
+        /* order (src/render/ffx.h): tone mapping and colour, then FSR 1.0 or
+         * CAS, then the screen effects */
+        if (fx.fsr1 && t_make(d, &d->ffx_a, w, h, true) && t_make(d, &d->ffx_b, w, h, true)) {
+            /* EASU grades its input and enlarges to the output size; present
+             * then maps 1:1 and adds the effects only */
+            ffx_pass(d, GP_EASU, src, sw, sh, &d->ffx_a, 0.0f, true);
+            ffx_pass(d, GP_RCAS, d->ffx_a.tex, w, h, &d->ffx_b, d->s.fsr1_sharpness, false);
+            src = d->ffx_b.tex; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+            grade_cb(d, false);
+        }
+        if (fx.cas && (!t_make(d, &d->ffx_a, w, h, true) || (effects && !t_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
+        d->cbd.pmisc[1] = (float)scaling;
         if (fx.cas) {
-            /* CAS sharpens the finished picture: present off screen first */
+            /* scaling, tone mapping and colour off screen, then CAS; the
+             * effects are applied to CAS's result */
             set_target(d, &d->ffx_a);
+            d->cbd.pfx[1] = (float)GFX_FX_OFF;
             d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
             quad_draw(d, GP_PRESENT, src, 0, 0, w, h);
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            if (effects) {
+                set_target(d, &d->ffx_b);
+                quad_draw(d, GP_CAS, d->ffx_a.tex, 0, 0, w, h);
+                src = d->ffx_b.tex; sw = w; sh = h;
+                d->cbd.pfx[1] = (float)d->s.post_fx;
+                d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST;
+                grade_cb(d, false);
+                fx.cas = false;
+            }
         }
         set_target(d, NULL);
         GL.Disable(GL_SCISSOR_TEST);
         GL.ClearColor(0, 0, 0, 1);
         GL.Clear(GL_COLOR_BUFFER_BIT);
         if (fx.cas) {
-            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-            d->cbd.color[0] = d->s.cas_sharpness;
             quad_draw(d, GP_CAS, d->ffx_a.tex, x, y, x + w, y + h);
         } else {
+            d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
             quad_draw(d, GP_PRESENT, src, x, y, x + w, y + h);
         }

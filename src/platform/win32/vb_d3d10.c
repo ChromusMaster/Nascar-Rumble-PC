@@ -525,13 +525,22 @@ static void capture(nr_vbackend *b, d10 *d)
 }
 
 /* one AMD pass (EASU or RCAS) from a sw x sh picture into dst */
-static void ffx_pass(d10 *d, ID3D10PixelShader *ps, ID3D10ShaderResourceView *src, int sw, int sh, rt_tex *dst, float sharpness)
+static void ffx_pass(d10 *d, ID3D10PixelShader *ps, ID3D10ShaderResourceView *src, int sw, int sh, rt_tex *dst, float sharpness, bool grade)
 {
     set_target(d, dst->rtv, dst->w, dst->h);
     d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)dst->w; d->cbd.psize[3] = (float)dst->h;
     d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
     d->cbd.color[0] = sharpness;
+    d->cbd.color[1] = grade ? 1.0f : 0.0f;
     quad_draw(d, ps, src, 0, 0, dst->w, dst->h);
+}
+
+/* tone mapping and colour adjustments of the settings, or none */
+static void grade_cb(d10 *d, bool on)
+{
+    d->cbd.pfx[3] = on ? (float)d->s.tonemap : 0.0f;
+    d->cbd.pgrade[0] = on ? d->s.brightness : 0.0f; d->cbd.pgrade[1] = on ? d->s.contrast : 1.0f;
+    d->cbd.pgrade[2] = on ? d->s.saturation : 1.0f; d->cbd.pgrade[3] = on ? d->s.gamma : 1.0f;
 }
 
 static void d10_present(nr_vbackend *b, const nr_vpresent *p)
@@ -558,34 +567,52 @@ static void d10_present(nr_vbackend *b, const nr_vpresent *p)
     if (src) {
         nr_ffx_plan fx;
         int scaling = (int)d->s.scaling, native_h = p->native_h > 0 ? p->native_h : sh;
+        bool effects = d->s.post_fx != GFX_FX_OFF;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, d->ps_easu && d->ps_rcas, d->ps_cas != NULL, sw, sh, w, h);
-        if (fx.fsr1 && rt_make(d, &d->ffx_a, w, h, true) && rt_make(d, &d->ffx_b, w, h, true)) {
-            /* FSR 1.0 enlarges to the output size; present then maps 1:1 */
-            ffx_pass(d, d->ps_easu, src, sw, sh, &d->ffx_a, 0.0f);
-            ffx_pass(d, d->ps_rcas, d->ffx_a.srv, w, h, &d->ffx_b, d->s.fsr1_sharpness);
-            src = d->ffx_b.srv; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
-        }
-        if (fx.cas && !rt_make(d, &d->ffx_a, w, h, true)) fx.cas = false;
-        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pfx[0] = (float)native_h;
-        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
-        d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
-        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)scaling;
+        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength;
+        grade_cb(d, true);
+        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF);
+        /* order (src/render/ffx.h): tone mapping and colour, then FSR 1.0 or
+         * CAS, then the screen effects */
+        if (fx.fsr1 && rt_make(d, &d->ffx_a, w, h, true) && rt_make(d, &d->ffx_b, w, h, true)) {
+            /* EASU grades its input and enlarges to the output size; present
+             * then maps 1:1 and adds the effects only */
+            ffx_pass(d, d->ps_easu, src, sw, sh, &d->ffx_a, 0.0f, true);
+            ffx_pass(d, d->ps_rcas, d->ffx_a.srv, w, h, &d->ffx_b, d->s.fsr1_sharpness, false);
+            src = d->ffx_b.srv; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+            grade_cb(d, false);
+        }
+        if (fx.cas && (!rt_make(d, &d->ffx_a, w, h, true) || (effects && !rt_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
+        d->cbd.pmisc[1] = (float)scaling;
         if (fx.cas) {
-            /* CAS sharpens the finished picture: present off screen first */
+            /* scaling, tone mapping and colour off screen, then CAS; the
+             * effects are applied to CAS's result */
             set_target(d, d->ffx_a.rtv, w, h);
+            d->cbd.pfx[1] = (float)GFX_FX_OFF;
             d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
             quad_draw(d, d->ps_present, src, 0, 0, w, h);
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            if (effects) {
+                set_target(d, d->ffx_b.rtv, w, h);
+                quad_draw(d, d->ps_cas, d->ffx_a.srv, 0, 0, w, h);
+                src = d->ffx_b.srv; sw = w; sh = h;
+                d->cbd.pfx[1] = (float)d->s.post_fx;
+                d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST;
+                grade_cb(d, false);
+                fx.cas = false;
+            }
         }
         set_target(d, d->bb_rtv, d->bb_w, d->bb_h);
         ID3D10Device_ClearRenderTargetView(d->dev, d->bb_rtv, black);
         if (fx.cas) {
-            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-            d->cbd.color[0] = d->s.cas_sharpness;
             quad_draw(d, d->ps_cas, d->ffx_a.srv, x, y, x + w, y + h);
         } else {
+            d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
             quad_draw(d, d->ps_present, src, x, y, x + w, y + h);
         }

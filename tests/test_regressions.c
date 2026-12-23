@@ -391,6 +391,11 @@ static void test_ffx(void)
     CHECK(j && j[0] == 0);
     free(j);
     CHECK(nr_ffx_source(NR_FFX_SRC_COUNT) == NULL);
+    /* the grading pass before FSR 1.0 / CAS is skipped only when neutral */
+    nr_gfx_defaults(&s);
+    CHECK(nr_gfx_grading_identity(&s));
+    s.gamma = 1.1f; CHECK(!nr_gfx_grading_identity(&s)); s.gamma = 1.0f;
+    s.tonemap = GFX_TM_ACES; CHECK(!nr_gfx_grading_identity(&s)); s.tonemap = GFX_TM_OFF;
     /* FSR 1.0 only when it enlarges and the renderer built it */
     nr_gfx_defaults(&s);
     s.fsr1 = true;

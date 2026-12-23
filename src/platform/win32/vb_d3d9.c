@@ -51,6 +51,7 @@ typedef struct {
     int bb_w, bb_h;
     tex9 vram, vread, internal, upload, picture, overlay;
     tex9 ffx_a;   /* output-size picture that CAS reads */
+    tex9 ffx_b;   /* CAS's result when screen effects follow it */
     tex9 atlas;   /* texture replacements (render/texrep.h), sampler 1 */
     int atlas_n;
     int sx, sy, S, ax, ay;
@@ -509,28 +510,41 @@ static void d9_present(nr_vbackend *b, const nr_vpresent *p)
     }
     if (src) {
         nr_ffx_plan fx;
+        bool effects = d->s.post_fx != GFX_FX_OFF;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, false, d->ps_cas != NULL, sw, sh, w, h);
-        if (fx.cas && !t_make(d, &d->ffx_a, w, h, true)) fx.cas = false;
+        if (fx.cas && (!t_make(d, &d->ffx_a, w, h, true) || (effects && !t_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pfx[0] = (float)(p->native_h > 0 ? p->native_h : sh);
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
         d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
         d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)d->s.scaling;
         if (fx.cas) {
-            /* CAS sharpens the finished picture: present off screen first */
+            /* order (src/render/ffx.h): scaling, tone mapping and colour off
+             * screen, then CAS, then the screen effects on its result */
             set_target(d, d->ffx_a.surf, w, h);
+            d->cbd.pfx[1] = (float)GFX_FX_OFF;
             d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
             quad(d, d->ps_present, src, 0, 0, 0, w, h, 0, 0);
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            if (effects) {
+                set_target(d, d->ffx_b.surf, w, h);
+                quad(d, d->ps_cas, &d->ffx_a, 0, 0, 0, w, h, 0, 0);
+                src = &d->ffx_b; sw = w; sh = h;
+                d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[3] = 0.0f;
+                d->cbd.pgrade[0] = 0.0f; d->cbd.pgrade[1] = 1.0f; d->cbd.pgrade[2] = 1.0f; d->cbd.pgrade[3] = 1.0f;
+                d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST;
+                fx.cas = false;
+            }
         }
         set_target(d, d->bb, d->bb_w, d->bb_h);
         IDirect3DDevice9Ex_Clear(d->dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0);
         if (fx.cas) {
-            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-            d->cbd.color[0] = d->s.cas_sharpness;
             quad(d, d->ps_cas, &d->ffx_a, 0, x, y, x + w, y + h, 0, 0);
         } else {
+            d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
             quad(d, d->ps_present, src, 0, x, y, x + w, y + h, 0, 0);
         }
@@ -554,7 +568,7 @@ static void d9_shutdown(nr_vbackend *b)
     d9 *d = (d9 *)b->impl;
     if (!d) return;
     t_free(&d->vram); t_free(&d->vread); t_free(&d->internal); t_free(&d->upload); t_free(&d->picture); t_free(&d->overlay);
-    t_free(&d->ffx_a); t_free(&d->atlas);
+    t_free(&d->ffx_a); t_free(&d->ffx_b); t_free(&d->atlas);
 #define REL(x, T) if (x) T##_Release(x)
     REL(d->capsurf, IDirect3DSurface9); REL(d->bb, IDirect3DSurface9);
     REL(d->ps_prim, IDirect3DPixelShader9); REL(d->ps_upload, IDirect3DPixelShader9); REL(d->ps_copy, IDirect3DPixelShader9);

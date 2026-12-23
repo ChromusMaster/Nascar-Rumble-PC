@@ -183,6 +183,11 @@ void nr_gfx_color_grade(float c[3], float k)
     for (i = 0; i < 3; i++) c[i] = nr_gfx_linear_to_srgb(l[i]);
 }
 
+bool nr_gfx_grading_identity(const nr_gfx_settings *s)
+{
+    return s->tonemap == GFX_TM_OFF && s->brightness == 0.0f && s->contrast == 1.0f && s->saturation == 1.0f && s->gamma == 1.0f;
+}
+
 void nr_gfx_grade_pixel(const nr_gfx_settings *s, float c[3])
 {
     int i;

@@ -92,6 +92,9 @@ const char *nr_gfx_tonemap_name(nr_gfx_tonemap t);
 /* Final colour adjustment chain shared by the software and GPU paths
  * (documented formulas so all backends match). Input/output 0..1. */
 void nr_gfx_grade_pixel(const nr_gfx_settings *s, float rgb[3]);
+/* true when nr_gfx_grade_pixel changes nothing (tone mapping off, neutral
+ * brightness, contrast, saturation and gamma) */
+bool nr_gfx_grading_identity(const nr_gfx_settings *s);
 float nr_gfx_srgb_to_linear(float c);
 float nr_gfx_linear_to_srgb(float c);
 float nr_gfx_tonemap_exposure(nr_gfx_tonemap t);

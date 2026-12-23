@@ -169,7 +169,7 @@ with AMD's code (`-DNR_FSR=ON`, `-DNR_CAS=ON`; see
 | PGXP | 5,600-frame race: 1,413,742 polygons precise, 2,849 partial (2,596 with an estimated depth); 99.87 % of the textured 3D area drawn with precise positions and perspective; 33.2 s headless against 25.1 s without PGXP; console VRAM unchanged (data test) |
 | Widescreen | screenshots of the single-player and two-player races and of menus: HUD in proportion, billboards narrowed, menus and loading at 4:3, no holes at the edges (29.5 % of the outer-eighth pixels filled in against the 4:3 view tests) |
 | No game code | routine signatures are CRC32 only; `geometry_paths.c` and `race.c` removed with byte-identical frames; history rewritten with stubs |
-| Renderers | built with GCC and MSVC; PGXP and widescreen checked with the software renderer only; the GPU renderers were not run in a window for this version |
+| Renderers | built with GCC and MSVC; every GPU renderer run in a window on Windows 10 (NVIDIA): PGXP, widescreen, FSR 1.0 / CAS (A/B captures), mask bit pixel-identical to software at 1× |
 | Performance | 5,600 frames headless: 23.2 s (241 frames/s) without enhancements |
 
 ### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `89266c5`)
@@ -464,8 +464,11 @@ exit). None of these was triggered by the game in the tests.
    broke the bit extraction of `k_hlsl_sm3`. Fixed the same day: `ps_prim`
    rounds them back to whole numbers. Direct3D 9 with PGXP now matches
    Direct3D 10 (mean difference 0.08/255, the rest from CAS's exact path),
-   and without PGXP its picture is unchanged pixel for pixel. Still to check:
-   menus and loading screens on the GPU renderers.
+   and without PGXP its picture is unchanged pixel for pixel. Menus on
+   2026-12-23: Direct3D 12 with the user's settings on the vehicle and
+   track selection screens, and every GPU renderer through the intro and
+   title screen (mask bit test), with no fault. The loading screens were
+   only passed through.
 0. Run a crash on Linux; test Direct3D device loss on real hardware.
    Plan of 2026-12-22 (the user's decision): full races, championship,
    every track and two players to the end, and the menus and loading
@@ -499,7 +502,11 @@ exit). None of these was triggered by the game in the tests.
 6. Run on real Windows with a graphics card, especially Direct3D 12; build
    with MSVC.
 7. Mask bit in the GPU renderers: done on 2026-12-23 (see
-   [GRAPHICS.md](GRAPHICS.md)).
+   [GRAPHICS.md](GRAPHICS.md)). AMD FSR 1.0 / CAS audited the same day
+   (pass order, colour space, noise floor; A/B numbers in GRAPHICS.md).
+   Open there: the game's HUD goes through FSR/CAS because the console
+   draws it into the same frame; drawing it after the upscaling needs the
+   2D primitives rendered apart and composited at the window resolution.
 8. Document the CTRL/SHOC resource types and car/track formats for mods.
    Done on 2026-12-22: texture pages (`Cpag`), the track's centre line and
    mesh (`TCRV`, `TSEG`) and the car roster; on 2026-12-23 `TTEX` (texture

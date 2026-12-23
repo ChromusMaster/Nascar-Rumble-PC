@@ -151,6 +151,10 @@ static const char k_glsl_fs_common[] =
 "vec3 grade_fx(vec3 c, float k) { vec3 l = s2l(c); float y0 = dot(l, vec3(0.2126, 0.7152, 0.0722)); l *= vec3(1.0 + 0.05 * k, 1.0, 1.0 - 0.06 * k);\n"
 "  float y1 = dot(l, vec3(0.2126, 0.7152, 0.0722)); if (y1 > 0.0) l *= y0 / y1; float mx = max(l.r, max(l.g, l.b)); float mn = min(l.r, min(l.g, l.b));\n"
 "  float v = 1.0 + 0.15 * k * (1.0 - (mx > 0.0 ? (mx - mn) / mx : 0.0)); l = y0 + (l - y0) * v; return l2s(fitg(l, y0)); }\n"
+"vec3 grade(vec3 c) { c = tonemap(clamp(c, 0.0, 1.0), g_pfx.w);\n"
+"  c = clamp(c + g_pgrade.x * 0.5, 0.0, 1.0); c = clamp((c - 0.5) * g_pgrade.y + 0.5, 0.0, 1.0);\n"
+"  { float l = dot(c, vec3(0.299, 0.587, 0.114)); c = clamp(l + (c - l) * g_pgrade.z, 0.0, 1.0); }\n"
+"  if (g_pgrade.w != 1.0) c = pow(c, vec3(1.0 / g_pgrade.w)); return c; }\n"
 "vec4 ps_present() {\n"
 "  vec2 px = floor(fragpos()) - g_pmisc.zw; vec2 uv = (px + 0.5) / g_psize.zw;\n"
 "  int fx = int(g_pfx.y); float k = g_pfx.z; vec3 c;\n"
@@ -167,13 +171,7 @@ static const char k_glsl_fs_common[] =
 "  if (fx == 5) c += hashn(uint(px.x), uint(px.y), uint(g_pmisc.x)) * 0.12 * k;\n"
 "  if (fx == 7) { c = grade_fx(c, k); c += hashn(uint(px.x), uint(px.y), uint(g_pmisc.x)) * 0.06 * k; }\n"
 "  if (fx == 3 || fx == 1 || fx == 7) { vec2 d = uv - 0.5; c *= 1.0 - (fx == 3 ? 0.75 : 0.45) * k * dot(d, d) * 2.0; }\n"
-"  c = clamp(c, 0.0, 1.0);\n"
-"  c = tonemap(c, g_pfx.w);\n"
-"  c = clamp(c + g_pgrade.x * 0.5, 0.0, 1.0);\n"
-"  c = clamp((c - 0.5) * g_pgrade.y + 0.5, 0.0, 1.0);\n"
-"  { float l = dot(c, vec3(0.299, 0.587, 0.114)); c = clamp(l + (c - l) * g_pgrade.z, 0.0, 1.0); }\n"
-"  if (g_pgrade.w != 1.0) c = pow(c, vec3(1.0 / g_pgrade.w));\n"
-"  return vec4(c, 1.0);\n"
+"  return vec4(grade(c), 1.0);\n"
 "}\n"
 "vec4 ps_overlay() { return texelFetch(t0, ivec2(floor(v_uv)), 0); }\n";
 
@@ -193,17 +191,26 @@ static const char k_glsl_ffx_defs[] = "#define A_GPU 1\n#define A_GLSL 1\n";
 static const char k_glsl_cas_glue[] =
 "AF3 CasLoad(ASU2 p) { p = clamp(p, ivec2(0, 0), ivec2(g_psize.xy) - 1); return texelFetch(t0, p, 0).rgb; }\n"
 "void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) { r *= r; g *= g; b *= b; }\n";
+/* noise floor around CAS and RCAS: see NR_HLSL_NOISE_FLOOR in d3d_shaders.h */
+#define NR_GLSL_NOISE_FLOOR(LOAD) \
+"float nr_floor_k(ivec2 p) { float lo = 1.0, hi = 0.0;\n" \
+"  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n" \
+"    float l = dot(" LOAD "(p + ivec2(x, y)), vec3(0.299, 0.587, 0.114)); lo = min(lo, l); hi = max(hi, l); }\n" \
+"  return smoothstep(10.0 / 255.0, 28.0 / 255.0, hi - lo); }\n"
 static const char k_glsl_cas_main[] =
+NR_GLSL_NOISE_FLOOR("CasLoad")
 "vec4 ps_cas() { AU4 c0, c1; CasSetup(c0, c1, g_color.x, g_psize.x, g_psize.y, g_psize.z, g_psize.w);\n"
-"  AF3 c; CasFilter(c.r, c.g, c.b, AU2(floor(fragpos() - g_pmisc.zw)), c0, c1, true); return vec4(sqrt(c), 1.0); }\n"
+"  ivec2 p = ivec2(floor(fragpos() - g_pmisc.zw)); AF3 c; CasFilter(c.r, c.g, c.b, AU2(p), c0, c1, true);\n"
+"  return vec4(mix(CasLoad(p), sqrt(c), nr_floor_k(p)), 1.0); }\n"
 "void main() { o_col = ps_cas(); }\n";
 static const char k_glsl_fsr_glue[] =
-"vec3 ffx_ld(ivec2 p) { p = clamp(p, ivec2(0, 0), ivec2(g_psize.xy) - 1); return texelFetch(t0, p, 0).rgb; }\n"
+"vec3 ffx_ld(ivec2 p) { p = clamp(p, ivec2(0, 0), ivec2(g_psize.xy) - 1); vec3 c = texelFetch(t0, p, 0).rgb; return g_color.y > 0.5 ? grade(c) : c; }\n"
 "vec4 ffx_gather(vec2 p, int c) { ivec2 b = ivec2(floor(p * g_psize.xy - 0.5));\n"
 "  vec3 ta = ffx_ld(b + ivec2(0, 1)), tb = ffx_ld(b + ivec2(1, 1)), tc = ffx_ld(b + ivec2(1, 0)), td = ffx_ld(b);\n"
 "  return vec4(ta[c], tb[c], tc[c], td[c]); }\n"
 "#define FSR_EASU_F 1\n"
 "#define FSR_RCAS_F 1\n"
+"#define FSR_RCAS_DENOISE 1\n"
 "AF4 FsrEasuRF(AF2 p) { return ffx_gather(p, 0); }\n"
 "AF4 FsrEasuGF(AF2 p) { return ffx_gather(p, 1); }\n"
 "AF4 FsrEasuBF(AF2 p) { return ffx_gather(p, 2); }\n"
@@ -215,8 +222,10 @@ static const char k_glsl_easu_main[] =
 "  AF3 c; FsrEasuF(c, AU2(floor(fragpos() - g_pmisc.zw)), c0, c1, c2, c3); return vec4(c, 1.0); }\n"
 "void main() { o_col = ps_easu(); }\n";
 static const char k_glsl_rcas_main[] =
+NR_GLSL_NOISE_FLOOR("ffx_ld")
 "vec4 ps_rcas() { AU4 c0; FsrRcasCon(c0, g_color.x);\n"
-"  AF3 c; FsrRcasF(c.r, c.g, c.b, AU2(floor(fragpos() - g_pmisc.zw)), c0); return vec4(c, 1.0); }\n"
+"  ivec2 p = ivec2(floor(fragpos() - g_pmisc.zw)); AF3 c; FsrRcasF(c.r, c.g, c.b, AU2(p), c0);\n"
+"  return vec4(mix(ffx_ld(p), c, nr_floor_k(p)), 1.0); }\n"
 "void main() { o_col = ps_rcas(); }\n";
 
 #endif

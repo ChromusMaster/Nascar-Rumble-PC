@@ -168,7 +168,7 @@ Version 0.0.5-alpha (2026-12-22): PGXP and widescreen were validated with
 screenshots of the software renderer (single-player and two-player races,
 menus); the GPU renderers use the same command list and the same 4:3
 presentation of menus (`nr_video_frame_rect`), and were built with GCC and
-MSVC but not run in a window for this version (pending: item 01 of
+MSVC but not run in a window at first (item 01 of
 [STATUS.md](STATUS.md#5-pending-next-steps)). On 2026-12-22 (branch
 `claude-features`) each GPU renderer raced in a window with PGXP and
 widescreen. OpenGL and Direct3D 10/11/12 were correct; Direct3D 9 drew the 3D
@@ -422,12 +422,36 @@ and each GPU renderer compiles them at start, wrapped in its own shader code
 logs "FSR 1.0 not used" / "CAS not used" and draws as before; the launcher
 says so in the row's help.
 
-Order of the passes in a frame (the in-game overlay is drawn after them):
+Order of the passes in a frame, as AMD asks: tone mapping and colour first,
+then the upscaling/sharpening, then the screen effects (CRT, scanlines,
+grain, vignette); the engine's own overlay (FPS, telemetry) last,
+unfiltered. Since 2026-12-23; before, the colour came after FSR and CAS ran
+after the screen effects (it sharpened the scanlines and the CRT mask).
 
 | Setting | Passes |
 |---|---|
-| FSR 1.0 | picture → EASU (enlarges to the window area) → RCAS (sharpening) → present (effects, tone mapping, colour; no further scaling) |
-| CAS | picture → present (scaling, effects, tone mapping, colour) → CAS → window |
+| FSR 1.0 | picture → EASU (tone mapping and colour applied to every texel it reads; enlarges to the window area) → RCAS (sharpening) → present (screen effects only, 1:1) |
+| CAS | picture → present (scaling, tone mapping, colour; no effect) → CAS → window; with a screen effect on: → CAS → present (the effect only, 1:1) → window |
+
+Colour space: the picture is 8-bit and sRGB-encoded (perceptual), which is
+what EASU and RCAS expect; CAS squares its inputs and takes the square root
+of its result (AMD's gamma 2.0 approximation for 8-bit pictures). Tone
+mapping itself converts to linear and back (`nr_gfx_grade_pixel`).
+
+The game's HUD (speedometer, map, position, messages) is not a separate
+layer: the console draws it into the same frame as the 3D, with the same
+blending, so it goes through FSR and CAS like the rest. Drawing it after
+the upscaling would need the 2D primitives of each frame rendered apart and
+composited at the window resolution (the widescreen code already tells them
+apart); it is not done.
+
+**Noise floor (ours).** Around CAS and RCAS the engine leaves pixels whose
+3×3 neighbourhood spans less than about one 15-bit step unsharpened
+(smooth ramp from 10/255 to 28/255 of luma range): the console's 4×4
+dither and flat gradients. RCAS also runs AMD's noise detection
+(`FSR_RCAS_DENOISE`). Without them CAS and RCAS turned the dither of the
+asphalt and the sky into a pattern of dots, strongest at internal
+resolution 4× where each dithered console pixel is a 4×4 block.
 
 ### AMD FSR 1.0
 
@@ -465,7 +489,7 @@ that depends on the local contrast: soft areas get more, strong edges less.
 | Item | Value |
 |---|---|
 | Setting | `video.cas = 1`, `video.cas_sharpness = 0.5` (0 … 1); `--cas S` |
-| Where | Effects tab; applied after the post-processing effect, tone mapping and colour adjustments, at the window resolution |
+| Where | Effects tab; applied after scaling, tone mapping and colour adjustments and before the screen effect, at the window resolution |
 | Renderers | OpenGL, Direct3D 9/10/11/12 (and `auto`); not software |
 | With FSR 1.0 | not applied: FSR's RCAS pass already sharpens |
 
@@ -480,6 +504,44 @@ Details of this integration:
   CAS runs its exact path (`CAS_GO_SLOWER`, no bit-trick approximations). The
   result differs from the other renderers by at most a few levels of 255.
 - The Effects tab preview (software) does not show CAS.
+
+### Validation (2026-12-23): A/B captures
+
+Scripted single race (Gold Rush 1), Direct3D 11, window 1280×960, frames
+5,050, 5,200, 5,350 and 5,500, internal resolution 1× (picture enlarged 4×)
+and 4× (CAS at 1:1; FSR in full screen 1920×1080, 1.125×), console dithering
+on. "Overshoot": share of pixels more than 6/255 outside the 2×2 texels of
+the 1× picture they come from (4×: outside the 3×3 neighbourhood of the
+unsharpened picture); "noise": standard deviation of the detail finer than
+a console pixel; "flicker": mean change of that detail between consecutive
+frames (5,490–5,497) while driving. Before → after the changes above.
+
+| Setting | HUD digits overshoot | Trees vs sky overshoot | Asphalt noise (bilinear 1.6) | Car decals overshoot | Flicker, trees / far road (bilinear 2.59 / 1.50) |
+|---|---|---|---|---|---|
+| FSR 1.0, 0.2 stops | 4.84 % → 1.61 % | 2.68 % → 0.53 % | 2.9 → 2.2 | 3.09 % → 0.68 % | 3.92 / 2.36 → 3.54 / 1.99 |
+| FSR 1.0, 0.5 stops | 1.64 % → 0.41 % | 0.78 % → 0.17 % | 2.6 → 2.2 | 0.93 % → 0.20 % | |
+| FSR 1.0, 0.8 stops | 0.53 % → 0.08 % | 0.21 % → 0.03 % | 2.5 → 2.2 | 0.30 % → 0.03 % | |
+| CAS 0.2 | 0.14 % → 0.00 % | 0.03 % → 0.02 % | 1.9 → 1.6 | 0.03 % → 0.00 % | |
+| CAS 0.5 | 0.22 % → 0.01 % | 0.06 % → 0.03 % | 2.0 → 1.6 | 0.08 % → 0.01 % | |
+| CAS 0.8 | 0.50 % → 0.09 % | 0.28 % → 0.08 % | 2.2 → 1.6 | 0.27 % → 0.05 % | 2.95 / 1.78 → 2.74 / 1.55 |
+| CAS 0.5, internal 4× | 12.2 % → 9.1 % | 20.5 % → 12.2 % | 5.3 → 3.6 (bilinear 3.5) | 25.5 % → 15.8 % | |
+| CAS 0.8, internal 4× | 19.7 % → 11.5 % | 33.1 % → 15.0 % | 6.1 → 3.6 | 36.4 % → 19.3 % | |
+
+At 4× the remaining overshoot is the sharpening of real edges (the 3×3
+reference is the unsharpened picture). Seen zoomed: no halo around the
+digits of the speedometer, the map line or the position; the dark rims that
+FSR 0.2 drew inside the white digits are mostly gone; the dither of the sky
+and asphalt is no longer emphasised; tree and rock edges against the sky
+keep a thin sharpened edge with CAS 0.8. EASU still draws the console's
+dither more crisply than the bilinear filter (it reconstructs it; noise
+2.2 against 1.6): 24-bit colour (no dithering) avoids it. The same frames
+on OpenGL, Direct3D 10 and 12 matched Direct3D 11 (identical; OpenGL
+within 2/255). With scanlines and ACES tone mapping, CAS no longer
+sharpens the scanlines.
+
+Not in the scripted race, so not checked: grandstands, fences, light poles,
+bridges and the start line; the tunnel of the stretch was only seen from a
+distance (frame 5,500).
 
 ### Validation (2026-12-22)
 

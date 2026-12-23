@@ -81,6 +81,16 @@ u64 gpu_vblank_change_bound(const psx *p)
     return first + (u64)k * (LINE_CYCLES_NUM / LINE_CYCLES_DEN);
 }
 
+/* Test hook (docs/TESTS.md): NR_TEST_MASK=1 turns on both mask bit settings
+ * (GP0 E6h) for everything drawn, so the GPU renderers can be compared with
+ * the software one on a feature this game never uses. */
+static bool test_mask(void)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("NR_TEST_MASK") != NULL;
+    return on != 0;
+}
+
 static void soft_reset(psx *p)
 {
     psx_gpu *g = &p->gpu;
@@ -90,7 +100,7 @@ static void soft_reset(psx *p)
     g->draw_x1 = g->draw_y1 = 0;
     g->draw_x2 = g->draw_y2 = 0;
     g->off_x = g->off_y = 0;
-    g->set_mask = g->check_mask = false;
+    g->set_mask = g->check_mask = test_mask();
     g->rect_flip_x = g->rect_flip_y = false;
     g->disp_x = g->disp_y = 0;
     g->hrange1 = 0x200; g->hrange2 = 0x200 + 256 * 10;
@@ -462,6 +472,28 @@ static void pgxp_line_end(psx_gpu *g, nr_rvtx *o, const vtx *v)
 #define NR_WS_NUM 3.0f
 #define NR_WS_DEN 4.0f
 #define NR_WS_MIN_3D 16u /* projected triangles that make a frame 3D */
+#define NR_WS_KEEP_3D 60u /* vblanks without 3D after which a half-covering 2D screen is 2D */
+#define NR_WS_GX 40 /* coarse grid for the share of the screen the 2D covers */
+#define NR_WS_GY 30
+
+/* marks the grid cells whose centre lies inside a 2D triangle */
+static void ws_cover(u8 grid[NR_WS_GY][NR_WS_GX], const nr_rcmd *r)
+{
+    float cw = (float)(r->clip_x2 - r->clip_x1 + 1) / NR_WS_GX, ch = (float)(r->clip_y2 - r->clip_y1 + 1) / NR_WS_GY;
+    float ax = r->v[0].x, ay = r->v[0].y, bx = r->v[1].x, by = r->v[1].y, cx = r->v[2].x, cy = r->v[2].y;
+    float d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    int gx, gy;
+    if (cw <= 0.0f || ch <= 0.0f || d == 0.0f) return;
+    for (gy = 0; gy < NR_WS_GY; gy++) {
+        float py = (float)r->clip_y1 + ((float)gy + 0.5f) * ch;
+        for (gx = 0; gx < NR_WS_GX; gx++) {
+            float px = (float)r->clip_x1 + ((float)gx + 0.5f) * cw;
+            float l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / d;
+            float l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / d;
+            if (l1 >= 0.0f && l2 >= 0.0f && l1 + l2 <= 1.0f) grid[gy][gx] = 1;
+        }
+    }
+}
 
 static void ws_narrow(nr_rvtx *v, unsigned n, float centre)
 {
@@ -478,7 +510,8 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
 {
     nr_pgxp *c = g->pgxp;
     u32 i, from = l->sorted <= l->n ? l->sorted : 0, n3d = 0, end3d = from;
-    float area2d = 0.0f, screen = 0.0f;
+    float area2d = 0.0f, screen = 0.0f, cover = 0.0f, covered = 0.0f;
+    static u8 grid[NR_WS_GY][NR_WS_GX];
     for (i = from; i < l->n; i++) {
         const nr_rcmd *r = &l->cmd[i];
         if (r->type == R_TRI && (r->flags & RF_PROJECTED_ALL) && !(r->flags & RF_SPRITE)) { n3d++; end3d = i + 1; }
@@ -501,22 +534,59 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
     }
     l->sorted = l->n;
     if (!c->widescreen) return;
+    memset(grid, 0, sizeof(grid));
     for (i = from; i < l->n; i++) {
         const nr_rcmd *r = &l->cmd[i];
         if (r->type != R_TRI) continue;
         if (!(r->flags & (RF_PROJECTED | RF_BILLBOARD))) {
             float a = ((float)r->v[1].x - r->v[0].x) * ((float)r->v[2].y - r->v[0].y) -
                       ((float)r->v[1].y - r->v[0].y) * ((float)r->v[2].x - r->v[0].x);
+            float x0 = r->v[0].x, x1 = r->v[0].x, y0 = r->v[0].y, y1 = r->v[0].y, cw, ch, f;
+            unsigned k;
             area2d += (a < 0.0f ? -a : a) * 0.5f;
             screen = (float)(r->clip_x2 - r->clip_x1 + 1) * (float)(r->clip_y2 - r->clip_y1 + 1);
+            /* how much of the drawing area one 2D triangle spans (a backdrop: ~1) */
+            for (k = 1; k < 3; k++) {
+                if (r->v[k].x < x0) x0 = r->v[k].x;
+                if (r->v[k].x > x1) x1 = r->v[k].x;
+                if (r->v[k].y < y0) y0 = r->v[k].y;
+                if (r->v[k].y > y1) y1 = r->v[k].y;
+            }
+            cw = (float)(r->clip_x2 - r->clip_x1 + 1);
+            ch = (float)(r->clip_y2 - r->clip_y1 + 1);
+            f = (x1 - x0 + 1.0f) / cw;
+            if ((y1 - y0 + 1.0f) / ch < f) f = (y1 - y0 + 1.0f) / ch;
+            if (f > cover) cover = f;
+            ws_cover(grid, r);
         }
     }
-    /* The drawing of one vblank is 3D with enough projected triangles and 2D
-     * when 2D covers half the screen (a menu or a loading picture, even with
-     * a 3D model on it). Anything else (the HUD drawn on its own, a vblank
+    {
+        int gx, gy, n = 0;
+        for (gy = 0; gy < NR_WS_GY; gy++) for (gx = 0; gx < NR_WS_GX; gx++) n += grid[gy][gx];
+        covered = (float)n / (float)(NR_WS_GX * NR_WS_GY);
+    }
+    /* The drawing of one vblank is 3D with enough projected triangles. A
+     * vblank without 3D is a 2D screen (a menu, a loading picture) when its
+     * 2D covers 90 % of the screen, or covers half of it after a second
+     * without 3D. A panel drawn over the 3D in a vblank of its own (the race
+     * results: the 3D and the panel take turns, one vblank each) covers less
+     * and keeps the 3D. Anything else (the HUD drawn on its own, a vblank
      * without drawing at 30 fps) keeps the last choice. */
-    if (n3d >= NR_WS_MIN_3D) c->ws_pillarbox = false;
-    else if (screen > 0.0f && area2d >= screen * 0.5f) c->ws_pillarbox = true;
+    {
+        bool before = c->ws_pillarbox;
+        if (n3d >= NR_WS_MIN_3D) {
+            c->ws_pillarbox = false;
+            c->ws_last3d = g->frame_count;
+        } else if (covered >= 0.9f) {
+            c->ws_pillarbox = true;
+        } else if (screen > 0.0f && area2d >= screen * 0.5f && g->frame_count - c->ws_last3d > NR_WS_KEEP_3D) {
+            c->ws_pillarbox = true;
+        }
+        if (c->ws_pillarbox != before)
+            NR_DBG("render", "widescreen: vblank %llu shown as %s (%u projected triangles, 2D %.0f%% of the screen counting overlaps, %.0f%% covered, largest piece %.0f%%)",
+                     (unsigned long long)g->frame_count, c->ws_pillarbox ? "2D at 4:3" : "3D", n3d,
+                     screen > 0.0f ? area2d * 100.0f / screen : 0.0f, covered * 100.0f, cover * 100.0f);
+    }
     l->display.pillarbox = c->ws_pillarbox;
     if (!l->display.pillarbox) {
         for (i = from; i < l->n; i++) {
@@ -951,7 +1021,7 @@ static void exec_env(psx *p, u32 c)
     case 0xE3: g->draw_x1 = c & 0x3FF; g->draw_y1 = (c >> 10) & 0x1FF; break;
     case 0xE4: g->draw_x2 = c & 0x3FF; g->draw_y2 = (c >> 10) & 0x1FF; break;
     case 0xE5: g->off_x = sext11(c); g->off_y = sext11(c >> 11); break;
-    case 0xE6: g->set_mask = c & 1; g->check_mask = (c >> 1) & 1; break;
+    case 0xE6: g->set_mask = (c & 1) || test_mask(); g->check_mask = ((c >> 1) & 1) || test_mask(); break;
     default: break;
     }
 }

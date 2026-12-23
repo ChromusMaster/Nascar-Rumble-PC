@@ -30,7 +30,9 @@ bool nr_cpag_decode(const u8 *res, u32 len, nr_image *img, int *regions, int *pa
     const u8 *pix = subchunk(res, len, "PIX4", 0, &npix);   /* 4-bit indices */
     const u8 *clut = subchunk(res, len, "CLUT", 0, &nclut);
     bool p8 = false;
-    if (!pix) {
+    /* an 8-bit page (PDAT) may still hold 4-bit smaller levels: level 0 is
+     * the 256x256 one */
+    if (!pix || npix != 256u * 256 / 2) {
         pix = subchunk(res, len, "PDAT", 0, &npix);           /* 8-bit indices */
         p8 = true;
     }
@@ -58,6 +60,42 @@ bool nr_cpag_decode(const u8 *res, u32 len, nr_image *img, int *regions, int *pa
     }
     if (regions) *regions = (int)(nreg / 12);
     if (palettes) *palettes = (int)(nclut / (colors * 2));
+    return true;
+}
+
+int nr_ctrk_textures(const u8 *res, u32 len, nr_track_tex *out, int max)
+{
+    u32 n = 0, i, count;
+    const u8 *c = subchunk(res, len, "TTEX", 0, &n);
+    if (!c) return -1;
+    count = n / 12;
+    for (i = 0; out && i < count && (int)i < max; i++) {
+        memcpy(out[i].uv, c + i * 12, 8);
+        out[i].page = nr_rd32(c + i * 12 + 8);
+    }
+    return (int)count;
+}
+
+bool nr_track_tex_color(const nr_image *page, const nr_track_tex *t, u8 rgb[3])
+{
+    u32 x0 = 255, y0 = 255, x1 = 0, y1 = 0, x, y, n = 0, sum[3] = { 0, 0, 0 };
+    int k;
+    if (!page || !page->rgba || page->w != 256 || page->h != 256) return false;
+    for (k = 0; k < 4; k++) {
+        if (t->uv[k][0] < x0) x0 = t->uv[k][0];
+        if (t->uv[k][0] > x1) x1 = t->uv[k][0];
+        if (t->uv[k][1] < y0) y0 = t->uv[k][1];
+        if (t->uv[k][1] > y1) y1 = t->uv[k][1];
+    }
+    for (y = y0; y <= y1; y++)
+        for (x = x0; x <= x1; x++) {
+            u32 p = page->rgba[y * 256 + x];
+            if (!(p >> 24)) continue;   /* transparent */
+            sum[0] += p & 0xFF; sum[1] += (p >> 8) & 0xFF; sum[2] += (p >> 16) & 0xFF;
+            n++;
+        }
+    if (!n) return false;
+    for (k = 0; k < 3; k++) rgb[k] = (u8)(sum[k] / n);
     return true;
 }
 

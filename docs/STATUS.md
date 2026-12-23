@@ -153,7 +153,7 @@ with AMD's code (`-DNR_FSR=ON`, `-DNR_CAS=ON`; see
 | CHD images | the user's disc converted with MAME `chdman` 0.289 (default codecs `cdlz,cdzl,cdfl`, and `cdzl` only): all 111,075 raw sectors equal to the `.bin`, ECC rebuilt on 110,921 data sectors; `nrtool verify` 108/108; the game tests from the CHD: 1,014 ok, golden values reproduced; synthetic CHD (LZMA, FLAC, stored pregap) equal to its `.cue`/`.bin`; a window race from the CHD (Direct3D 11, texture pack) equal to the same race from the `.bin` pixel for pixel |
 | Texture packs | dump of a scripted race: 259 pictures; a red player car (`<index>.png`) drawn on the software renderer and in windows on OpenGL, Direct3D 9, 10, 11 and 12 (frame 5,590: the GPU renderers equal to each other, Direct3D 9 within 0.03/255) |
 | Sound and music packs | 29 sound effects replaced from the menus on; all 7 `.AV` music streams replaced; test tones of 440 / 660 Hz came out at 439.75 / 659.75 Hz (music rate measured: 14,262 Hz) |
-| 3D audio | unit tests (`audio3d`); scripted race with headphones and full ray tracing on both engines (own, Steam Audio 4.8.1): menus identical to the console's output, ears decorrelated in the race (0.94 → 0.77–0.85), no non-finite samples; 5.1 with upmix fills six channels; window run on Direct3D 11 at 48 kHz; the race took 82 s instead of 79 s headless |
+| 3D audio | unit tests (`audio3d`); scripted race with headphones and full ray tracing on both engines (own, Steam Audio 4.8.1): menus identical to the console's output, ears decorrelated in the race (0.94 → 0.77–0.85), no non-finite samples; 5.1 with upmix fills six channels; window run on Direct3D 11 at 48 kHz; measured cost (Release): 159 rays per racing frame at 0.69 µs each, whole processing 1.13 % of one core, on a thread of its own (the race is no longer slower than with the console's audio; output identical byte for byte), see [AUDIO.md](AUDIO.md#measured-cost-2026-12-22) |
 | RAM: cars, cameras, sound | six cars in the object pool, camera position and orientation (equal to the rotation the game sends to the geometry coprocessor; the car on the camera's axis), 660 voices mapped to their records, 217/217 placed voices panned to the emitter's side; two-player race: both cameras |
 | Track mesh | `TSEG` decoded on all 21 race tracks; drawn vertices match decoded ones exactly; projection on the screenshot lands on road edges and rails |
 | Launcher | Advanced tab lists the mods found (English and Portuguese screenshots); switching two on and one off and saving writes `mods.load` and keeps the other entries |
@@ -169,7 +169,7 @@ with AMD's code (`-DNR_FSR=ON`, `-DNR_CAS=ON`; see
 | PGXP | 5,600-frame race: 1,413,742 polygons precise, 2,849 partial (2,596 with an estimated depth); 99.87 % of the textured 3D area drawn with precise positions and perspective; 33.2 s headless against 25.1 s without PGXP; console VRAM unchanged (data test) |
 | Widescreen | screenshots of the single-player and two-player races and of menus: HUD in proportion, billboards narrowed, menus and loading at 4:3, no holes at the edges (29.5 % of the outer-eighth pixels filled in against the 4:3 view tests) |
 | No game code | routine signatures are CRC32 only; `geometry_paths.c` and `race.c` removed with byte-identical frames; history rewritten with stubs |
-| Renderers | built with GCC and MSVC; PGXP and widescreen checked with the software renderer only; the GPU renderers were not run in a window for this version |
+| Renderers | built with GCC and MSVC; every GPU renderer run in a window on Windows 10 (NVIDIA): PGXP, widescreen, FSR 1.0 / CAS (A/B captures), mask bit pixel-identical to software at 1× |
 | Performance | 5,600 frames headless: 23.2 s (241 frames/s) without enhancements |
 
 ### Validated on the branch `claude-fixes-5` (2026-12-21, merged as `89266c5`)
@@ -212,7 +212,7 @@ features, but they were not walked through systematically.
 | CD-DA / XA-ADPCM / multi-track CUE | synthetic tests in `tests/test_regressions.c` (the game uses none of them) |
 | Crash report | a forced access violation produced the report with version, commit, module offset, log tail and the issue address |
 | CI | every job passes on the branch (unit Linux/Windows, `windows-gui` with SDL3 and Direct3D, sanitizers with the fontconfig fix, CodeQL) |
-| Prepared features | DLSS, FSR 1/2/3/4, MSAA, anisotropic filtering, CAS: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet |
+| Prepared features | DLSS, FSR 2/3/4, anisotropic filtering: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet (since 2026-12-22 the launcher hides the rows a build cannot run). FSR 1.0 and CAS work in builds with AMD's code; MSAA and FXAA since 2026-12-23 |
 | Not run yet | the game on Linux, a crash on Linux, Direct3D device loss on real hardware |
 
 ### Validated in the development version (after 0.3.2)
@@ -291,10 +291,10 @@ Each item may produce behaviour different from the real hardware.
 | # | Component | Difference | Expected effect |
 |---|---|---|---|
 | D1 | CPU | memory costs per access type and an instruction-cache model are calibrated from hardware measurements, but the write buffer, data-cache (scratchpad) contention and multiply/divide latencies are approximated | frame times close to, not identical with, the console |
-| D2 | CPU/DMA | the CPU is not paused during block DMA transfers | CPU×DMA order may differ in edge cases |
+| D2 | CPU/DMA | the CPU is not paused during block DMA transfers (a model of one cycle per word changed the scripted race; reverted until there are console measurements, see pending item 4) | CPU×DMA order may differ in edge cases |
 | D3 | GPU | estimated drawing time (no public per-primitive measurements); no texture-cache model | frame pace close, not cycle-identical |
 | D4 | GPU | 16.16 interpolation by plane equations; edge rules checked, but no bit-exact guarantee on every triangle | 1-pixel/1-level differences possible |
-| D5 | SPU | reverb processed at 22.05 kHz **without** the 39-tap FIR resampling filters | slightly different reverb timbre |
+| D5 | SPU | none since 2026-12-22: the reverb runs at 22.05 kHz between the 39-tap FIR filters that halve its input rate and double its output rate | — |
 | D6 | Timers | the 1–2-cycle hold at 0000h after reset/overflow is not modelled; timer 0 HBlank sync approximated per line | deviations of a few cycles |
 | D7 | CD-ROM | estimated seek times; CD-DA and XA-ADPCM are implemented but NASCAR Rumble uses neither (one data track, no XA audio sector), so they are covered only by synthetic tests; XA is resampled linearly to 44100 Hz (the drive uses a 6x interpolation filter) | approximate loading times |
 | D8 | HLE kernel | reimplemented from documentation; the original BIOS `SysDeqIntRP` bug is not reproduced; minimal `DefInt`/threads semantics | only affects software relying on these details (not seen in this game) |
@@ -303,7 +303,7 @@ Each item may produce behaviour different from the real hardware.
 | D11 | Natives | native BS decoder time modelled linearly (+0.2 % aggregate over the 5 600-frame race; individual calls −7.7 % to +16 %, mean error 0.75 %) | slightly different video decoding pace; runs without overrides diverge (`B44C90EC`) |
 | D12 | MDEC/DMA | data transferred at once; completion delayed by a model | — |
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |
-| D14 | Enhanced renderers | mask bit not honoured by the GPU renderers; widescreen changes what the game computes (the GTE projection while 3D is shown and, to match it, the game's horizontal view tests, which keep up to about 20 pixels past the edges; see [GRAPHICS.md](GRAPHICS.md#widescreen)); PGXP: polygons with unknown vertices drawn affine (0.13 % of the textured 3D area in the race); 60 fps mode changes the pace | only with enhancements on |
+| D14 | Enhanced renderers | widescreen changes what the game computes (the GTE projection while 3D is shown and, to match it, the game's horizontal view tests, which keep up to about 20 pixels past the edges; see [GRAPHICS.md](GRAPHICS.md#widescreen)); PGXP: polygons with unknown vertices drawn affine (0.13 % of the textured 3D area in the race); 60 fps mode changes the pace | only with enhancements on |
 | D15 | Physics step | the steady step (default) changes the game's timing on purpose: heavy scenes run slightly slower instead of taking longer steps | `original` restores the console behaviour |
 
 ### Original behaviour reproduced on purpose
@@ -416,15 +416,36 @@ exit). None of these was triggered by the game in the tests.
 
 ## 5. Pending (next steps)
 
-00. **Possible serious bug (2026-12-22, not investigated yet):**
-   `--verify-natives` with the native trials, started from a snapshot of
-   frame 5000 of the single-player script, stops progressing after the
-   warning `read past the end of the disc` (`src/psx/cdrom.c`), with or
-   without widescreen. Before that it reports 9 mismatches, all in device
-   routines (PadStart, SerialTimeout, VideoTimer), none in geometry.
-   Unconfirmed hypothesis: verification runs both the native and the
-   original routine, so device side effects (CD reads, timers) may happen
-   twice. Reproduce first, then decide the fix.
+000. **Widescreen bug reported by the user (2026-12-22, not investigated
+   yet):** on the track selection and vehicle selection screens the picture
+   keeps switching between 16:9 and 4:3, to the point of shaking. To see
+   it, go to one of those screens and watch it for 30 seconds. Probable
+   lead (unconfirmed): these screens mix 2D menus with some 3D (the vehicle
+   preview), so the per-vblank 3D/2D decision in `pgxp_sort_frame`
+   (`src/psx/gpu.c`) flips; the one-lap run logged switches at vblanks
+   4336, 4414, 4439, 4579 and 4965 in the menus.
+   Not reproduced on 2026-12-23, with the build of 2026-12-22 that fixed
+   the results screen and with the one before it: 30 seconds on each
+   screen, and browsing cars (R1, right, down) and tracks, gave one switch
+   on entering each screen and none while staying; 12 consecutive window
+   captures (Direct3D 12, the user's settings) of each screen show the same
+   layout. Both screens count as 3D (the vehicle preview, 812 projected
+   triangles; the track preview, 358): they are shown at 16:9 with the menu
+   narrowed. Waiting for a new report with `log_level = 4`, which logs every
+   switch (`widescreen: vblank N shown as ...`).
+
+00. **`--verify-natives` stall (2026-12-22): fixed on 2026-12-23.** The
+   trial routines that start or resume in the middle of a function never
+   returned to the point where the nested original was expected to end, so
+   the whole game ran nested with interrupts off until the CD-ROM read past
+   the end of the disc. See [NATIVE.md](NATIVE.md) for the new procedure.
+   600 frames of the race from the frame-5000 snapshot with the trials:
+   896,337 checks, 0 mismatches, 125,513 calls declined by the natives (the
+   original ran them), no stall; the disc tests (verified runs included)
+   pass with the same regression images.
+
+0a. **SPU reverb FIR filters: done on 2026-12-23** (deviation D5 removed).
+
 01. **GPU renderers not run in a window for 0.0.5-alpha (2026-12-22):**
    OpenGL and Direct3D 9/10/11/12 were built with GCC and MSVC, but PGXP and
    widescreen were checked only with screenshots of the software renderer.
@@ -443,12 +464,21 @@ exit). None of these was triggered by the game in the tests.
    broke the bit extraction of `k_hlsl_sm3`. Fixed the same day: `ps_prim`
    rounds them back to whole numbers. Direct3D 9 with PGXP now matches
    Direct3D 10 (mean difference 0.08/255, the rest from CAS's exact path),
-   and without PGXP its picture is unchanged pixel for pixel. Still to check:
-   menus and loading screens on the GPU renderers.
+   and without PGXP its picture is unchanged pixel for pixel. Menus on
+   2026-12-23: Direct3D 12 with the user's settings on the vehicle and
+   track selection screens, and every GPU renderer through the intro and
+   title screen (mask bit test), with no fault. The loading screens were
+   only passed through.
 0. Run a crash on Linux; test Direct3D device loss on real hardware.
-0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
-   rows exist; the renderer integration (SDKs, depth and motion vectors,
-   jitter; multisampled targets) is open, see
+   Plan of 2026-12-22 (the user's decision): full races, championship,
+   every track and two players to the end, and the menus and loading
+   screens on the GPU renderers, are tested by the user with a test build;
+   the comparison with a real console and the platform tests (controllers,
+   Windows 7/8/11, device loss) go to beta testers; Linux is tested later in
+   Docker images (Debian 13, then Ubuntu 26.04) that the user will provide.
+0b. Upscalers (DLSS, FSR 2/3/4): settings, detection and launcher rows
+   exist; the renderer integration (SDKs, depth and motion vectors, jitter)
+   is open (MSAA was done on 2026-12-23), see
    [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
 0d. Anisotropic filtering: settings, rules and launcher rows exist; the
    shader pass is open, see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet).
@@ -460,24 +490,41 @@ exit). None of these was triggered by the game in the tests.
    on hardware for the same inputs.
 3. Reimplement the vehicle and collision routines natively, each verified as
    in [NATIVE.md](NATIVE.md), which would allow a sub-stepped collision test.
-4. CPU paused during DMA (D2); reverb FIR filters (D5).
+4. CPU paused during DMA (D2). Tried on 2026-12-23: halting the CPU one
+   cycle per word of every burst or block transfer changed the scripted race
+   (the car at 41 mph instead of 39 at frame 5,600, another camera path, a
+   camera routine no longer called) and the four regression images. Without
+   console measurements of each channel's speed (the CD-ROM's depends on the
+   bus delay settings) there is no way to tell which is closer, so it was
+   reverted; it needs the beta testers' console recordings first.
 5. Test generic USB controllers with physical devices (DragonRise, PS-to-USB
    adapters, Logitech) on Windows and Linux.
 6. Run on real Windows with a graphics card, especially Direct3D 12; build
    with MSVC.
-7. Mask bit in the GPU renderers.
+7. Mask bit in the GPU renderers: done on 2026-12-23 (see
+   [GRAPHICS.md](GRAPHICS.md)). AMD FSR 1.0 / CAS audited the same day
+   (pass order, colour space, noise floor; A/B numbers in GRAPHICS.md).
+   Open there: the game's HUD goes through FSR/CAS because the console
+   draws it into the same frame; drawing it after the upscaling needs the
+   2D primitives rendered apart and composited at the window resolution.
 8. Document the CTRL/SHOC resource types and car/track formats for mods.
    Done on 2026-12-22: texture pages (`Cpag`), the track's centre line and
-   mesh (`TCRV`, `TSEG`) and the car roster. Still open: `TCOL`, `TTEX`,
-   `TTXA`, `THOR`, `TIGR`, `TSUN`, scenery objects (`Cobj`), car models.
-9. RAM: the lap counters of the computer's cars and the race position
-   (`4/6` on the screen) were not found (not in the car record nor in the
-   per-player lap block).
+   mesh (`TCRV`, `TSEG`) and the car roster; on 2026-12-23 `TTEX` (texture
+   regions of the mesh) and `TCOL` (a colour table, not collision). Still
+   open: `TTXA`, `THOR`, `TIGR`, `TSUN`, scenery objects (`Cobj`, so the
+   rays of the 3D audio do not see them yet), car models.
+9. RAM: the race position of player 1 in a single-player race was found on
+   2026-12-23 (`801A41F6`, see [RAM_MAP.md](RAM_MAP.md)); in a two-player
+   race that byte does not follow the screen, and player 2's position, the
+   positions of the computer's cars and their lap counters were not found
+   (searches over 58 snapshots of a 4-lap race, see RAM_MAP.md).
 10. Audio: option D of the audio plan (recreating treble with an AI
    super-resolution model, as an asset pack) was set aside by the user on
    2026-12-22. Ideas left: a measured HRTF for the own engine (Steam Audio
-   already uses one), the materials of the track faces (`TTEX`) for the
-   rays, the listener of the second player in split screen (the first
+   already uses one; set aside by the user, open for forks: what it takes
+   is in [AUDIO.md](AUDIO.md#measured-hrtfs-open-for-forks)), the scenery
+   objects (`Cobj`) in the ray scene (the materials of the track faces were
+   added on 2026-12-23), the listener of the second player in split screen (the first
    player's camera is used), shipping `phonon.dll` in packages (its licence
    and notices would have to go with it).
 

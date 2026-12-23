@@ -185,6 +185,7 @@ int main(int argc, char **argv)
         }
     }
     if (a.p->halted) rc = 3;
+    NR_INFO("app", "time: %.2f s of CPU for %llu frames", (double)nr_process_cpu_ns() / 1e9, (unsigned long long)a.frame);
     nr_app_shutdown(&a);
     return rc;
 }

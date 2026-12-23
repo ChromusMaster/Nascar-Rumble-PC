@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <limits.h>
+#include <time.h>
 #ifndef _WIN32
 #include <dirent.h>
 #include <fcntl.h>
@@ -730,5 +731,35 @@ bool nr_mkdir(const char *path)
     return ok || (GetLastError() == ERROR_ALREADY_EXISTS && nr_is_dir(path));
 #else
     return mkdir(path, 0755) == 0 || nr_is_dir(path);
+#endif
+}
+
+/* monotonic clock in nanoseconds (measurements only) */
+u64 nr_time_ns(void)
+{
+#ifdef _WIN32
+    static LARGE_INTEGER f;
+    LARGE_INTEGER c;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (u64)((double)c.QuadPart * 1e9 / (double)f.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (u64)ts.tv_sec * 1000000000u + (u64)ts.tv_nsec;
+#endif
+}
+
+/* CPU time used by this process (user + kernel), nanoseconds */
+u64 nr_process_cpu_ns(void)
+{
+#ifdef _WIN32
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 0;
+    return ((((u64)k.dwHighDateTime << 32) | k.dwLowDateTime) + (((u64)u.dwHighDateTime << 32) | u.dwLowDateTime)) * 100u;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+    return (u64)ts.tv_sec * 1000000000u + (u64)ts.tv_nsec;
 #endif
 }

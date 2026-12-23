@@ -97,6 +97,10 @@ void nr_exe_dir(char *out, size_t n);
 void nr_path_join(char *out, size_t n, const char *dir, const char *name);
 const char *nr_path_basename(const char *path);
 bool nr_mkdir(const char *path);
+/* monotonic clock, nanoseconds (for measurements, not for the emulation) */
+u64 nr_time_ns(void);
+/* CPU time of this process (user + kernel), nanoseconds */
+u64 nr_process_cpu_ns(void);
 
 /* Image output (image.c) */
 bool nr_write_png(const char *path, const u32 *rgba, int w, int h);

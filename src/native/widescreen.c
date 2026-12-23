@@ -82,14 +82,28 @@ bool nr_widescreen_lens(u8 shift[2], u16 *margin, s32 num, s32 den)
 
 static bool hook_view(psx *p, u64 *cycles)
 {
+    static u32 last_lens = 0xFFFFFFFFu;
     u8 shift[2];
     u16 margin;
+    u32 lens;
+    bool ok;
     (void)cycles;
     if (!p->gte.ws_num) return false;
     shift[0] = psx_ram_r8(p, WS_VIEW);
     shift[1] = psx_ram_r8(p, WS_VIEW + 1);
     margin = psx_ram_r16(p, WS_VIEW + 12);
-    if (!nr_widescreen_lens(shift, &margin, p->gte.ws_num, p->gte.ws_den)) return false;
+    lens = (u32)shift[0] | ((u32)shift[1] << 8) | ((u32)margin << 16);
+    ok = nr_widescreen_lens(shift, &margin, p->gte.ws_num, p->gte.ws_den);
+    if (lens != last_lens) {
+        /* one line per change of lens (debug): which views the wider test covers */
+        u32 a = (1u << (lens & 15)) + (1u << ((lens >> 8) & 15));
+        if (ok) NR_DBG("render", "widescreen view test: lens A=%u -> %u, margin %u -> %u (frame %llu)", a,
+                       (1u << shift[0]) + (1u << shift[1]), lens >> 16, margin, (unsigned long long)p->gpu.frame_count);
+        else NR_DBG("render", "widescreen view test: lens A=%u kept (no wider test with two powers of two), frame %llu", a,
+                    (unsigned long long)p->gpu.frame_count);
+        last_lens = lens;
+    }
+    if (!ok) return false;
     psx_ram_w8(p, WS_VIEW, shift[0]);
     psx_ram_w8(p, WS_VIEW + 1, shift[1]);
     psx_ram_w16(p, WS_VIEW + 12, margin);

@@ -14,6 +14,8 @@
 
 #ifndef NR_STEAMAUDIO
 
+bool nr_steam_available(void) { return false; }
+
 nr_steam *nr_steam_create(int rate, int block, int channels, bool binaural, int raytrace, char *why, size_t n)
 {
     (void)rate; (void)block; (void)channels; (void)binaural; (void)raytrace;
@@ -21,7 +23,7 @@ nr_steam *nr_steam_create(int rate, int block, int channels, bool binaural, int 
     return NULL;
 }
 void nr_steam_destroy(nr_steam *s) { (void)s; }
-void nr_steam_set_mesh(nr_steam *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri) { (void)s; (void)v; (void)nv; (void)tri; (void)ntri; }
+void nr_steam_set_mesh(nr_steam *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat) { (void)s; (void)v; (void)nv; (void)tri; (void)ntri; (void)mat; }
 void nr_steam_update(nr_steam *s, const nr_spatial_listener *l, const nr_spatial_source src[24]) { (void)s; (void)l; (void)src; }
 void nr_steam_block(nr_steam *s, const float *const mono[24], float *out) { (void)s; (void)mono; (void)out; }
 
@@ -111,6 +113,12 @@ static bool load_api(char *why, size_t n)
     NR_IPL_FUNCS(NR_IPL_LOAD)
     g_lib = lib;
     return true;
+}
+
+bool nr_steam_available(void)
+{
+    char why[160];
+    return load_api(why, sizeof(why));
 }
 
 #define NCH_MAX 8
@@ -269,11 +277,11 @@ void nr_steam_destroy(nr_steam *s)
     free(s);
 }
 
-void nr_steam_set_mesh(nr_steam *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri)
+void nr_steam_set_mesh(nr_steam *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat)
 {
     IPLSceneSettings sc;
     IPLStaticMeshSettings ms;
-    IPLMaterial mat;
+    IPLMaterial mats[NR_MAT_COUNT];
     IPLVector3 *pv;
     IPLTriangle *pt;
     IPLint32 *mi;
@@ -291,21 +299,27 @@ void nr_steam_set_mesh(nr_steam *s, const float (*v)[3], u32 nv, const u32 (*tri
     pt = (IPLTriangle *)malloc(sizeof(*pt) * ntri);
     mi = (IPLint32 *)calloc(ntri, sizeof(*mi));
     if (!pv || !pt || !mi) { free(pv); free(pt); free(mi); return; }
+    if (mat) for (i = 0; i < ntri; i++) mi[i] = mat[i] < NR_MAT_COUNT ? (IPLint32)mat[i] : 0;
     for (i = 0; i < nv; i++) pv[i] = vec(v[i]);
     /* mirrored coordinates: reverse the winding to keep the normals */
     for (i = 0; i < ntri; i++) { pt[i].indices[0] = (IPLint32)tri[i][0]; pt[i].indices[1] = (IPLint32)tri[i][2]; pt[i].indices[2] = (IPLint32)tri[i][1]; }
-    /* rock and asphalt */
-    mat.absorption[0] = 0.10f; mat.absorption[1] = 0.20f; mat.absorption[2] = 0.30f;
-    mat.scattering = 0.05f;
-    mat.transmission[0] = 0.10f; mat.transmission[1] = 0.05f; mat.transmission[2] = 0.03f;
+    /* the materials of the own engine (spatial.h); vegetation scatters more
+     * and lets more through */
+    for (i = 0; i < NR_MAT_COUNT; i++) {
+        memcpy(mats[i].absorption, nr_spatial_absorption[i], sizeof(mats[i].absorption));
+        mats[i].scattering = i == NR_MAT_VEGETATION ? 0.40f : i == NR_MAT_SOIL ? 0.20f : 0.05f;
+        mats[i].transmission[0] = i == NR_MAT_VEGETATION ? 0.30f : 0.10f;
+        mats[i].transmission[1] = i == NR_MAT_VEGETATION ? 0.20f : 0.05f;
+        mats[i].transmission[2] = i == NR_MAT_VEGETATION ? 0.10f : 0.03f;
+    }
     memset(&ms, 0, sizeof(ms));
     ms.numVertices = (IPLint32)nv;
     ms.numTriangles = (IPLint32)ntri;
-    ms.numMaterials = 1;
+    ms.numMaterials = NR_MAT_COUNT;
     ms.vertices = pv;
     ms.triangles = pt;
     ms.materialIndices = mi;
-    ms.materials = &mat;
+    ms.materials = mats;
     if (A.iplStaticMeshCreate(s->scene, &ms, &s->mesh) == IPL_STATUS_SUCCESS) {
         A.iplStaticMeshAdd(s->mesh, s->scene);
         A.iplSceneCommit(s->scene);

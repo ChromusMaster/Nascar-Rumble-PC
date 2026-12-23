@@ -3,6 +3,7 @@
  * SDL_Renderer (which itself may use Direct3D/OpenGL/Metal to blit). */
 #include "../video.h"
 #include "../../render/postfx.h"
+#include "../../render/fxaa.h"
 #include "../../common/thread.h"
 
 #include "../nr_sdl.h"
@@ -17,6 +18,8 @@ typedef struct {
     nr_gfx_settings s;
     u32 *post;
     size_t post_cap;
+    u32 *aa;            /* the picture after FXAA */
+    size_t aa_cap;
     nr_pool *pool;
 } sw_impl;
 
@@ -70,9 +73,22 @@ static void sw_present(nr_vbackend *b, const nr_vpresent *p)
     sw_impl *im = (sw_impl *)b->impl;
     SDL_Rect dst;
     int x, y, w, h;
+    const u32 *pic = p->picture;
     SDL_SetRenderDrawColor(im->ren, 0, 0, 0, 255);
     SDL_RenderClear(im->ren);
-    if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
+    if (pic && p->pic_w > 0 && p->pic_h > 0 && im->s.fxaa) {
+        /* FXAA at the internal resolution, before scaling and effects */
+        size_t need = (size_t)p->pic_w * p->pic_h;
+        if (need > im->aa_cap) {
+            u32 *nb = (u32 *)realloc(im->aa, need * 4);
+            if (nb) { im->aa = nb; im->aa_cap = need; }
+        }
+        if (need <= im->aa_cap) {
+            nr_fxaa(pic, im->aa, p->pic_w, p->pic_h, im->pool);
+            pic = im->aa;
+        }
+    }
+    if (pic && p->pic_w > 0 && p->pic_h > 0) {
         nr_video_frame_rect(&im->s, p, p->win_w, p->win_h, p->pic_w, p->pic_h, &x, &y, &w, &h);
         dst.x = x; dst.y = y; dst.w = w; dst.h = h;
         if (nr_postfx_needed(&im->s) && w > 0 && h > 0) {
@@ -82,7 +98,7 @@ static void sw_present(nr_vbackend *b, const nr_vpresent *p)
                 if (nb) { im->post = nb; im->post_cap = need; }
             }
             if (need <= im->post_cap && ensure_tex(im->ren, &im->pic, &im->pic_w, &im->pic_h, w, h, false)) {
-                nr_postfx_render(&im->s, p->picture, p->pic_w, p->pic_h, p->native_h, im->post, w, h, p->frame, im->pool);
+                nr_postfx_render(&im->s, pic, p->pic_w, p->pic_h, p->native_h, im->post, w, h, p->frame, im->pool);
                 upload(im->pic, im->post, w, h);
 #if SDL_VERSION_ATLEAST(2, 0, 12)
                 SDL_SetTextureScaleMode(im->pic, SDL_SCALEMODE_NEAREST);
@@ -90,7 +106,7 @@ static void sw_present(nr_vbackend *b, const nr_vpresent *p)
                 nr_sdl_render_texture(im->ren, im->pic, NULL, &dst);
             }
         } else if (ensure_tex(im->ren, &im->pic, &im->pic_w, &im->pic_h, p->pic_w, p->pic_h, false)) {
-            upload(im->pic, p->picture, p->pic_w, p->pic_h);
+            upload(im->pic, pic, p->pic_w, p->pic_h);
 #if SDL_VERSION_ATLEAST(2, 0, 12)
             SDL_SetTextureScaleMode(im->pic, (im->s.scaling == GFX_SCALE_BILINEAR) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 #endif
@@ -127,6 +143,7 @@ static void sw_shutdown(nr_vbackend *b)
     if (im->ren) SDL_DestroyRenderer(im->ren);
     nr_pool_free(im->pool);
     free(im->post);
+    free(im->aa);
     free(im);
     free(b->cap_px);
     b->cap_px = NULL;

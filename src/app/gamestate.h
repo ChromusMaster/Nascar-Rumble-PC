@@ -13,6 +13,7 @@
 #define NR_GS_CAR_CONTROL 0x22u         /* u8: 0x01 / 0x11 for a car the race updates */
 #define NR_GS_LAP_BASE    0x801A2E00u   /* u8 lap counter (0 = first lap), one block per human player */
 #define NR_GS_LAP_STRIDE  0x1404u
+#define NR_GS_P1_POSITION 0x801A41F6u   /* u8: player 1's race position - 1, single-player races only */
 #define NR_GS_ROSTER      0x800AA700u   /* 32 cars x 12 bytes: name, number, model, rating, class */
 
 /* race objects: a pool of 0xFC-byte records (the six cars and other objects) */
@@ -49,6 +50,7 @@ typedef struct {
     u16 speed_mph;    /* what the speedometer shows */
     u8 lap;           /* laps completed (0 on the first lap) */
     u8 control;       /* car + 0x22 */
+    u8 position;      /* race position (1 = first); 0 when unknown (two-player races) */
 } nr_gamestate;
 
 typedef struct {
@@ -75,7 +77,8 @@ typedef struct {
 
 /* player 0 or 1 (two players); false when not in a race */
 bool nr_gamestate_read(psx *p, int player, nr_gamestate *s);
-/* one line for the overlay or a log, e.g. "P1 105 mph  lap 1" */
+/* one line for the overlay or a log, e.g. "P1 105 mph  lap 1  pos 4" (the
+ * position only in single-player races) */
 void nr_gamestate_format(const nr_gamestate *s, int player, char *out, size_t n);
 /* named cheat of mods/<name>/cheats.txt ("name = value") -> a code applied
  * every frame (type 0x80 16-bit or 0x30 8-bit write). False if unknown. */

@@ -30,6 +30,7 @@
 
 - [What is this?](#what-is-this)
 - [Current status](#current-status)
+- [Why is there still a MIPS interpreter?](#why-is-there-still-a-mips-interpreter)
 - [Repository layout](#repository-layout)
 - [Requirements](#requirements)
 - [Building and running](#building-and-running)
@@ -52,11 +53,11 @@ and the test suite verifies it.
 | CPU | interpreted MIPS R3000A with delay slots, COP0 exceptions, instruction-cache and memory timing |
 | GTE | bit-exact against 1 150 hardware test vectors |
 | GPU | software rasteriser with a drawing-time model; render command list for the enhanced renderers |
-| SPU | 24 voices, ADSR, reverb, CD audio input |
+| SPU | 24 voices, ADSR, reverb (with the console's resampling filters), CD audio input |
 | CD-ROM | data reads, CD-DA playback, XA-ADPCM, multi-track CUE sheets |
 | MDEC, DMA, timers, pads, memory cards | reimplemented from public documentation |
 | Kernel | high-level reimplementation (HLE): **no Sony BIOS used or needed** |
-| Native routines | the game's BS video decoder, verifiable with `--verify-natives` |
+| Native routines | the game's BS video decoder and the native race routines, verifiable with `--verify-natives` |
 
 | Program | Purpose |
 |---|---|
@@ -68,7 +69,9 @@ and the test suite verifies it.
 
 <p align="center">
   <img src="docs/images/launcher-general.png" width="49%" alt="Launcher, General tab: disc detected and ready">
-  <img src="docs/images/launcher-graphics.png" width="49%" alt="Launcher, Graphics tab: renderer, internal resolution, anti-aliasing">
+  <img src="docs/images/launcher-graphics.png" width="49%" alt="Launcher, Graphics tab: renderer, internal resolution, SSAA, MSAA and FXAA">
+  <img src="docs/images/launcher-audio.png" width="49%" alt="Launcher, Audio tab: 3D audio, ray tracing, output rate">
+  <img src="docs/images/launcher-controls.png" width="49%" alt="Launcher, Controls tab: keyboard and controller buttons">
 </p>
 
 The pictures show the project's own launcher; captures of the game are
@@ -96,29 +99,29 @@ refused native calls and frames identical to the standard engine. See the
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | CHD disc images (MAME format, version 5: LZMA, deflate and FLAC CD codecs), read with the engine's own code | ✅ |
 | Mods: asset packs (textures, sound effects, music and speech, with a dump to start from), cheats, telemetry (F10) | ✅ |
-| 3D sound: the game's sounds placed around the camera (speakers, 5.1/7.1, headphones with HRTF), ray tracing on the track mesh (occlusion, echoes, reverb), 48/96 kHz output; own engine or Valve's Steam Audio ([AUDIO.md](docs/AUDIO.md)) | ✅ |
+| 3D sound: the game's sounds placed around the camera (speakers, 5.1/7.1, headphones with HRTF), ray tracing on the track mesh (occlusion, echoes, reverb; surface materials from the track's textures), 48/96 kHz output; own engine or Valve's Steam Audio ([AUDIO.md](docs/AUDIO.md)) | ✅ |
 | Crash and error reports that say where to report | ✅ |
 | PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
 | Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
-| MSAA 2x/4x/8x next to SSAA (GPU renderers): settings ready; renderer integration pending | 🔧 prepared |
+| Anti-aliasing: SSAA up to 16× (every renderer), MSAA 2x/4x/8x (GPU renderers), FXAA (every renderer) | ✅ |
 | AMD FSR 1.0 window scaling (any GPU; OpenGL, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
 | Anisotropic filtering up to 16x (GPU renderers): settings ready; shaders pending | 🔧 prepared |
 | Two-player split screen | Two scripted runs reached racing. Full races remain open. |
 | Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
-| GPU renderers honouring the console mask bit (software renderer does) | ⏳ |
-| PGXP and widescreen on the GPU renderers in a window: race correct on every GPU renderer (Direct3D 9 fixed on 2026-12-22); menus and loading still to check | ⏳ |
+| GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
+| PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12; a 16:9/4:3 flicker on the selection screens reported by the user was not reproduced yet | ✅ |
 
-Last verification (2026-12-22, Windows, GCC 16.2 + SDL3 and MSVC, warnings
-as errors): every program builds, all test programs pass (10 with GCC, 9 with
-MSVC), and the game suite with the reference disc (3,136 checks with
-`NR_TEST_GEOMETRY=1`) reproduces the golden VRAM checksums
-(`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
-`race2p_late5600=B35925F2`). PGXP and widescreen were checked with
-screenshots of the software renderer, and on 2026-12-22 (branch
-`claude-features`, together with AMD FSR 1.0 and CAS) in a race in a window on
-every GPU renderer, after a Direct3D 9 fix for PGXP. The complete list of
-differences
+Last verification (2026-12-23, branch `claude-features-v2`, Windows, GCC
+16.2 + SDL3 and MSVC, warnings as errors): every program builds, all test
+programs pass (10 with GCC, 9 with MSVC), and the game suite with the
+reference disc (3,139 checks with `NR_TEST_GEOMETRY=1`) reproduces the golden
+VRAM checksums (`boot400=9B2E1255`, `race5600=6FA475B2`,
+`race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). Every GPU renderer
+ran in a window: PGXP and widescreen in a race, the mask bit against the
+software renderer, and AMD FSR 1.0 / CAS in A/B captures at 1× and 4×
+(numbers in [GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-23-ab-captures)).
+The complete list of differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
 
@@ -129,6 +132,30 @@ and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 | Linux (x86-64) | GCC and Clang, SDL3 or SDL2; unit tests and sanitizers pass in CI (2026-12-15); boot to race verified with OpenGL (Mesa) in earlier builds |
 | Debian 13 / Ubuntu 26.04 | `.deb` built for both; not yet installed on a clean system |
 | macOS | not supported |
+
+## Why is there still a MIPS interpreter?
+
+1. **The law.** Translating, decompiling or recompiling the game's
+   executable produces a work derived from the game's code. So the
+   repository never holds the game's code, its disassembly or any
+   translation of it ([docs/LEGAL.md](docs/LEGAL.md)); two files that were
+   register-level translations were removed on 2026-12-22.
+2. **What is already native.** Routines rewritten from what they do (never
+   from their instructions) and checked bit for bit against the original,
+   plus instruction-level models that decode the user's own disc at run
+   time. With them, a single-player race needs 89.5 % fewer interpreted
+   instructions from boot to the start of the race, with zero refused calls
+   and identical frames ([measurements](docs/STATUS.md#native-race-checkpoint)).
+3. **What is left, and why.** Rare routines, device routines (CD, pads,
+   timers, sound) and code the game loads from the disc while it runs. A
+   routine is replaced only when it is proven to behave exactly like the
+   original; until then the interpreter runs it, and it stays as the safety
+   net for anything not yet covered.
+4. **The way forward.** Cover the rest routine by routine, with input scripts
+   that reach every mode, until 100 %. A recompilation generated on the
+   user's PC from the user's own disc (like the local, private race map
+   already used for profiling) would stay in the build folder and never be
+   committed; whether to do it is the user's decision.
 
 ## Repository layout
 
@@ -298,6 +325,8 @@ this repository):
 - **[Steam Audio](https://github.com/ValveSoftware/steam-audio)** (Valve,
   Apache-2.0) — optional second engine of the 3D sound, loaded at run time;
   its SDK is not part of this repository.
+- **FXAA** (Timothy Lottes, NVIDIA) — the method of the FXAA option,
+  written here from its published description (`src/render/fxaa.c`).
 
 NR Engine is an unofficial fan project, not affiliated with, sponsored or
 endorsed by Electronic Arts, NASCAR or Sony Interactive Entertainment.

@@ -1,9 +1,9 @@
 /* Sound Processing Unit. Reference: psx-spx "Sound Processing Unit (SPU)".
  * Implemented: 24 ADPCM voices with 4-point gaussian interpolation, ADSR and
  * volume sweep envelopes, pitch modulation, noise, ENDX, key on/off, SPU IRQ,
- * manual/DMA RAM transfers, capture buffers and the reverb unit.
- * Simplification: the reverb runs at 22.05 kHz without the 39-tap FIR
- * resampling filters (documented in docs/STATUS.md). */
+ * manual/DMA RAM transfers, capture buffers and the reverb unit, which runs
+ * at 22.05 kHz between the 39-tap FIR filters that halve its input rate and
+ * double its output rate. */
 #include "psx.h"
 
 #include <math.h>
@@ -108,7 +108,9 @@ typedef struct {
     u32 pmon, non, eon;
     u32 rev[32];     /* reverb registers 1DC0..1DFE */
     u32 reverb_base;
-    s32 rev_lin, rev_rin;  /* accumulated reverb input for current pair */
+    s16 rev_in[2][2 * 39];  /* reverb input at 44.1 kHz, last 39 (stored twice) */
+    s16 rev_out[2][2 * 39]; /* reverb output, with a zero between its samples */
+    u32 rev_pos;            /* write position in both, 0..38 */
     int rev_toggle;
 } spu_ext;
 
@@ -129,6 +131,8 @@ typedef struct {
     u32 mask;           /* voices delivered apart */
     s32 rev_gain;       /* Q15: share of the SPU reverb in the bed */
     s32 rl[24], rr[24]; /* this sample's share of the bed, per voice */
+    s16 gvl[24], gvr[24]; /* volumes of the cached level below */
+    float g[24];        /* power of the two volumes, per voice */
     nr_spu_frame *ring;
     u32 cap, w, r;
 } spu_render;
@@ -464,8 +468,11 @@ static s16 voice_sample(psx *p, int vi, s32 *outl, s32 *outr, s32 *rend)
              * apart gets one level, the power of the game's two volumes */
             spu_render *rd = RND(p);
             if (rd->mask & (1u << vi)) {
-                float g = sqrtf(((float)vl * vl + (float)vr * vr) * 0.5f);
-                rd->ring[rd->w].v[vi] = clamp16v((s32)((float)*rend * g / 32768.0f));
+                if (vl != rd->gvl[vi] || vr != rd->gvr[vi] || rd->g[vi] == 0.0f) {
+                    rd->gvl[vi] = vl; rd->gvr[vi] = vr;
+                    rd->g[vi] = sqrtf(((float)vl * vl + (float)vr * vr) * 0.5f) / 32768.0f;
+                }
+                rd->ring[rd->w].v[vi] = clamp16v((s32)((float)*rend * rd->g[vi]));
                 *rend = 0;
             } else {
                 rd->ring[rd->w].v[vi] = 0;
@@ -530,6 +537,26 @@ static inline void rev_wr(psx *p, u32 rel, s32 v)
     if (p->spu.ctrl & 0x80) nr_wr16(p->spu.ram + a, (u16)v);
     check_irq(p, a, 2);
 }
+
+/* The resampling filter of the reverb (psx-spx, "SPU Reverb Formula"): a
+ * symmetric half-band low-pass, every other tap zero but the middle one. */
+static const s16 k_rev_fir[39] = {
+    -1, 0, 2, 0, -10, 0, 35, 0, -103, 0, 266, 0, -616, 0, 1332, 0, -2960, 0, 10246,
+    16384,
+    10246, 0, -2960, 0, 1332, 0, -616, 0, 266, 0, -103, 0, 35, 0, -10, 0, 2, 0, -1
+};
+
+/* the filter over the last 39 samples of a history written at 'pos' */
+static s32 rev_fir(const s16 *h, u32 pos)
+{
+    const s16 *s = h + pos + 1;   /* oldest of the last 39 */
+    s32 acc = 0;
+    int i;
+    for (i = 0; i < 39; i++) acc += k_rev_fir[i] * s[i];
+    return acc;
+}
+
+static void rev_push(s16 *h, u32 pos, s16 v) { h[pos] = v; h[pos + 39] = v; }
 
 #define RV(i) ((s32)(s16)x->rev[i])
 #define RA(i) ((u32)(u16)x->rev[i] * 8u)
@@ -673,14 +700,21 @@ static void generate_sample(psx *p)
     s->capture_pos = (s->capture_pos + 1) & 0x1FF;
     if (s->capture_pos & 0x100) s->stat |= 0x800; else s->stat &= ~0x800u;
 
-    /* reverb at 22.05 kHz */
-    x->rev_lin += rl; x->rev_rin += rr;
-    if (x->rev_toggle ^= 1) {
-        reverb_step(p, clamp16(x->rev_lin / 2), clamp16(x->rev_rin / 2), &x->rev_lin, &x->rev_rin);
-        s->rev_out_l = clamp16(x->rev_lin);
-        s->rev_out_r = clamp16(x->rev_rin);
-        x->rev_lin = x->rev_rin = 0;
+    /* reverb: the input filtered down to 22.05 kHz, the output filtered back
+     * up to 44.1 kHz (a zero between its samples, so twice the gain) */
+    x->rev_pos = x->rev_pos == 38 ? 0 : x->rev_pos + 1;
+    rev_push(x->rev_in[0], x->rev_pos, clamp16(rl));
+    rev_push(x->rev_in[1], x->rev_pos, clamp16(rr));
+    {
+        s32 ol = 0, or_ = 0;
+        if (x->rev_toggle ^= 1)
+            reverb_step(p, clamp16(rev_fir(x->rev_in[0], x->rev_pos) >> 15),
+                        clamp16(rev_fir(x->rev_in[1], x->rev_pos) >> 15), &ol, &or_);
+        rev_push(x->rev_out[0], x->rev_pos, clamp16(ol));
+        rev_push(x->rev_out[1], x->rev_pos, clamp16(or_));
     }
+    s->rev_out_l = clamp16(rev_fir(x->rev_out[0], x->rev_pos) >> 14);
+    s->rev_out_r = clamp16(rev_fir(x->rev_out[1], x->rev_pos) >> 14);
     l += s->rev_out_l; r += s->rev_out_r;
 
     if (!(s->ctrl & 0x4000)) { l = 0; r = 0; }

@@ -36,7 +36,7 @@ typedef struct {
     ID3D10Texture2D *tex;
     ID3D10RenderTargetView *rtv;
     ID3D10ShaderResourceView *srv;
-    int w, h;
+    int w, h, samples;
 } rt_tex;
 
 typedef struct {
@@ -47,8 +47,10 @@ typedef struct {
     int bb_w, bb_h;
     D3D10_FEATURE_LEVEL1 fl;
     ID3D10VertexShader *vs;
-    ID3D10PixelShader *ps_prim, *ps_upload, *ps_copy, *ps_fill, *ps_resolve, *ps_present, *ps_overlay;
+    ID3D10PixelShader *ps_prim, *ps_upload, *ps_copy, *ps_fill, *ps_resolve, *ps_present, *ps_overlay, *ps_fxaa;
     ID3D10PixelShader *ps_cas, *ps_easu, *ps_rcas;   /* AMD passes, built when first enabled */
+    ID3D10PixelShader *ps_msresolve;                 /* MSAA: built for the sample count in use */
+    int ms, ms_built;                                /* MSAA samples of the VRAM target (1 = off) */
     bool cas_tried, fsr_tried;
     ID3D10InputLayout *layout;
     ID3D10Buffer *vb, *cb;
@@ -59,6 +61,7 @@ typedef struct {
     rt_tex vram, vread, internal;
     rt_tex upload, picture, overlay;   /* no rtv */
     rt_tex ffx_a, ffx_b;               /* output-size targets of the AMD passes */
+    rt_tex aa;                         /* the picture after FXAA (internal size) */
     rt_tex atlas;                      /* texture replacements (render/texrep.h), t1 */
     int atlas_n;
     int sx, sy, S, ax, ay;
@@ -78,23 +81,25 @@ static void rt_free(rt_tex *t)
     memset(t, 0, sizeof(*t));
 }
 
-static bool rt_make(d10 *d, rt_tex *t, int w, int h, bool rtv)
+static bool rt_make_ms(d10 *d, rt_tex *t, int w, int h, bool rtv, int samples)
 {
     D3D10_TEXTURE2D_DESC td;
-    if (t->tex && t->w == w && t->h == h) return true;
+    if (t->tex && t->w == w && t->h == h && t->samples == samples) return true;
     rt_free(t);
     memset(&td, 0, sizeof(td));
     td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1;
     td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    td.SampleDesc.Count = 1;
+    td.SampleDesc.Count = (UINT)samples;
     td.Usage = D3D10_USAGE_DEFAULT;
     td.BindFlags = D3D10_BIND_SHADER_RESOURCE | (rtv ? D3D10_BIND_RENDER_TARGET : 0);
     if (FAILED(ID3D10Device_CreateTexture2D(d->dev, &td, NULL, &t->tex))) return false;
     if (FAILED(ID3D10Device_CreateShaderResourceView(d->dev, (ID3D10Resource *)t->tex, NULL, &t->srv))) { rt_free(t); return false; }
     if (rtv && FAILED(ID3D10Device_CreateRenderTargetView(d->dev, (ID3D10Resource *)t->tex, NULL, &t->rtv))) { rt_free(t); return false; }
-    t->w = w; t->h = h;
+    t->w = w; t->h = h; t->samples = samples;
     return true;
 }
+
+static bool rt_make(d10 *d, rt_tex *t, int w, int h, bool rtv) { return rt_make_ms(d, t, w, h, rtv, 1); }
 
 static void set_cb(d10 *d)
 {
@@ -194,7 +199,7 @@ static void op_fill(void *ctx, int x, int y, int w, int h, const float col[4])
     quad_draw(d, d->ps_fill, NULL, x * d->sx, y * d->sy, (x + cw) * d->sx, (y + ch) * d->sy);
 }
 
-static void op_copy(void *ctx, int sx, int sy, int dx, int dy, int w, int h)
+static void op_copy(void *ctx, int sx, int sy, int dx, int dy, int w, int h, int mask)
 {
     d10 *d = (d10 *)ctx;
     int cw = w, ch = h;
@@ -205,6 +210,9 @@ static void op_copy(void *ctx, int sx, int sy, int dx, int dy, int w, int h)
     if (cw <= 0 || ch <= 0) return;
     d->cbd.quad[0] = (float)(dx * d->sx); d->cbd.quad[1] = (float)(dy * d->sy);
     d->cbd.quad[2] = (float)(sx * d->sx); d->cbd.quad[3] = (float)(sy * d->sy);
+    d->cbd.color[0] = (mask & GC_CHECKMASK) ? 1.0f : 0.0f;
+    d->cbd.color[1] = (mask & GC_SETMASK) ? 1.0f : 0.0f;
+    d->cbd.color[2] = d->cbd.color[3] = 0.0f;
     quad_draw(d, d->ps_copy, d->vread.srv, dx * d->sx, dy * d->sy, (dx + cw) * d->sx, (dy + ch) * d->sy);
 }
 
@@ -212,6 +220,17 @@ static void op_refresh(void *ctx, int x0, int y0, int x1, int y1)
 {
     d10 *d = (d10 *)ctx;
     D3D10_BOX b;
+    if (d->ms > 1) {
+        /* MSAA: average the samples of the region into the read copy, then
+         * draw into the VRAM target again */
+        ID3D10ShaderResourceView *null_srv = NULL;
+        set_target(d, d->vread.rtv, d->vread.w, d->vread.h);
+        ID3D10Device_PSSetShaderResources(d->dev, 2, 1, &d->vram.srv);
+        quad_draw(d, d->ps_msresolve, NULL, x0 * d->sx, y0 * d->sy, x1 * d->sx, y1 * d->sy);
+        ID3D10Device_PSSetShaderResources(d->dev, 2, 1, &null_srv);
+        set_target(d, d->vram.rtv, d->vram.w, d->vram.h);
+        return;
+    }
     b.left = (UINT)(x0 * d->sx); b.top = (UINT)(y0 * d->sy); b.front = 0;
     b.right = (UINT)(x1 * d->sx); b.bottom = (UINT)(y1 * d->sy); b.back = 1;
     ID3D10Device_CopySubresourceRegion(d->dev, (ID3D10Resource *)d->vread.tex, 0, b.left, b.top, 0,
@@ -382,7 +401,7 @@ static bool d10_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     if (!make_ps(d, "ps_prim", "ps_4_0", &d->ps_prim, err, n) || !make_ps(d, "ps_upload", "ps_4_0", &d->ps_upload, err, n) ||
         !make_ps(d, "ps_copy", "ps_4_0", &d->ps_copy, err, n) || !make_ps(d, "ps_fill", "ps_4_0", &d->ps_fill, err, n) ||
         !make_ps(d, "ps_resolve", "ps_4_0", &d->ps_resolve, err, n) || !make_ps(d, "ps_present", "ps_4_0", &d->ps_present, err, n) ||
-        !make_ps(d, "ps_overlay", "ps_4_0", &d->ps_overlay, err, n))
+        !make_ps(d, "ps_overlay", "ps_4_0", &d->ps_overlay, err, n) || !make_ps(d, "ps_fxaa", "ps_4_0", &d->ps_fxaa, err, n))
         return false;
     memset(&bd, 0, sizeof(bd));
     d->vb_size = 4u << 20;
@@ -435,10 +454,36 @@ static bool d10_configure(nr_vbackend *b, const nr_gfx_settings *s)
     int S = s->internal_scale < 1 ? 1 : s->internal_scale, ax, ay;
     nr_gfx_aa_grid(s->antialias, &ax, &ay);
     if (S * ax > b->max_vram_scale || S * ay > b->max_vram_scale) return false;
-    if (!rt_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, true) || !rt_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, false)) {
-        rt_free(&d->vram); rt_free(&d->vread);
-        S = d->S ? d->S : 1;
-        return false;
+    {
+        /* MSAA: see vb_d3d11.c */
+        int ms = s->msaa == 2 || s->msaa == 4 || s->msaa == 8 ? s->msaa : 1;
+        UINT q = 0;
+        char err[512];
+        while (ms > 1 && (FAILED(ID3D10Device_CheckMultisampleQualityLevels(d->dev, DXGI_FORMAT_R8G8B8A8_UNORM, (UINT)ms, &q)) || q == 0)) ms /= 2;
+        if (ms > 1 && ms != d->ms_built) {
+            char def[32];
+            const char *parts[3];
+            char *src;
+            if (d->ps_msresolve) { ID3D10PixelShader_Release(d->ps_msresolve); d->ps_msresolve = NULL; }
+            d->ms_built = 0;
+            snprintf(def, sizeof(def), "#define NR_MS %d\n", ms);
+            parts[0] = def; parts[1] = k_hlsl_sm4; parts[2] = k_hlsl_msresolve;
+            src = nr_ffx_join(parts, 3);
+            if (src && make_ps_src(d, src, "ps_msresolve", "ps_4_0", &d->ps_msresolve, err, sizeof(err))) d->ms_built = ms;
+            else { NR_WARN("video", "MSAA not used: %s", src ? err : "out of memory"); ms = 1; }
+            free(src);
+        }
+        if (ms > 1 && (!rt_make_ms(d, &d->vram, 1024 * S * ax, 512 * S * ay, true, ms) || !rt_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, true))) {
+            NR_WARN("video", "MSAA %dx not used: no memory for the multisampled VRAM", ms);
+            rt_free(&d->vram); rt_free(&d->vread);
+            ms = 1;
+        }
+        if (ms == 1 && (!rt_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, true) || !rt_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, false))) {
+            rt_free(&d->vram); rt_free(&d->vread);
+            return false;
+        }
+        if (ms != d->ms && ms > 1) NR_INFO("video", "MSAA %dx (d3d10)", ms);
+        d->ms = ms;
     }
     d->S = S; d->ax = ax; d->ay = ay; d->sx = S * ax; d->sy = S * ay;
     d->s = *s;
@@ -522,13 +567,22 @@ static void capture(nr_vbackend *b, d10 *d)
 }
 
 /* one AMD pass (EASU or RCAS) from a sw x sh picture into dst */
-static void ffx_pass(d10 *d, ID3D10PixelShader *ps, ID3D10ShaderResourceView *src, int sw, int sh, rt_tex *dst, float sharpness)
+static void ffx_pass(d10 *d, ID3D10PixelShader *ps, ID3D10ShaderResourceView *src, int sw, int sh, rt_tex *dst, float sharpness, bool grade)
 {
     set_target(d, dst->rtv, dst->w, dst->h);
     d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)dst->w; d->cbd.psize[3] = (float)dst->h;
     d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
     d->cbd.color[0] = sharpness;
+    d->cbd.color[1] = grade ? 1.0f : 0.0f;
     quad_draw(d, ps, src, 0, 0, dst->w, dst->h);
+}
+
+/* tone mapping and colour adjustments of the settings, or none */
+static void grade_cb(d10 *d, bool on)
+{
+    d->cbd.pfx[3] = on ? (float)d->s.tonemap : 0.0f;
+    d->cbd.pgrade[0] = on ? d->s.brightness : 0.0f; d->cbd.pgrade[1] = on ? d->s.contrast : 1.0f;
+    d->cbd.pgrade[2] = on ? d->s.saturation : 1.0f; d->cbd.pgrade[3] = on ? d->s.gamma : 1.0f;
 }
 
 static void d10_present(nr_vbackend *b, const nr_vpresent *p)
@@ -546,43 +600,76 @@ static void d10_present(nr_vbackend *b, const nr_vpresent *p)
             d->cbd.resolve[0] = (float)(p->display->disp_x * (u32)d->sx);
             d->cbd.resolve[1] = (float)(p->display->disp_y * (u32)d->sy);
             d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
-            quad_draw(d, d->ps_resolve, d->vram.srv, 0, 0, ow, oh);
+            if (d->ms > 1) {
+                /* MSAA: the displayed area averaged into the read copy first */
+                int x0 = p->display->disp_x, y0 = p->display->disp_y;
+                int x1 = x0 + (p->display->width > 0 ? p->display->width : 320), y1 = y0 + (p->display->height > 0 ? p->display->height : 240);
+                op_refresh(d, x0, y0, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
+                set_target(d, d->internal.rtv, ow, oh);
+                quad_draw(d, d->ps_resolve, d->vread.srv, 0, 0, ow, oh);
+            } else quad_draw(d, d->ps_resolve, d->vram.srv, 0, 0, ow, oh);
             src = d->internal.srv; sw = ow; sh = oh;
         }
     } else if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
         if (upload_rgba(d, &d->picture, p->picture, p->pic_w, p->pic_h)) { src = d->picture.srv; sw = p->pic_w; sh = p->pic_h; }
     }
+    if (src && d->s.fxaa && rt_make(d, &d->aa, sw, sh, true)) {
+        /* FXAA at the internal resolution, before everything else */
+        set_target(d, d->aa.rtv, sw, sh);
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)sw; d->cbd.psize[3] = (float)sh;
+        d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+        quad_draw(d, d->ps_fxaa, src, 0, 0, sw, sh);
+        src = d->aa.srv;
+    }
     if (src) {
         nr_ffx_plan fx;
         int scaling = (int)d->s.scaling, native_h = p->native_h > 0 ? p->native_h : sh;
+        bool effects = d->s.post_fx != GFX_FX_OFF;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, d->ps_easu && d->ps_rcas, d->ps_cas != NULL, sw, sh, w, h);
-        if (fx.fsr1 && rt_make(d, &d->ffx_a, w, h, true) && rt_make(d, &d->ffx_b, w, h, true)) {
-            /* FSR 1.0 enlarges to the output size; present then maps 1:1 */
-            ffx_pass(d, d->ps_easu, src, sw, sh, &d->ffx_a, 0.0f);
-            ffx_pass(d, d->ps_rcas, d->ffx_a.srv, w, h, &d->ffx_b, d->s.fsr1_sharpness);
-            src = d->ffx_b.srv; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
-        }
-        if (fx.cas && !rt_make(d, &d->ffx_a, w, h, true)) fx.cas = false;
-        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pfx[0] = (float)native_h;
-        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
-        d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
-        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)scaling;
+        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength;
+        grade_cb(d, true);
+        d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF);
+        /* order (src/render/ffx.h): tone mapping and colour, then FSR 1.0 or
+         * CAS, then the screen effects */
+        if (fx.fsr1 && rt_make(d, &d->ffx_a, w, h, true) && rt_make(d, &d->ffx_b, w, h, true)) {
+            /* EASU grades its input and enlarges to the output size; present
+             * then maps 1:1 and adds the effects only */
+            ffx_pass(d, d->ps_easu, src, sw, sh, &d->ffx_a, 0.0f, true);
+            ffx_pass(d, d->ps_rcas, d->ffx_a.srv, w, h, &d->ffx_b, d->s.fsr1_sharpness, false);
+            src = d->ffx_b.srv; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+            grade_cb(d, false);
+        }
+        if (fx.cas && (!rt_make(d, &d->ffx_a, w, h, true) || (effects && !rt_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
+        d->cbd.pmisc[1] = (float)scaling;
         if (fx.cas) {
-            /* CAS sharpens the finished picture: present off screen first */
+            /* scaling, tone mapping and colour off screen, then CAS; the
+             * effects are applied to CAS's result */
             set_target(d, d->ffx_a.rtv, w, h);
+            d->cbd.pfx[1] = (float)GFX_FX_OFF;
             d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
             quad_draw(d, d->ps_present, src, 0, 0, w, h);
+            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
+            d->cbd.color[0] = d->s.cas_sharpness;
+            if (effects) {
+                set_target(d, d->ffx_b.rtv, w, h);
+                quad_draw(d, d->ps_cas, d->ffx_a.srv, 0, 0, w, h);
+                src = d->ffx_b.srv; sw = w; sh = h;
+                d->cbd.pfx[1] = (float)d->s.post_fx;
+                d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST;
+                grade_cb(d, false);
+                fx.cas = false;
+            }
         }
         set_target(d, d->bb_rtv, d->bb_w, d->bb_h);
         ID3D10Device_ClearRenderTargetView(d->dev, d->bb_rtv, black);
         if (fx.cas) {
-            d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
-            d->cbd.color[0] = d->s.cas_sharpness;
             quad_draw(d, d->ps_cas, d->ffx_a.srv, x, y, x + w, y + h);
         } else {
+            d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
             d->cbd.pmisc[2] = (float)x; d->cbd.pmisc[3] = (float)y;
             quad_draw(d, d->ps_present, src, x, y, x + w, y + h);
         }
@@ -612,13 +699,14 @@ static void d10_shutdown(nr_vbackend *b)
     if (!d) return;
     if (d->dev) ID3D10Device_ClearState(d->dev);
     rt_free(&d->vram); rt_free(&d->vread); rt_free(&d->internal); rt_free(&d->upload); rt_free(&d->picture); rt_free(&d->overlay);
-    rt_free(&d->ffx_a); rt_free(&d->ffx_b); rt_free(&d->atlas);
+    rt_free(&d->ffx_a); rt_free(&d->ffx_b); rt_free(&d->aa); rt_free(&d->atlas);
     if (d->staging) ID3D10Texture2D_Release(d->staging);
 #define REL(x, T) if (x) T##_Release(x)
     REL(d->ps_prim, ID3D10PixelShader); REL(d->ps_upload, ID3D10PixelShader); REL(d->ps_copy, ID3D10PixelShader);
-    REL(d->ps_fill, ID3D10PixelShader); REL(d->ps_resolve, ID3D10PixelShader); REL(d->ps_present, ID3D10PixelShader);
+    REL(d->ps_fill, ID3D10PixelShader); REL(d->ps_resolve, ID3D10PixelShader); REL(d->ps_present, ID3D10PixelShader); REL(d->ps_fxaa, ID3D10PixelShader);
     REL(d->ps_overlay, ID3D10PixelShader); REL(d->vs, ID3D10VertexShader); REL(d->layout, ID3D10InputLayout);
     REL(d->ps_cas, ID3D10PixelShader); REL(d->ps_easu, ID3D10PixelShader); REL(d->ps_rcas, ID3D10PixelShader);
+    REL(d->ps_msresolve, ID3D10PixelShader);
     REL(d->vb, ID3D10Buffer); REL(d->cb, ID3D10Buffer);
     for (i = 0; i < 4; i++) REL(d->bs_semi[i], ID3D10BlendState);
     REL(d->bs_opaque, ID3D10BlendState); REL(d->bs_alpha, ID3D10BlendState); REL(d->rs, ID3D10RasterizerState);

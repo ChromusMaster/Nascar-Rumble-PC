@@ -48,13 +48,37 @@ sets it up again.
 
 On every call:
 
-1. save the CPU state;
-2. run the **original routine** nested until it returns, measuring cycles and
-   recording RAM/scratchpad;
-3. restore the state and run the **native version**;
-4. compare all of RAM (2 MB), scratchpad and result registers;
+1. save the machine: CPU, RAM, scratchpad, devices (CD-ROM, timers, pads,
+   serial port, DMA, interrupts), the kernel state and the clock;
+2. run the **native version** and note where it stops: the return address,
+   or the address inside the original where it resumes (a loop head after a
+   bounded batch, the rest of the routine);
+3. restore the machine and run the **original** nested, with interrupts
+   held off (they are serviced right after), up to that point with the same
+   stack pointer. A routine that resumes inside a loop passes that point once
+   per iteration: the original stops at the first pass where the registers
+   live there match the native's, or at the first pass after the native's
+   modelled time;
+4. compare all of RAM (2 MB), scratchpad and the result: `v0` for a routine
+   that returns; for one that resumes, the registers the original reads from
+   there on before writing them (a liveness pass over the code from that
+   point, then the machine runs on, one instruction at a time, to see which
+   of the differing registers are really read, and goes back);
 5. keep the **original** result (a defect in the native version never changes
    the game in this mode) and log any mismatch with address and size.
+
+A native that declines leaves the machine untouched and the original runs as
+usual. If the original does not reach the native's end point within the
+native's time × 8 plus one frame, the mismatch is logged and the machine goes
+back to the call, where the original runs as usual. Routines that wait on an
+interrupt or a device (a flag set by the VSync handler, the GPU or CD-ROM
+status) are not verified: run nested with interrupts held off, they would
+spin while the drive kept reading.
+
+Until 2026-12-22 the original ran first, as a call that ended when it
+returned; the trial routines that start or resume in the middle of a
+function never returned there, so the whole game ran nested with interrupts
+held off until the CD-ROM read past the end of the disc.
 
 On exit it prints calls, declines, checks and the ratio between the modelled
 time and the measured time of the original.

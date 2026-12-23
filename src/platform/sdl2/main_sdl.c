@@ -62,7 +62,9 @@ static bool create_backend(const char *name, nr_vbackend *b)
 static SDL_Window *make_window(const nr_options *o, bool gl)
 {
     int scale = o->scale > 0 ? o->scale : 3;
-    return nr_sdl_window("NASCAR Rumble - NR Engine", 320 * scale, 240 * scale, gl, o->fullscreen);
+    /* a 16:9 picture (widescreen) gets a 16:9 window: no black bars */
+    int w = o->gfx.aspect == GFX_AR_16_9 ? (240 * scale * 16 + 8) / 9 : 320 * scale;
+    return nr_sdl_window("NASCAR Rumble - NR Engine", w, 240 * scale, gl, o->fullscreen);
 }
 
 /* Tries the chosen renderer, then the fallbacks. The window is recreated

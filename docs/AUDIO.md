@@ -39,6 +39,7 @@ on the command line):
 | `interpolation` | `gaussian`, `cubic` | `gaussian` | how samples are read between their points |
 | `game_reverb` | 0–200 (%) | 100 | the console's reverb |
 | `reverb` | 0–200 (%) | 100 | the ray-traced reverb |
+| `thread` | `0`, `1` | `1` | process on a thread of its own (off the emulation's core) |
 
 With every key at its default the console's stereo output is played as
 before.
@@ -57,7 +58,17 @@ before.
 3. **Track geometry.** When the game reads a `.TRK` file, its mesh (`TSEG`,
    [FORMATS.md](FORMATS.md)) is decoded and a bounding volume hierarchy is
    built for the rays (`src/audio/rtscene.c`): about 30,000 triangles per
-   track.
+   track. Each triangle gets a material from the texture the game puts on it
+   (`TTEX`, [FORMATS.md](FORMATS.md)): the mean colour of its texture
+   region says hard (grey or dark: asphalt, concrete, rock; also red and
+   purple), soil (brown, ochre, sand), vegetation (green) or water (blue),
+   and an earth-coloured face steeper than 45° counts as rock (canyon
+   walls). On Gold Rush 1: 17,500 hard, 6,609 soil, 1,067 vegetation and
+   2,608 water triangles (a light blue surface above the road on the west
+   side is taken as water). This is a guess from colours, not data from the
+   game. Absorption (low, mid, high frequencies): hard 0.02/0.03/0.05, soil
+   0.15/0.30/0.45, vegetation 0.15/0.35/0.60, water 0.01/0.01/0.02,
+   unknown 0.10/0.20/0.30.
 4. **Processing** (`src/audio/spatial.c`, blocks of 512 samples):
    - direction: constant-power panning (stereo), pairwise panning between
      neighbouring speakers (5.1/7.1); on headphones the interaural time
@@ -68,27 +79,86 @@ before.
      share that is blocked lowers the level (down to 30 %) and the top end
      (down to 700 Hz);
    - early reflections: 12 rays leave each source; a hit whose point sees
-     the listener becomes an echo with the path's delay, its direction and a
-     softer top end (up to 4 per voice, faded in and out);
-   - reverb: 16 rays from the listener measure how enclosed it is and the
-     mean free path; Sabine's formula gives the reverb time and level of an
-     8-line feedback delay network.
-   The rays run on the processor (about 45,000 per second, a few percent of
-   one core); no graphics card is involved.
+     the listener becomes an echo with the path's delay, its direction, a
+     softer top end and the level the surface keeps (1 − its mid-frequency
+     absorption, in energy) (up to 4 per voice, faded in and out);
+   - reverb: 16 rays from the listener measure how enclosed it is, the
+     mean free path and the mean absorption of the surfaces hit; Sabine's
+     formula gives the reverb time and level of an 8-line feedback delay
+     network.
+   The rays run on the processor; no graphics card is involved (measured
+   cost below).
 5. **Output**: resampled to the device rate; the same resampler follows
    the drift between the emulated and the device clocks (at most ±0.5 %).
+6. **Its own thread.** After each emulated frame the emulation thread only
+   reads the game's state and hands the frame's samples and the scene to the
+   audio thread (a queue of 16 frames); the rays, the placement and the
+   resampling run there, about one frame behind, and the window takes what
+   it has finished. The output is the same byte for byte as on one thread
+   (own engine). `thread = 0` processes on the emulation thread instead.
 
 ## Steam Audio
 
 `engine = steam` uses Valve's Steam Audio (Apache-2.0) for the placed
 voices: its HRTF or panning, its occlusion and air absorption on the track
-mesh and, with `raytracing = full`, a listener-centred reflection simulation
+mesh (with the same materials; vegetation also scatters more and lets more
+through) and, with `raytracing = full`, a listener-centred reflection simulation
 convolved with the placed voices (every fourth frame, 2,048 rays, 4
 bounces). The SDK is not part of this repository: build with
 `-DNR_STEAMAUDIO=ON -DNR_STEAMAUDIO_SDK_DIR=<steamaudio folder>`
 ([BUILD.md](BUILD.md#steam-audio)) and put `phonon.dll` (Windows) or
 `libphonon.so` (Linux) next to the programs. Without them the engine says
 so in the log and uses its own processing.
+
+## Measured HRTFs (open for forks)
+
+The own engine models the head with formulas (Woodworth's time difference,
+Brown and Duda's head shadow). It needs no data and runs everywhere, but it
+is generic: elevation and front/back cues are weak. Steam Audio uses a
+measured HRTF (its default set) and can load another one from a SOFA file
+(`IPL_HRTFTYPE_SOFA`). A measured HRTF in the own engine was set aside on
+2026-12-22: at this stage of the project it does not pay off. **Anyone who
+forks the project and wants to work on it is welcome to**; what it takes is
+written here.
+
+**Measuring one** (a personal HRTF) is laboratory work:
+
+- an anechoic or very dry room;
+- small microphones at the entrance of both ear canals (or a dummy head);
+- a loudspeaker moved to hundreds of directions around the head (an arc and
+  a turntable), playing exponential sine sweeps;
+- an audio interface with known latency;
+- processing: deconvolution of the sweeps into impulse responses, time
+  windowing (to remove room reflections), diffuse-field equalisation,
+  headphone compensation, and storage in the AES69 "SOFA" format.
+
+**Without a laboratory:**
+
+- public measured sets: MIT KEMAR (a dummy head), CIPIC (UC Davis, dozens of
+  subjects), ARI (Acoustics Research Institute, Vienna), SADIE II (University
+  of York), LISTEN (IRCAM). Each has its own licence and attribution terms:
+  read them before shipping any file with the engine, and keep the files
+  outside the repository if the licence does not allow redistribution;
+- a numerically simulated HRTF from a 3D scan of the head and ears (for
+  example the open-source Mesh2HRTF project).
+
+**What the own engine would need:**
+
+1. A SOFA reader. SOFA files are netCDF-4/HDF5: either a library (a new
+   dependency, to be listed in `THIRD_PARTY_NOTICES.md`) or an offline
+   converter to a small project format (impulse responses per direction).
+2. Choosing or interpolating the impulse responses of the nearest measured
+   directions for each voice, every frame, without clicks (crossfade).
+3. Convolution per voice and ear: partitioned FFT convolution of 128–512
+   taps for up to 24 voices, or minimum-phase filters plus a separate time
+   difference (cheaper).
+4. A setting (`audio.hrtf = model | <file.sofa>`) and tests like those of
+   `nr_audio3d_tests` (direction, time difference, level) with a synthetic
+   SOFA file.
+
+The quickest path is to pass a SOFA file to Steam Audio
+(`src/audio/steamaudio.c`, `IPLHRTFSettings.sofaFileName`), which needs no
+new code in the own engine.
 
 ## Validation (2026-12-22)
 
@@ -102,4 +172,48 @@ so in the log and uses its own processing.
   between the ears falls from 0.94 to 0.77–0.85 (the cars are placed); no
   non-finite samples; 5.1 with upmix fills all six channels. Window run on
   Direct3D 11 with 48 kHz headphone output.
-- The time of the scripted race rose from 79 to 82 s with full ray tracing.
+
+## Measured cost (2026-12-22)
+
+Scripted race of 5,600 frames (93.4 s of game, of which 1,198 frames,
+about 20 s, are racing), headless, one x86-64 core of the development PC,
+headphones with full ray tracing. The engine counts every ray and times the
+processing (`audio measured:` lines in the log at exit); the totals are the
+process's CPU time (`time:` line), which other programs on the PC do not
+distort the way wall time does.
+
+| | Release (`-O3`) | Debug |
+|---|---:|---:|
+| Rays (own engine) | 189,995: occlusion 40,182, reflections 130,645, environment 19,168 | same |
+| Rays per frame while racing | 159 (about 9,500 per second) | same |
+| Time per ray (BVH over 27,784 triangles) | **0.69 µs** | 2.92 µs |
+| All rays | 0.13 s (0.66 % of one core while racing) | 0.55 s |
+| Sample processing (placement, echoes, reverb, output) | 0.93 s | 2.92 s |
+| Whole audio processing, own engine | **1.06 s = 1.13 % of one core** (0.19 ms per frame of 16.7 ms) | 3.48 s = 3.72 % |
+| The same at 48 kHz | 1.39 s = 1.49 % | 4.20 s = 4.49 % |
+| Steam Audio (its simulation 1.30 s) | 2.11 s = 2.26 % | 2.67 s = 2.86 % |
+| CPU time of the race: console audio → own engine | 20.8–21.2 s → 22.1–22.6 s | 74.5 s → 79.4 s |
+
+In a window the emulation is paced at 59.8 frames per second, so the race
+takes the same time; the processing only uses about 1 % more of one core
+(Release). The first version (before the optimisation of 2026-12-22:
+head-shadow filter without divisions, silent voices skipped, a plain copy
+when no rate conversion is needed, the voice level cached in the SPU's
+output path) took 4.33–4.43 s in Debug; now 3.48 s (-20 %). The rest could
+move to a worker thread, off the emulation's core: done the same day.
+
+With the audio thread (Release, the same race, headphones and full ray
+tracing, wall time of the whole run):
+
+| | Wall time | CPU time (all threads) |
+|---|---:|---:|
+| Console audio (no processing) | 23.2 s | 22.9 s |
+| 3D audio on the emulation thread (`thread = 0`) | 24.2 s | 24.0 s |
+| 3D audio on its own thread | **21.7–22.2 s** | 22.7–23.0 s |
+| Steam Audio, emulation thread / own thread | 24.0 s / **21.6 s** | 24.4 s |
+
+The race now takes no longer than with the console's audio: the audio work
+runs on another core. The own engine's output is identical byte for byte
+with and without the thread; Steam Audio's reflections differ slightly
+between any two runs, even on one thread (its simulation samples rays at
+random on its own threads).

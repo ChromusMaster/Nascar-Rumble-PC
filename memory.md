@@ -136,6 +136,12 @@ seems to need one, stop and ask the user.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
   state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, `AUDIO.md`, `RAM_MAP.md`,
   `FORMATS.md`, …) and `CHANGELOG.md`.
+- **No recompilation of the executable in the repository:** translating,
+  decompiling or recompiling `SLUS_010.68` makes a derived work; never
+  propose committing one. Native code is written from behaviour and checked
+  bit for bit; a recompilation could only be generated locally from the
+  user's disc, never committed, and only if the user decides so. See
+  README "[Why is there still a MIPS interpreter?](README.md#why-is-there-still-a-mips-interpreter)".
 - **Known limits:** see `docs/STATUS.md` ("Known differences"). A possible
   serious bug in `--verify-natives` (stall from a frame-5000 snapshot) is
   recorded as item 00 of "Pending"; it is to be investigated later.
@@ -149,7 +155,17 @@ seems to need one, stop and ask the user.
   and `dumpbin -headers` reads them all; building again **without**
   deleting it linked and CTest passed. So the file was not corrupt: the two
   links most likely read it while MSBuild was still writing it (parallel
-  projects). Copies kept outside the repository.
+  projects). Copies kept outside the repository. Fourth occurrence
+  (2026-12-22, `build-msvc`, 4 programs, the first MSVC build after the
+  audio thread change): the same picture (63 members, headers and linker
+  members readable, a second build links). Since 2026-12-22 the
+  development PC's antivirus no longer scans the repository's folder (the
+  user's decision): a new occurrence rules the antivirus out. Fifth
+  occurrence (2026-12-23, both MSVC trees, with the folder excluded): the
+  antivirus is ruled out; a second build links and CTest passes (9/9 in
+  both). The parallel-build race is the remaining explanation. Sixth
+  (2026-12-23, both trees, 4–5 programs each): same; the second build
+  links and CTest passes.
 - **Prepared, not active features:** DLSS, FSR 2/3/4, MSAA and anisotropic
   filtering have settings, GPU detection (`src/render/gpucaps.c`) and
   launcher rows, but no renderer runs them; their SDKs stay outside the
@@ -266,3 +282,7 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-22 — Claude (claude-features) — CHD v5 reader, asset packs (textures, sounds, music/speech), cheats, verified RAM map and telemetry, Cpag/Ctrk/roster formats; RecompOne and nascar-rumble-modsdk credited (ideas only, no code copied).
 - 2026-12-22 — Claude (claude-features) — 3D audio with ray tracing (own engine and optional Steam Audio), launcher Audio tab, RAM map of cars/cameras/sound, TSEG track mesh decoded.
 - 2026-12-22 — Claude (claude-features) — documents refreshed; claude-features merged into main; Claude's next branch is claude-features-v2.
+- 2026-12-22 — Claude (claude-features-v2) — README section on why a MIPS interpreter remains; working fact against recompiling the executable in the repository.
+- 2026-12-23 — Claude (claude-features-v2) — widescreen fixes from the user's video, test build that hides unfinished features, `--verify-natives` with the trials fixed, SPU reverb FIR, mask bit on the GPU renderers, DMA CPU halt tried and reverted, P1 race position, TTEX texture regions and audio materials, launcher captures (Advanced tab left out: machine data).
+- 2026-12-23 — Claude (claude-features-v2) — AMD FSR 1.0 / CAS audit: passes in AMD's order (colour before, screen effects after), RCAS noise detection and a noise floor for the console's dither; A/B numbers in docs/GRAPHICS.md; every Markdown file refreshed.
+- 2026-12-23 — Claude (claude-features-v2) — MSAA on the five GPU renderers and FXAA (own implementation) on every renderer; the other anti-aliasing methods assessed in docs/GRAPHICS.md.

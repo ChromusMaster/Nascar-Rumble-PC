@@ -19,6 +19,7 @@ typedef struct {
     int engine;        /* NR_AUDIO_ENGINE_* */
     bool upmix;
     int reverb;        /* ray-traced reverb level, % */
+    bool thread;       /* process on a thread of its own (default) */
 } nr_audio_opts;
 
 void nr_audio_opts_defaults(nr_audio_opts *o);
@@ -40,7 +41,10 @@ int nr_audio_out_channels(const nr_audio_out *o);
 /* once per emulated frame, after the frame ran */
 void nr_audio_out_frame(nr_audio_out *o, struct nr_app *a);
 /* processed frames (channels interleaved) for the device; queued: frames
- * waiting at the device (0 offline) */
+ * waiting at the device (0 offline). With the audio thread, what it has
+ * finished so far (it runs about one frame behind the emulation). */
 u32 nr_audio_out_pull(nr_audio_out *o, struct nr_app *a, u32 queued, s16 *out, u32 cap);
+/* waits until the audio thread has processed every frame given to it */
+void nr_audio_out_sync(nr_audio_out *o);
 
 #endif

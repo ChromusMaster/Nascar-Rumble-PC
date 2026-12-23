@@ -16,6 +16,7 @@ typedef struct {
 
 struct nr_rtscene {
     float (*v)[3][3];   /* triangle corners, in leaf order */
+    u8 *mat;            /* material of each, in the same order */
     u32 ntri;
     rt_node *nodes;
     u32 nnodes;
@@ -33,7 +34,7 @@ static int cmp_prim(const void *a, const void *b)
 /* iterative build with an explicit work list keeps the "right = left + 1" layout */
 typedef struct { u32 node, first, n; } job;
 
-nr_rtscene *nr_rt_build(const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri)
+nr_rtscene *nr_rt_build(const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat)
 {
     nr_rtscene *s;
     prim *p;
@@ -59,7 +60,8 @@ nr_rtscene *nr_rt_build(const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 nt
     }
     s->nodes = (rt_node *)calloc(2 * nt + 1, sizeof(rt_node));
     s->v = (float (*)[3][3])malloc(sizeof(*s->v) * (nt ? nt : 1));
-    if (!nt || !s->nodes || !s->v) { free(p); free(stack); nr_rt_free(s); return NULL; }
+    s->mat = (u8 *)calloc(nt ? nt : 1, 1);
+    if (!nt || !s->nodes || !s->v || !s->mat) { free(p); free(stack); nr_rt_free(s); return NULL; }
     s->nnodes = 1;
     stack[sp].node = 0; stack[sp].first = 0; stack[sp].n = nt; sp++;
     while (sp) {
@@ -89,8 +91,10 @@ nr_rtscene *nr_rt_build(const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 nt
         stack[sp].node = nd->left; stack[sp].first = j.first; stack[sp].n = j.n / 2; sp++;
         stack[sp].node = nd->left + 1; stack[sp].first = j.first + j.n / 2; stack[sp].n = j.n - j.n / 2; sp++;
     }
-    for (i = 0; i < nt; i++)
+    for (i = 0; i < nt; i++) {
         for (k = 0; k < 3; k++) memcpy(s->v[i][k], v[tri[p[i].i][k]], sizeof(float) * 3);
+        if (mat) s->mat[i] = mat[p[i].i];
+    }
     s->ntri = nt;
     free(p);
     free(stack);
@@ -101,6 +105,7 @@ void nr_rt_free(nr_rtscene *s)
 {
     if (!s) return;
     free(s->v);
+    free(s->mat);
     free(s->nodes);
     free(s);
 }
@@ -177,7 +182,7 @@ static bool trace(const nr_rtscene *s, const float o[3], const float d[3], float
     return hit;
 }
 
-bool nr_rt_closest(const nr_rtscene *s, const float o[3], const float d[3], float tmin, float tmax, float *t, float n[3])
+bool nr_rt_closest(const nr_rtscene *s, const float o[3], const float d[3], float tmin, float tmax, float *t, float n[3], u8 *mat)
 {
     u32 tri = 0;
     float e1[3], e2[3], len;
@@ -190,6 +195,7 @@ bool nr_rt_closest(const nr_rtscene *s, const float o[3], const float d[3], floa
     len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     if (len > 0) { n[0] /= len; n[1] /= len; n[2] /= len; }
     if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0) { n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2]; }
+    if (mat) *mat = s->mat[tri];
     return true;
 }
 

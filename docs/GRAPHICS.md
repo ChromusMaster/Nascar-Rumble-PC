@@ -168,7 +168,7 @@ Version 0.0.5-alpha (2026-12-22): PGXP and widescreen were validated with
 screenshots of the software renderer (single-player and two-player races,
 menus); the GPU renderers use the same command list and the same 4:3
 presentation of menus (`nr_video_frame_rect`), and were built with GCC and
-MSVC but not run in a window for this version (pending: item 01 of
+MSVC but not run in a window at first (item 01 of
 [STATUS.md](STATUS.md#5-pending-next-steps)). On 2026-12-22 (branch
 `claude-features`) each GPU renderer raced in a window with PGXP and
 widescreen. OpenGL and Direct3D 10/11/12 were correct; Direct3D 9 drew the 3D
@@ -201,9 +201,16 @@ differ (please report with the log file).
 
 Known limitations of the enhanced renderers:
 
-- the mask bit ("do not draw over marked pixels") is not honoured by the GPU
-  renderers (the software renderer honours it). The game was not seen using
-  it, but it was not proven that it never does;
+- the mask bit ("do not draw over marked pixels", GP0 `E6h`) is honoured by
+  every renderer since 2026-12-23: the GPU renderers keep it in the alpha of
+  the target and test it in the primitive and copy shaders against the read
+  copy, refreshed before a primitive that tests it overlaps what was drawn
+  since. The game never turns it on (no `E6h` with a bit set over a whole
+  session and a two-player race); to test it, `NR_TEST_MASK=1` turns both
+  settings on for everything drawn. At 1× each GPU renderer (OpenGL,
+  Direct3D 9/10/11/12, in a window) gave the same pixels as the software one
+  at 7 frames of the scripted race, with and without it. At higher internal
+  resolutions a pixel's mask is that of its own sample;
 - 24-bit with dithering off gives smoother gradients than the console — that
   is the intended enhancement, but it is not the original picture;
 - PGXP: a polygon none of whose vertices comes from the projection (2D) is
@@ -275,10 +282,20 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   (a tree, a particle, an item) keeps its place (the projection already
   moved it) and is narrowed around its own centre.
 - **Menus**. A frame with fewer than 16 projected polygons whose 2D covers
-  at least half the screen (menus, loading screens, movies) is shown at 4:3
-  with bars at the sides, and the GTE is not narrowed meanwhile, so 2D that
-  the game places with the GTE stays in place. A frame with neither (the
-  same frame shown twice by a 30 fps game) keeps the last choice.
+  90 % of the screen (menus, loading screens, movies; measured on a 40×30
+  grid, so overlapping pieces count once), or half of it after a second
+  without 3D, is shown at 4:3 with bars at the sides, and the GTE is not
+  narrowed meanwhile, so 2D that the game places with the GTE stays in
+  place. A frame with neither (the same frame shown twice by a 30 fps game,
+  or a panel drawn over the 3D in a vblank of its own, like the race
+  results, where the 3D and the panel take turns) keeps the last choice.
+  Fixed on 2026-12-22: the race results panel switched between 16:9 and
+  4:3 every other vblank (the panel's pieces overlap and counted 112 % of
+  the screen while covering under half of it).
+- **Proportion**. Widescreen needs a 16:9 picture: with `video.widescreen =
+  1` the engine shows 16:9 whatever `video.aspect` says (a 4:3 picture
+  squeezed the wider view) and opens a 16:9 window; in the launcher,
+  choosing 4:3 or Stretch turns widescreen off.
 - **Edges**. The game also tests points in camera space against its own
   4:3 view, which the GTE narrowing does not touch, so terrain and objects
   at the left and right edges were dropped (holes showing the sky). The
@@ -308,12 +325,56 @@ adds nothing).
 times and averaged, which smooths polygon edges and textures. Its limit
 comes from the GPU memory (see "Memory limit" above).
 
-**MSAA** (multisampling, "Anti-aliasing (MSAA)", `video.msaa` 2/4/8) is
-**prepared, not active yet**. It smooths only polygon edges (not textures)
-and is cheaper than SSAA; the two combine. It is offered on the GPU renderers
-(OpenGL, Direct3D 9/10/11/12) up to 8x; the renderer will clamp it to what the
-device reports. The remaining work is multisampled render targets in the
-render-list replay, resolved before the game's VRAM copies and reads.
+**MSAA** (multisampling, "Anti-aliasing (MSAA)", `video.msaa` 2/4/8; since
+2026-12-23) smooths only polygon edges (not textures) and is cheaper than
+SSAA; the two combine. GPU renderers (OpenGL, Direct3D 9/10/11/12): the
+high-resolution VRAM target is multisampled, and every time the replay needs
+to read it (a texture drawn from VRAM, a VRAM copy, the mask bit test, the
+displayed area) the region is resolved (samples averaged) into the read copy:
+Direct3D 9 and OpenGL with a blit (`StretchRect`, `glBlitFramebuffer`),
+Direct3D 10/11 with a small shader that reads the samples
+(`Texture2DMS`), Direct3D 12 with `ResolveSubresourceRegion` (its VRAM
+pipelines are rebuilt for the sample count). Each renderer takes the
+largest count up to the setting that the device offers, and runs without
+MSAA (with a message) when the multisampled VRAM does not fit in memory. The
+software renderer ignores it.
+
+**FXAA** (`video.fxaa`, `--fxaa`; since 2026-12-23) smooths the edges of the
+finished picture at the internal resolution: the engine's own implementation
+of Timothy Lottes' method (NVIDIA), written from its published description
+(`src/render/fxaa.c`, the same steps in the GPU shaders). Every renderer,
+software included; it runs first, before tone mapping, scaling, FSR 1.0 /
+CAS and the screen effects. Its thresholds leave the console's dither alone;
+like any FXAA it also softens the edges of the HUD and other 2D, which the
+console draws into the same frame. On the scripted race the GPU renderers
+match the software one within 17/255 (149 of 76,800 pixels differ by more
+than 1/255).
+
+**The other methods** (2026-12-23):
+
+| Method | State |
+|---|---|
+| SSAA, OGSSAA | done: the supersampling above is an ordered grid (2×1, 2×2, 4×2, 4×4) |
+| MSAA | done (above) |
+| FXAA | done (above) |
+| SMAA, MLAA | not done: SMAA (which superseded MLAA) needs its precomputed area and search textures and three passes; its reference code (MIT) would have to be downloaded and kept outside the repository like AMD's |
+| CMAA | not done: Intel's CMAA 2 is written for compute shaders, which Direct3D 9 and OpenGL 3.3 lack |
+| TAA, TSSAA | not done: they reproject earlier frames with motion vectors, which a PlayStation game does not produce; without them the picture smears when the camera moves |
+| TXAA | not possible: NVIDIA's proprietary library, discontinued |
+| CSAA, EQAA | not done: vendor modes of MSAA (NVIDIA up to Kepler, AMD); current NVIDIA cards do not offer CSAA, so it could not be tested here |
+| DEAA | not done: it needs the distance from each pixel to the edges of its triangle, stored by the rasteriser in an extra target, then a post pass |
+
+### What the launcher shows
+
+The launcher offers only what the running build can do. Anisotropic
+filtering and the temporal upscalers (DLSS, FSR 2/3/4, frame generation) have
+no renderer code yet, so their rows are hidden and the settings are kept
+off; MSAA shows on the GPU renderers since 2026-12-23; AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and the
+Steam Audio engine only when its library is next to the programs. The rows
+come back by themselves once the code exists. Developers can show every row
+with the environment variable `NRLAUNCHER_SHOW_PREPARED=1`. The settings in
+`nrengine.ini` and on the command line are unchanged (and ignored by the
+renderers where there is no code).
 
 ## Anisotropic filtering (prepared, not active yet)
 
@@ -393,12 +454,36 @@ and each GPU renderer compiles them at start, wrapped in its own shader code
 logs "FSR 1.0 not used" / "CAS not used" and draws as before; the launcher
 says so in the row's help.
 
-Order of the passes in a frame (the in-game overlay is drawn after them):
+Order of the passes in a frame, as AMD asks: tone mapping and colour first,
+then the upscaling/sharpening, then the screen effects (CRT, scanlines,
+grain, vignette); the engine's own overlay (FPS, telemetry) last,
+unfiltered. Since 2026-12-23; before, the colour came after FSR and CAS ran
+after the screen effects (it sharpened the scanlines and the CRT mask).
 
 | Setting | Passes |
 |---|---|
-| FSR 1.0 | picture → EASU (enlarges to the window area) → RCAS (sharpening) → present (effects, tone mapping, colour; no further scaling) |
-| CAS | picture → present (scaling, effects, tone mapping, colour) → CAS → window |
+| FSR 1.0 | picture → EASU (tone mapping and colour applied to every texel it reads; enlarges to the window area) → RCAS (sharpening) → present (screen effects only, 1:1) |
+| CAS | picture → present (scaling, tone mapping, colour; no effect) → CAS → window; with a screen effect on: → CAS → present (the effect only, 1:1) → window |
+
+Colour space: the picture is 8-bit and sRGB-encoded (perceptual), which is
+what EASU and RCAS expect; CAS squares its inputs and takes the square root
+of its result (AMD's gamma 2.0 approximation for 8-bit pictures). Tone
+mapping itself converts to linear and back (`nr_gfx_grade_pixel`).
+
+The game's HUD (speedometer, map, position, messages) is not a separate
+layer: the console draws it into the same frame as the 3D, with the same
+blending, so it goes through FSR and CAS like the rest. Drawing it after
+the upscaling would need the 2D primitives of each frame rendered apart and
+composited at the window resolution (the widescreen code already tells them
+apart); it is not done.
+
+**Noise floor (ours).** Around CAS and RCAS the engine leaves pixels whose
+3×3 neighbourhood spans less than about one 15-bit step unsharpened
+(smooth ramp from 10/255 to 28/255 of luma range): the console's 4×4
+dither and flat gradients. RCAS also runs AMD's noise detection
+(`FSR_RCAS_DENOISE`). Without them CAS and RCAS turned the dither of the
+asphalt and the sky into a pattern of dots, strongest at internal
+resolution 4× where each dithered console pixel is a 4×4 block.
 
 ### AMD FSR 1.0
 
@@ -436,7 +521,7 @@ that depends on the local contrast: soft areas get more, strong edges less.
 | Item | Value |
 |---|---|
 | Setting | `video.cas = 1`, `video.cas_sharpness = 0.5` (0 … 1); `--cas S` |
-| Where | Effects tab; applied after the post-processing effect, tone mapping and colour adjustments, at the window resolution |
+| Where | Effects tab; applied after scaling, tone mapping and colour adjustments and before the screen effect, at the window resolution |
 | Renderers | OpenGL, Direct3D 9/10/11/12 (and `auto`); not software |
 | With FSR 1.0 | not applied: FSR's RCAS pass already sharpens |
 
@@ -451,6 +536,44 @@ Details of this integration:
   CAS runs its exact path (`CAS_GO_SLOWER`, no bit-trick approximations). The
   result differs from the other renderers by at most a few levels of 255.
 - The Effects tab preview (software) does not show CAS.
+
+### Validation (2026-12-23): A/B captures
+
+Scripted single race (Gold Rush 1), Direct3D 11, window 1280×960, frames
+5,050, 5,200, 5,350 and 5,500, internal resolution 1× (picture enlarged 4×)
+and 4× (CAS at 1:1; FSR in full screen 1920×1080, 1.125×), console dithering
+on. "Overshoot": share of pixels more than 6/255 outside the 2×2 texels of
+the 1× picture they come from (4×: outside the 3×3 neighbourhood of the
+unsharpened picture); "noise": standard deviation of the detail finer than
+a console pixel; "flicker": mean change of that detail between consecutive
+frames (5,490–5,497) while driving. Before → after the changes above.
+
+| Setting | HUD digits overshoot | Trees vs sky overshoot | Asphalt noise (bilinear 1.6) | Car decals overshoot | Flicker, trees / far road (bilinear 2.59 / 1.50) |
+|---|---|---|---|---|---|
+| FSR 1.0, 0.2 stops | 4.84 % → 1.61 % | 2.68 % → 0.53 % | 2.9 → 2.2 | 3.09 % → 0.68 % | 3.92 / 2.36 → 3.54 / 1.99 |
+| FSR 1.0, 0.5 stops | 1.64 % → 0.41 % | 0.78 % → 0.17 % | 2.6 → 2.2 | 0.93 % → 0.20 % | |
+| FSR 1.0, 0.8 stops | 0.53 % → 0.08 % | 0.21 % → 0.03 % | 2.5 → 2.2 | 0.30 % → 0.03 % | |
+| CAS 0.2 | 0.14 % → 0.00 % | 0.03 % → 0.02 % | 1.9 → 1.6 | 0.03 % → 0.00 % | |
+| CAS 0.5 | 0.22 % → 0.01 % | 0.06 % → 0.03 % | 2.0 → 1.6 | 0.08 % → 0.01 % | |
+| CAS 0.8 | 0.50 % → 0.09 % | 0.28 % → 0.08 % | 2.2 → 1.6 | 0.27 % → 0.05 % | 2.95 / 1.78 → 2.74 / 1.55 |
+| CAS 0.5, internal 4× | 12.2 % → 9.1 % | 20.5 % → 12.2 % | 5.3 → 3.6 (bilinear 3.5) | 25.5 % → 15.8 % | |
+| CAS 0.8, internal 4× | 19.7 % → 11.5 % | 33.1 % → 15.0 % | 6.1 → 3.6 | 36.4 % → 19.3 % | |
+
+At 4× the remaining overshoot is the sharpening of real edges (the 3×3
+reference is the unsharpened picture). Seen zoomed: no halo around the
+digits of the speedometer, the map line or the position; the dark rims that
+FSR 0.2 drew inside the white digits are mostly gone; the dither of the sky
+and asphalt is no longer emphasised; tree and rock edges against the sky
+keep a thin sharpened edge with CAS 0.8. EASU still draws the console's
+dither more crisply than the bilinear filter (it reconstructs it; noise
+2.2 against 1.6): 24-bit colour (no dithering) avoids it. The same frames
+on OpenGL, Direct3D 10 and 12 matched Direct3D 11 (identical; OpenGL
+within 2/255). With scanlines and ACES tone mapping, CAS no longer
+sharpens the scanlines.
+
+Not in the scripted race, so not checked: grandstands, fences, light poles,
+bridges and the start line; the tunnel of the stretch was only seen from a
+distance (frame 5,500).
 
 ### Validation (2026-12-22)
 

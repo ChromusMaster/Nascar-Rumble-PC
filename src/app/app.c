@@ -77,7 +77,8 @@ static void usage(void)
         "  --tonemap M           off | reinhard | aces | filmic\n"
         "  --pgxp                sub-pixel vertices + perspective-correct textures\n"
         "  --widescreen          16:9 picture (narrows the projection the game computes)\n"
-        "  --msaa N              multisampling 1, 2, 4, 8 (prepared: no renderer uses it yet)\n"
+        "  --msaa N              multisampling 1, 2, 4, 8 (GPU renderers)\n"
+        "  --fxaa                FXAA on the picture (every renderer)\n"
         "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (prepared)\n"
         "  --cas S               AMD CAS sharpening 0..1 (0 = off)\n"
         "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (prepared: no renderer runs them yet)\n"
@@ -169,6 +170,7 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     else if (strcmp(key, "pgxp") == 0) s->pgxp = parse_bool(v);
     else if (strcmp(key, "widescreen") == 0) s->widescreen = parse_bool(v);
     else if (strcmp(key, "msaa") == 0) { int n = atoi(v); s->msaa = (n == 2 || n == 4 || n == 8) ? n : 1; }
+    else if (strcmp(key, "fxaa") == 0) s->fxaa = parse_bool(v);
     else if (strcmp(key, "anisotropy") == 0) { int n = atoi(v); s->anisotropy = (n == 2 || n == 4 || n == 8 || n == 16) ? n : 1; }
     else if (strcmp(key, "cas") == 0) s->cas = parse_bool(v);
     else if (strcmp(key, "cas_sharpness") == 0) s->cas_sharpness = nr_cas_clamp_sharpness((float)atof(v));
@@ -202,7 +204,7 @@ static void apply_config(nr_options *o, const nr_config *c)
     static const char *const gfx_keys[] = { "internal_resolution", "antialiasing", "true_color", "dithering", "texture_filter",
                                             "scaling", "aspect", "post_fx", "post_fx_strength", "tonemap", "brightness",
                                             "contrast", "saturation", "gamma", "vsync", "pgxp", "widescreen",
-                                            "msaa", "anisotropy", "cas", "cas_sharpness", "upscaler", "upscale_mode", "dlss_model", "frame_gen", "fsr1_sharpness" };
+                                            "msaa", "fxaa", "anisotropy", "cas", "cas_sharpness", "upscaler", "upscale_mode", "dlss_model", "frame_gen", "fsr1_sharpness" };
     size_t k;
     if ((v = nr_config_get(c, "game.disc", NULL))) nr_strlcpy(o->cfg_disc, v, sizeof(o->cfg_disc));
     if ((v = nr_config_get(c, "game.disc_image", NULL))) nr_strlcpy(o->cfg_disc_image, v, sizeof(o->cfg_disc_image));
@@ -213,7 +215,7 @@ static void apply_config(nr_options *o, const nr_config *c)
     if ((v = nr_config_get(c, "video.renderer", NULL))) nr_strlcpy(o->renderer, v, sizeof(o->renderer));
     {
         static const char *const audio_keys[] = { "output_rate", "channels", "interpolation", "game_reverb", "spatial",
-                                                   "raytracing", "engine", "upmix", "reverb" };
+                                                   "raytracing", "engine", "upmix", "reverb", "thread" };
         for (k = 0; k < NR_ARRAY_COUNT(audio_keys); k++) {
             char key[64];
             snprintf(key, sizeof(key), "audio.%s", audio_keys[k]);
@@ -225,6 +227,13 @@ static void apply_config(nr_options *o, const nr_config *c)
         char key[64];
         snprintf(key, sizeof(key), "video.%s", gfx_keys[k]);
         if ((v = nr_config_get(c, key, NULL))) nr_gfx_parse(&o->gfx, gfx_keys[k], v);
+    }
+    /* the widescreen 3D is drawn for 16:9: a 4:3 or stretched picture would
+     * squeeze it (and show the edges of the wider view). The window and the
+     * renderer are set up from these options, so it is decided here. */
+    if (o->gfx.widescreen && o->gfx.aspect != GFX_AR_16_9) {
+        NR_WARN("config", "video.widescreen = 1 needs video.aspect = 16:9: the picture is shown at 16:9");
+        o->gfx.aspect = GFX_AR_16_9;
     }
     o->threads = nr_config_get_int(c, "engine.threads", o->threads);
     if ((v = nr_config_get(c, "memcard.slot1", NULL))) nr_strlcpy(o->memcard_path[0], v, sizeof(o->memcard_path[0]));
@@ -343,6 +352,7 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--widescreen") == 0) { o->gfx.widescreen = true; o->gfx.aspect = GFX_AR_16_9; }
         else if (strcmp(s, "--fsr-sharpness") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "fsr1_sharpness", v); }
         else if (strcmp(s, "--msaa") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "msaa", v); }
+        else if (strcmp(s, "--fxaa") == 0) o->gfx.fxaa = true;
         else if (strcmp(s, "--anisotropy") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "anisotropy", v); }
         else if (strcmp(s, "--cas") == 0) {
             char *v = NEXT();
@@ -774,8 +784,8 @@ void nr_app_frame(nr_app *a)
         u32 n, ch = (u32)nr_audio_out_channels(a->aout);
         s16 drop[2048 * 2];
         while (spu_pull_audio(a->p, drop, 2048) > 0) { }
-        n = nr_audio_out_pull(a->aout, a, 0, pbuf, 4096);
-        if (a->wav && n) { fwrite(pbuf, 2 * ch, n, (FILE *)a->wav); a->wav_frames += n; }
+        while ((n = nr_audio_out_pull(a->aout, a, 0, pbuf, 4096)) > 0)
+            if (a->wav) { fwrite(pbuf, 2 * ch, n, (FILE *)a->wav); a->wav_frames += n; }
     } else if (a->wav) {
         s16 buf[2048 * 2];
         u32 n;
@@ -852,6 +862,13 @@ void nr_app_frame(nr_app *a)
 void nr_app_shutdown(nr_app *a)
 {
     u32 wav_ch = a->aout ? (u32)nr_audio_out_channels(a->aout) : 2, wav_rate = a->aout ? (u32)nr_audio_out_rate(a->aout) : 44100;
+    if (a->aout && a->wav) {
+        /* the audio thread runs behind the emulation: the rest of its output */
+        static s16 pbuf[4096 * 8];
+        u32 n;
+        nr_audio_out_sync(a->aout);
+        while ((n = nr_audio_out_pull(a->aout, a, 0, pbuf, 4096)) > 0) { fwrite(pbuf, 2 * wav_ch, n, (FILE *)a->wav); a->wav_frames += n; }
+    }
     nr_audio_out_destroy(a->aout, a);
     a->aout = NULL;
     if (a->p) {

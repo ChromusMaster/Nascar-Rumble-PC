@@ -56,6 +56,8 @@ show_fps = 0
 internal_resolution = 1
 ; supersampling: 1 (off), 2, 4, 8, 16
 antialiasing = 1
+; FXAA on the picture at the internal resolution (every renderer): 1 = on
+fxaa = 0
 ; 1 = 24-bit colour for shading/blending (0 = the console's 15-bit)
 true_color = 0
 ; the console's 4x4 dithering
@@ -105,6 +107,8 @@ interpolation = gaussian
 ; levels in percent: the console's reverb and the ray-traced reverb
 game_reverb = 100
 reverb = 100
+; 1 = process on a thread of its own (off the emulation's core)
+thread = 1
 
 [input]
 ; Player 1 keys: SDL2 key names (https://wiki.libsdl.org/SDL2/SDL_Scancode).

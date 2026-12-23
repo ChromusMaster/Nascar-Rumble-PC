@@ -101,6 +101,65 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - Track mesh: the `TSEG` chunks of `Ctrk` decoded (packed vertices, faces);
   checked against the vertices the game transforms; all 21 race tracks
   decode (`nrtool ctrk-obj` exports OBJ).
+- Audio cost measured and reduced (`docs/AUDIO.md`): rays counted and timed
+  (0.69 µs per ray in Release), whole processing 1.13 % of one core; the
+  head-shadow filter without divisions, silent voices skipped, a plain copy
+  when no rate conversion is needed (-20 % in Debug). Release builds with
+  `-O3` and warnings as errors build again (three new warnings fixed).
+- The audio processing runs on a thread of its own (`audio.thread`,
+  default on; `nr_worker` in `src/common/thread.c`): the emulation thread
+  only hands each frame's samples and scene over. The scripted race takes
+  21.7–22.2 s instead of 24.2 s (Release), no longer than with the console's
+  audio; the own engine's output is identical byte for byte.
+- Anti-aliasing: MSAA 2x/4x/8x on every GPU renderer (multisampled VRAM
+  target, resolved region by region into the read copy whenever the replay
+  reads it) and FXAA on every renderer (own implementation of Lottes'
+  method, at the internal resolution, first in the chain). The launcher
+  shows both on the Graphics tab. SMAA, MLAA, CMAA, TAA, TSSAA, TXAA, CSAA,
+  EQAA and DEAA were looked at and left out, with the reasons in
+  docs/GRAPHICS.md.
+- AMD FSR 1.0 and CAS: the passes follow AMD's order (tone mapping and
+  colour before them, CRT/scanlines/grain/vignette after them; CAS used to
+  sharpen the scanlines); RCAS runs AMD's noise detection and both leave
+  the console's dither unsharpened (a noise floor of about one 15-bit
+  step). Measured on race captures: overshoot around HUD digits with FSR
+  0.2 from 4.8 % to 1.6 % of pixels, dither noise of the asphalt with CAS
+  back to the bilinear level, less flicker in motion (docs/GRAPHICS.md).
+- `--verify-natives` no longer stalls with the native trials (seen from a
+  snapshot of the race: the CD-ROM read past the end of the disc and the
+  game stopped). The native now runs first; the machine (RAM, scratchpad,
+  CPU, devices, kernel state, clock) goes back and the original runs to the
+  point where the native stopped, so routines that start or resume inside a
+  function are verified too; a cycle budget lets the original run as usual
+  when it does not get there; routines that wait on interrupts or devices
+  are not verified. 600 frames of the race from that snapshot: 896,337
+  checks, 0 mismatches (`docs/NATIVE.md`).
+- The SPU reverb runs between the 39-tap FIR filters of the console
+  (deviation D5 removed). The game uses its reverb outside the race (in the
+  one-lap session from 111.9 s to 148.4 s).
+- 3D audio: every triangle of the track mesh has a material (hard, soil,
+  vegetation, water) taken from the colour of its texture region (`TTEX`,
+  now decoded); echoes keep what the surface does not absorb and the reverb
+  time follows the surfaces around (own engine and Steam Audio). 8-bit
+  texture pages with a 4-bit smallest level decode now (one page of each
+  Gold Rush track failed). `TCOL` is a colour table, not collision.
+- RAM map: race position of player 1 in a single-player race
+  (`801A41F6`).
+- The GPU renderers honour the mask bit (GP0 `E6h`): set and check, in
+  primitives and VRAM copies. `NR_TEST_MASK=1` turns it on for everything
+  drawn; at 1× OpenGL and Direct3D 9/10/11/12 gave the same pixels as the
+  software renderer at 7 frames, with and without it.
+- Widescreen fixes from the user's test video (Direct3D 12, race results):
+  the results panel no longer switches between 16:9 and 4:3 every other
+  vblank (a vblank without 3D is a 2D screen only when its 2D covers 90 % of
+  the screen, measured once per pixel area, or half of it after a second
+  without 3D); widescreen always shows 16:9, opens a 16:9 window, and the
+  launcher turns it off when 4:3 or Stretch is chosen. Debug log lines for
+  each 3D/2D switch and for the camera lens of the widened view test.
+- The launcher offers only what the build can run: MSAA, anisotropic
+  filtering and the temporal upscalers (no renderer code yet) are hidden and
+  kept off; AMD FSR 1.0 / CAS and the Steam Audio engine appear only when the
+  build has them (`NRLAUNCHER_SHOW_PREPARED=1` shows everything).
 - Diagnostics: `--gte-log` (every perspective transform of a frame),
   `--voice-log` (sounding SPU voices), `--ram-at` also writes the
   scratchpad; `--watch-pc` prints more registers.

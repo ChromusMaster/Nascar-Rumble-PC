@@ -1502,6 +1502,7 @@ static void test_data(bool update_golden)
             CHECK_EQ(gs.car, 0x800C0B54u);
             CHECK_EQ(gs.speed_mph, 39);
             CHECK_EQ(gs.lap, 0);
+            CHECK_EQ(gs.position, 4);   /* the screen shows 4/6 */
             /* the six cars, the camera (from the game's view record) and the
              * voices the game places in the world (docs/RAM_MAP.md) */
             {
@@ -1785,6 +1786,15 @@ static void test_pgxp_frame(void)
     CHECK_EQ(hud, 1);
     CHECK_EQ(n3d, 20);
     CHECK(c->overlay >= 1);
+    /* a panel over the 3D in a vblank of its own (the race results): two
+     * overlapping 240x144 rectangles count 90 % of the screen but cover
+     * 45 %; the vblank keeps the 3D and the panel is narrowed like the HUD
+     * (before 2026-12-22 it switched to 4:3 every other vblank) */
+    nr_rlist_clear(l);
+    for (i = 0; i < 2; i++) { gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, (40u << 16) | 40u); gpu_write_gp0(p, (144u << 16) | 240u); }
+    gpu_record_display(p);
+    CHECK(!l->display.pillarbox);
+    CHECK(l->n >= 2 && l->cmd[0].type == R_TRI && l->cmd[0].v[0].fx == 70.0f);   /* 160 + (40 - 160) * 3/4 */
     /* the next frame is a full-screen picture: shown at 4:3 */
     nr_rlist_clear(l);
     gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, 0); gpu_write_gp0(p, (240u << 16) | 320u);

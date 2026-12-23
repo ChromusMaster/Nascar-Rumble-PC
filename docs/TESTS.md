@@ -14,9 +14,9 @@ Development builds use `-DNR_WERROR=ON`; a warning is a failure.
 | Test program (CTest name) | What it covers |
 |---|---|
 | `nrtests` (`unit`) | the groups below; the game group with `NR_DISC` |
-| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, MSAA, anisotropic filtering); FSR 1.0 and CAS rules, embedded AMD sources (present only in builds with `NR_FSR`/`NR_CAS`) and the choice of passes per frame (`test_ffx`) |
+| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, MSAA, anisotropic filtering); FSR 1.0 and CAS rules, embedded AMD sources (present only in builds with `NR_FSR`/`NR_CAS`), the choice of passes per frame and when the grading pass is neutral (`test_ffx`); MSAA allowed on the GPU renderers only; FXAA smooths a staircase edge and leaves flat areas and the console's dither alone (`test_fxaa`) |
 | `nr_chd_tests` (`chd`) | CHD reader with `tests/data/chd_synth.chd` (synthetic: LZMA, FLAC, Mode 1 ECC, padding, stored pregap), deflate vectors (stored, fixed, dynamic, zlib), CRC-16, ECC, damaged and wrong-version files |
-| `nr_audio3d_tests` (`audio3d`) | panning laws (stereo, 5.1, 7.1), the head model (ITD, head shadow), ray queries on a box and a wall, the `TSEG` decoder (synthetic chunk, bad index, truncated), the `[audio]` settings, the processing chain (a voice to the right is louder and earlier in the right ear; to the left on speakers it comes out of the left speaker) |
+| `nr_audio3d_tests` (`audio3d`) | panning laws (stereo, 5.1, 7.1), the head model (ITD, head shadow), ray queries on a box and a wall (with the material of the triangle hit), surface materials from colours, the `TTEX` records and a region's mean colour, the `TSEG` decoder (synthetic chunk, bad index, truncated), the `[audio]` settings, the processing chain (a voice to the right is louder and earlier in the right ear; to the left on speakers it comes out of the left speaker) |
 | `nr_asset_tests` (`assets`) | PNG write/read, WAV reading, SPU-ADPCM encoding, re-encoding of the streams of a synthetic `.AV`, sample hash, texture identification, dump and replacement (palette, any palette, GPU-drawn areas), named cheat values |
 | `nr_config_security` | configuration fault injection and atomic replacement |
 | `nr_font_security` | font bitmap sizes and allocation failures |
@@ -53,7 +53,7 @@ packaging.
 | `color` | sRGB round trip; every tone curve keeps black and white, is monotonic and neutral on greys, keeps the hue of saturated yellow and does not crush dark purple; colour grade keeps grey luminance, does not clip saturated yellow and cyan, and is the identity at strength 0 |
 | `pgxp` | precision cache hit/miss, one entry for the same vertex, several depths kept on one pixel and chosen per polygon, 20 000 vertices without replacement, expiry after `NR_PGXP_MAX_AGE` flips |
 | `widescreen view` | the lens calculation of the widescreen view tests and the camera observer, which changes nothing while the GTE is not narrowed |
-| `pgxp frame` | one recorded frame: projected polygons precise, a rectangle at a projected position among the 3D narrowed around its centre (billboard), 2D after the 3D narrowed around the screen centre at the game's integer positions despite chance matches, a full-screen 2D frame shown at 4:3 |
+| `pgxp frame` | one recorded frame: projected polygons precise, a rectangle at a projected position among the 3D narrowed around its centre (billboard), 2D after the 3D narrowed around the screen centre at the game's integer positions despite chance matches, a full-screen 2D frame shown at 4:3, a vblank of overlapping 2D pieces covering under half the screen kept at 16:9 (race results panel) |
 | `gfx budget` | memory budget → per-axis limit, render budget for GPU/software, `nr_gfx_fit` lowering AA first and then the internal resolution under a memory limit |
 
 ### With the user's data (`NR_DISC`)
@@ -65,7 +65,7 @@ packaging.
 | determinism | two runs of 400 frames → same VRAM CRC32 |
 | native routines | 1 500 frames with `--verify-natives`: zero mismatches and at least one check per replaced routine |
 | regression (boot) | VRAM CRC32 at frame 400 = reference |
-| regression (race) | scripted input through the menus into the race with the accelerator pressed; VRAM CRC32 at frame 5 600 = reference; more than 100 000 primitives drawn; RAM map (`docs/RAM_MAP.md`): the player's car at `800C0B54`, 39 mph, first lap, no player 2, six cars with one human, the camera at its recorded position with the view record's orientation, at least one voice placed in the world |
+| regression (race) | scripted input through the menus into the race with the accelerator pressed; VRAM CRC32 at frame 5 600 = reference; more than 100 000 primitives drawn; RAM map (`docs/RAM_MAP.md`): the player's car at `800C0B54`, 39 mph, first lap, race position 4 (the screen shows `4/6`), no player 2, six cars with one human, the camera at its recorded position with the view record's orientation, at least one voice placed in the world |
 | regression (2 players) | two scripts choose "2 Players" and drive both controllers into split screen; they differ only in when the input starts; VRAM CRC32 at frame 5 600 = reference for each; more than 100 000 primitives drawn |
 | native progress | only with `NR_TEST_GEOMETRY=1`: in the single-player race and both two-player races, interpreted instructions and refused native calls stay at or below the ceilings recorded in `tests/test_main.c` |
 | memory card | Game Options > Load and Save > Save on a new card image: the image holds the `MC` header and the directory entry `BASLUS-01068` in use (0x51) |
@@ -88,7 +88,11 @@ ceilings in the same change.
 Typical time: about 2 s without data; about 16 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
-`NR_TEST_GEOMETRY=1`. Last result at `21aac88` (2026-12-22): 984 ok
+`NR_TEST_GEOMETRY=1`. Last result on the branch `claude-features-v2`
+(2026-12-23): 986 ok without the disc and 3,139 ok with
+`NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest
+10/10 (GCC Debug and Release with FSR, CAS and Steam Audio) and 9/9 (both
+MSVC trees). Before that, at `21aac88` (2026-12-22): 984 ok
 without the disc and 3,123 ok with `NR_TEST_GEOMETRY=1`, zero failures
 (fewer checks than before because the direct tests of the removed
 `race.c` and `geometry_paths.c` routines went with them). Same counts on
@@ -151,9 +155,10 @@ done locally.
 | Game messages (TTY) | appear in the log as `tty` |
 | Missing features | "Features NOT implemented" summary on exit |
 | Investigate code | `nrtool disasm IMG 800A5440 40`, `--watch-pc`, `--watch-write`, `--trace`, `--dump-hle`, `--profile-pc A,B` |
-| Validate a native routine | `--verify-natives` (report on exit) |
+| Validate a native routine | `--verify-natives` (report on exit); with `--native-trials` from a snapshot: `--save-state-at 5000:FILE` once, then `--load-state FILE --verify-natives --native-trials` (600 frames of the race take about 16 minutes: 896,337 checks, 0 mismatches on 2026-12-23) |
+| Compare the GPU renderers with the software one on the mask bit | `NR_TEST_MASK=1` turns both mask settings on for everything drawn; window captures (`--screenshot-at`) at `video.scale = 1`, `internal_resolution = 1`, `scaling = nearest`, one run per `--renderer` (keep them local) |
 | Isolate the GPU model / natives | `--gpu-instant`, `--no-native` |
 | Compare physics settings | `--save-state-at N:FILE` once, then several `--load-state FILE` runs with different `--overclock` / `--physics-step` and `--screenshot-at` (snapshots hold game memory: keep them local) |
-| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB` and `NRLAUNCHER_LANG` work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
+| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB`, `NRLAUNCHER_LANG` and `NRLAUNCHER_SHOW_PREPARED=1` (rows of features this build cannot run) work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
 | Engine log of a launcher session | `nrengine.log` in the settings folder (the previous one is `nrengine.log.1`) |
 | After a crash | `<program>-crash-<date>.txt` in the settings folder: version, commit, cause, last log lines and where to report |

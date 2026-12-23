@@ -9,10 +9,19 @@
  * other shaders. Nothing here reads or changes what the game draws: both
  * passes work on the finished picture.
  *
- * Passes of a frame (the overlay is drawn after them, unfiltered):
- *   FSR 1.0: picture -> EASU (to the window size) -> RCAS -> present
- *            (effects and colour adjustments, no further scaling)
- *   CAS:     picture -> present (scaling, effects, colour) -> CAS -> window */
+ * Passes of a frame, in the order AMD asks for (tone mapping and colour
+ * before the upscaling/sharpening, screen effects such as CRT, scanlines,
+ * grain and vignette after it; the overlay is drawn last, unfiltered). The
+ * picture is 8-bit sRGB-encoded (perceptual), which EASU and RCAS expect;
+ * CAS linearises it with AMD's gamma 2.0 approximation:
+ *   FSR 1.0: picture -> EASU (grades each texel it reads: tone mapping and
+ *            colour; enlarges to the window size) -> RCAS -> present
+ *            (screen effects only, 1:1)
+ *   CAS:     picture -> present (scaling, tone mapping and colour, no
+ *            effects) -> CAS -> window, or -> CAS -> present (screen
+ *            effects only, 1:1) -> window when an effect is on
+ * The game's HUD is part of the picture (the console draws it into the same
+ * frame), so it goes through the passes too. */
 #ifndef NR_FFX_H
 #define NR_FFX_H
 

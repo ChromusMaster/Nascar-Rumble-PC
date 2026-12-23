@@ -49,12 +49,12 @@ replaced without touching the core.
 | `src/psx/bus.c` | memory map (2 MB RAM mirrored, scratchpad, I/O), memory/cache control registers |
 | `src/psx/gte.c` | complete GTE: all commands, 44-bit MAC, saturation, FLAG, UNR division |
 | `src/psx/gpu.c` | GP0/GP1, rasteriser (triangles, rectangles, lines; Gouraud, 4/8/15 bpp textures, CLUT, texture window, semi-transparency, dithering, mask), VRAM transfers, NTSC video timing and **drawing-time model** |
-| `src/psx/spu.c` | 24 ADPCM voices, Gaussian interpolation, ADSR, volume sweeps, pitch modulation, noise, IRQ, capture, reverb, CD audio input; an output path for the host (voices apart for the 3D audio, never read back by the emulation) |
+| `src/psx/spu.c` | 24 ADPCM voices, Gaussian interpolation, ADSR, volume sweeps, pitch modulation, noise, IRQ, capture, reverb (at 22.05 kHz between the console's 39-tap FIR filters), CD audio input; an output path for the host (voices apart for the 3D audio, never read back by the emulation) |
 | `src/psx/mdec.c` | MDEC: quantisation/scale tables, RLE, IDCT, 4/8/15/24 bpp output |
 | `src/psx/cdrom.c` | CD controller (commands, INT1..5, data FIFO, 1x/2x sector timing), CD-DA playback (Play/Forward/Backward, autopause, report), XA-ADPCM decoding, CD volume matrix |
 | `src/psx/dma.c`, `timers.c`, `sio.c` | DMA (block, request, linked list, OTC), root counters, controller port |
 | `src/psx/hle_bios.c` | HLE kernel: A/B/C tables, exception chains with 4 priorities, events, minimal threads, HookEntryInt/ReturnFromException, pads (InitPAD/StartPAD), file-level memory cards, TTY |
-| `src/psx/overrides.c` | native replacement mechanism, observers and verification mode; event horizon and charging of native time |
+| `src/psx/overrides.c` | native replacement mechanism, observers and verification mode (native first, then the original run to where it stopped, machine and devices restored in between); event horizon and charging of native time |
 | `src/psx/psx.c` | event scheduler, interrupt controller, frame loop, machine snapshots (every index validated on load) |
 | `src/native/native.c` | registry of SLUS-01068 native routines |
 | `src/native/pace.c` | steady physics step (two observers in the game's frame-timing routine) |
@@ -70,10 +70,10 @@ replaced without touching the core.
 | `src/disc/chd.c`, `chd_lzma.c`, `chd_flac.c`, `src/common/inflate.c` | CHD v5 disc images and the LZMA, FLAC and DEFLATE decoders they need (own code) |
 | `src/render/texrep.c`, `src/mods/assets.c` | asset packs: texture identification, dump and atlas (texrep); sounds, `.AV` streams and the sound dump (assets) |
 | `src/app/gamestate.c` | the game's data in RAM (docs/RAM_MAP.md): telemetry, test checks, cheat names, cars, cameras, the game's sound records |
-| `src/app/audio_out.c`, `src/audio/spatial.c`, `rtscene.c`, `steamaudio.c` | audio output: the SPU's output path processed (rate, channels, 3D placement, ray-traced acoustics on the track mesh); Steam Audio as an optional engine (docs/AUDIO.md) |
+| `src/app/audio_out.c`, `src/audio/spatial.c`, `rtscene.c`, `steamaudio.c` | audio output: the SPU's output path processed (rate, channels, 3D placement, ray-traced acoustics on the track mesh with a material per face from its texture); Steam Audio as an optional engine (docs/AUDIO.md) |
 | `src/formats/eares.c` | `Cpag` texture pages and the `Ctrk` centre line |
 | `src/render/fsr1.c`, `cas.c`, `ffx.c` | AMD FSR 1.0 window scaling and AMD FidelityFX CAS: rules, AMD headers embedded at build time (`NR_FSR`, `NR_CAS`) and the choice of passes per frame; the passes themselves are in the GPU renderers; see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-and-amd-fidelityfx-cas) |
-| `src/render/gpu_replay.c` | command-list replay shared by the OpenGL and Direct3D renderers |
+| `src/render/gpu_replay.c` | command-list replay shared by the OpenGL and Direct3D renderers (mask bit included: set and check, primitives and copies) |
 | `src/platform/video.h`, `sdl2/vb_software.c`, `sdl2/vb_opengl.c`, `gl_shaders.h`, `win32/vb_d3d9/10/11/12.c`, `win32/d3d_common.c`, `win32/d3d_shaders.h` | presentation renderers |
 | `src/input` | controllers: SDL game controller/joystick, direct HID (`hidraw.c`: Windows SetupAPI + `hid.dll`, Linux hidraw with our own descriptor parser `hidparse.c`), bindings and port configuration |
 | `src/ui` | in-game overlay: pause/quit dialog, FPS counter, messages (public-domain 8×8 font) |
@@ -100,6 +100,15 @@ replaced without touching the core.
 5. Registers the native routines and observers whose code signatures match.
 
 ## Execution
+
+Threads: the emulated machine (CPU, GTE, GPU, SPU, CD-ROM, timers) runs on
+one thread, on purpose: its parts interact every few hundred cycles and any
+change of order would change the game. Host work runs elsewhere: the
+software renderer and the post-processing split each picture across a pool
+of threads (`src/common/thread.c`, `nr_pool`), the GPU renderers hand their
+work to the graphics card, and the processed audio has a thread of its own
+(`nr_worker`, [AUDIO.md](AUDIO.md)) that receives each frame's samples and
+scene through a queue.
 
 - `nr_app_frame` runs the machine up to the next VBlank (one NTSC field of
   263 lines × 3413 video cycles × 33 868 800 / 53 693 175 ≈ 566 204 CPU

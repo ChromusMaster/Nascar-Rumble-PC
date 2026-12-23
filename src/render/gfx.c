@@ -183,6 +183,11 @@ void nr_gfx_color_grade(float c[3], float k)
     for (i = 0; i < 3; i++) c[i] = nr_gfx_linear_to_srgb(l[i]);
 }
 
+bool nr_gfx_grading_identity(const nr_gfx_settings *s)
+{
+    return s->tonemap == GFX_TM_OFF && s->brightness == 0.0f && s->contrast == 1.0f && s->saturation == 1.0f && s->gamma == 1.0f;
+}
+
 void nr_gfx_grade_pixel(const nr_gfx_settings *s, float c[3])
 {
     int i;
@@ -201,7 +206,7 @@ int nr_gfx_msaa_max(const char *renderer)
     return 8;
 }
 
-bool nr_gfx_msaa_backend_available(void) { return false; }
+bool nr_gfx_msaa_backend_available(void) { return true; }
 
 bool nr_gfx_msaa_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n)
 {
@@ -211,9 +216,6 @@ bool nr_gfx_msaa_sanitize(nr_gfx_settings *s, const char *renderer, char *why, s
     if (m > max) {
         if (why && n) snprintf(why, n, "MSAA needs a GPU renderer (OpenGL or Direct3D)");
         m = max; changed = true;
-    } else if (m > 1 && !nr_gfx_msaa_backend_available()) {
-        if (why && n) snprintf(why, n, "MSAA is prepared but no renderer implements it yet");
-        m = 1; changed = true;
     }
     s->msaa = m;
     return changed;

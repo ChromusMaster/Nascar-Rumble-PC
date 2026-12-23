@@ -3146,6 +3146,14 @@ static void finish_counter_poll(psx *p, u32 slot, u32 remaining, u64 room, u64 *
     }
 }
 
+/* registers a routine that waits on interrupts or devices (see no_verify) */
+static void add_poll(psx *p, u32 addr, psx_native_fn fn, const char *name)
+{
+    int before = p->novr;
+    psx_override_add(p, addr, fn, name, false);
+    if (p->novr > before) p->ovr[before].no_verify = true;
+}
+
 static bool wait_for_flag(psx *p, u64 *cycles)
 {
     psx_cpu before;
@@ -3736,26 +3744,26 @@ void nr_register_geometry_trials(psx *p)
      * (step_ranges.c, scripts/gen_steps.py MODEL_ONLY), decoded from the
      * user's disc: the repository holds no translation of them. */
     if (nr_crc32(0, psx_ram_ptr(p, 0x8001a3a8u), 20) == 0xde1dee0au)
-        psx_override_add(p, 0x8001a3a8u, wait_for_flag, "WaitForFlag", false);
+        add_poll(p, 0x8001a3a8u, wait_for_flag, "WaitForFlag");
     if (nr_crc32(0, psx_ram_ptr(p, 0x800a0b30u), 96) == 0xb3d9fb3eu)
-        psx_override_add(p, 0x800a0b30u, wait_for_counter, "WaitForCounter", false);
+        add_poll(p, 0x800a0b30u, wait_for_counter, "WaitForCounter");
     if (nr_crc32(0, psx_ram_ptr(p, 0x80062888u), 232) == 0xeb22b595u)
         psx_override_add(p, 0x80062888u, emit_subdivision, "EmitSubdivision", false);
     if (nr_crc32(0, psx_ram_ptr(p, 0x8001f560u), 24) == 0x006d5814u) {
-        psx_override_add(p, 0x8001f560u, read_status, "ReadStatus", false);
+        add_poll(p, 0x8001f560u, read_status, "ReadStatus");
         if (nr_crc32(0, psx_ram_ptr(p, 0x8009358cu), 444) == 0x5d9a5492u) {
-            psx_override_add(p, 0x8009358cu, sync_status, "SyncStatus", false);
+            add_poll(p, 0x8009358cu, sync_status, "SyncStatus");
             if (nr_crc32(0, psx_ram_ptr(p, 0x80090e1cu), 152) == 0xfa7e8c55u)
-                psx_override_add(p, 0x80090e1cu, poll_status, "PollStatus", false);
+                add_poll(p, 0x80090e1cu, poll_status, "PollStatus");
         }
     }
     if (nr_crc32(0, psx_ram_ptr(p, 0x8001a1b4u), 152) == 0xbd2d551du) {
-        psx_override_add(p, 0x8001a1b4u, order_packets, "OrderPackets", false);
-        psx_override_add(p, 0x8001a1c8u, order_packets, "OrderPacketsLoop", false);
+        add_poll(p, 0x8001a1b4u, order_packets, "OrderPackets");
+        add_poll(p, 0x8001a1c8u, order_packets, "OrderPacketsLoop");
     }
     if (nr_crc32(0, psx_ram_ptr(p, 0x800a0990u), 376) == 0x4e18ae94u) {
         int before = p->novr;
-        psx_override_add(p, 0x800a0990u, video_timer, "VideoTimer", false);
+        add_poll(p, 0x800a0990u, video_timer, "VideoTimer");
         if (p->novr > before) p->ovr[before].watch = PSX_EV_ALL; /* GPU status and line-clocked timer 1 */
     }
     nr_register_steps(p);

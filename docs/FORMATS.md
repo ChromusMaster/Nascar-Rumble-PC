@@ -100,7 +100,10 @@ reversed FourCC, `u32` total size (header included), data.
 page of `GLBLDATA.PSX` (171 car paint jobs) and of the tracks (`nrtool cpag`
 writes them as PNG). The smaller levels have the sizes above, but their
 region layout is not confirmed **[H]**. `PDAT` (8-bit) appears in the track
-files (e.g. 2 of the 13 pages of `JT3.TRK`).
+files (e.g. 2 of the 13 pages of `JT3.TRK`); an 8-bit page may keep its
+smallest level in 4-bit (`PIX4` of 32×32 after the `PDAT` levels): level 0
+is the 256×256 one (page 10 of `GR1.TRK` failed to decode before
+2026-12-23).
 
 ### `Ctrk` — track **[E]** (centre line **[V]**)
 
@@ -132,9 +135,28 @@ exactly, integer for integer; the decoded vertices projected with the
 camera of `docs/RAM_MAP.md` land on the road edges, rails and rock faces of
 the screenshot; every face of the 21 race tracks indexes its own vertices
 (`nrtool ctrk-obj` exports a track as OBJ: GR1 has 118 stretches, 17,228
-vertices, 27,784 triangles). Not decoded yet: `TCOL` (collision),
-`TTEX`/`TTXA` (texture mapping), `THOR` (horizon), `TIGR`, `TSUN` (sun
-direction), the scenery objects (`Cobj`).
+vertices, 27,784 triangles). Not decoded yet: `TTXA` (316 bytes in
+`GR1.TRK`; probably animated texture regions **[H]**), `THOR` (horizon),
+`TIGR`, `TSUN` (sun direction), the scenery objects (`Cobj`).
+
+#### `TTEX` — texture regions of the mesh **[V]**
+
+Records of 12 bytes: the u, v (`u8`) of the four corners of a region of a
+256×256 texture page, then a `u32` whose low byte is the page: the `Cpag`
+resources of the same file in order, 0 = the first (`GR1.TRK`: 1,559
+records on pages 0–9). A `TSEG` face names its record with the low 11 bits
+of its last `u16` (the higher bits are flags **[H]**). Checked on 2026-12-23
+by drawing Gold Rush 1 from above with the mean colour of each face's
+region: road grey, rock faces and their ledges, grass and the buildings of
+the town fall where the race shows them; every face of the track found its
+record. `nr_ctrk_textures` reads them; the 3D audio turns their colours into
+surface materials ([AUDIO.md](AUDIO.md)).
+
+#### `TCOL` — colour table **[H]**
+
+Not collision: `u32` 0, then 256 colours of 4 bytes (`r, g, b, 0`). The
+four bytes of each face that sit before its texture field take any value
+from 0 to 255 and are probably indices into it (vertex colours).
 
 ### Car roster (in the executable) **[V]**
 

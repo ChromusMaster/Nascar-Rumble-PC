@@ -353,6 +353,16 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   FSR 1.0 (RCAS already sharpens) and in builds without the AMD code
   (`nr_cas_backend_available()` is true only with `-DNR_CAS=ON`).
 
+## render/fxaa.h — FXAA
+
+### `void nr_fxaa(const u32 *src, u32 *dst, int w, int h, struct nr_pool *pool)`
+
+- Purpose: FXAA of an RGBA picture (the engine's own implementation of
+  Lottes' method; thresholds `NR_FXAA_EDGE_MIN`/`NR_FXAA_EDGE_REL`,
+  sub-pixel blend `NR_FXAA_SUBPIX`, `NR_FXAA_STEPS` search steps of
+  `nr_fxaa_step(i)` pixels). The GPU shaders `ps_fxaa` follow it step for
+  step. Alpha is kept; `src` and `dst` must differ; `pool` may be NULL.
+
 ## render/ffx.h — AMD FidelityFX passes (FSR 1.0, CAS)
 
 ### `const char *nr_ffx_source(nr_ffx_src which)`
@@ -371,7 +381,10 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 - Purpose: which passes run for a frame. FSR 1.0 when it is selected, the
   renderer built it and it enlarges (`nr_fsr1_applies`); CAS when it is on,
-  built, and FSR 1.0 is not selected. Used by every GPU renderer's present.
+  built, and FSR 1.0 is not selected. Used by every GPU renderer's present,
+  which runs them in AMD's order (header comment of `render/ffx.h`): tone
+  mapping and colour first (`nr_gfx_grading_identity` tells when there is
+  none), the screen effects after them.
 
 ## platform/sysinfo.h
 
@@ -510,8 +523,9 @@ of every block are kept. Returns how many streams were replaced.
 ### `bool nr_gamestate_read(psx *p, int player, nr_gamestate *s)` / `void nr_gamestate_format(...)`
 
 Speed and lap of human player 0 or 1, following the player car pointer
-([RAM_MAP.md](RAM_MAP.md)); false when there is no such car (menus, one
-player). Reads only.
+([RAM_MAP.md](RAM_MAP.md)), and the race position of player 1 in a
+single-player race (`position`, 0 when unknown); false when there is no
+such car (menus, one player). Reads only.
 
 ### `bool nr_gamestate_cheat(const char *name, int value, u8 *type, u32 *addr, u16 *v)`
 
@@ -523,6 +537,8 @@ Turns a named cheat value (`p1_lap`, `p2_lap`) into a code (8-bit write).
 |---|---|
 | `bool nr_cpag_decode(const u8 *res, u32 len, nr_image *img, int *regions, int *palettes, char *err, size_t errlen)` | level 0 of a `Cpag` page as RGBA (`PIX4` 4-bit or `PDAT` 8-bit, palette per `tReg` region, colour 0 transparent) |
 | `int nr_ctrk_centerline(const u8 *res, u32 len, s32 (*pts)[3], int max)` | the `TCRV` points of a `Ctrk` (x, y, z) |
+| `int nr_ctrk_textures(const u8 *res, u32 len, nr_track_tex *out, int max)` | the `TTEX` records of a `Ctrk`: four u, v corners and the page of each texture region (a face names its record with `tex & NR_TRACK_TEX_INDEX`) |
+| `bool nr_track_tex_color(const nr_image *page, const nr_track_tex *t, u8 rgb[3])` | mean colour of the opaque texels of a region |
 | `void nr_adpcm_encode_block(const s16 in[28], u8 flags, nr_adpcm_state *st, u8 out[16])` | SPU-ADPCM block: tries the 5 filters and 13 shifts, keeps the smallest error, carries the decoder's state |
 | `s16 *nr_wav_read(const u8 *data, size_t len, int *channels, int *rate, u32 *frames)` | PCM WAV, 8 or 16-bit, 1 or 2 channels (also `WAVE_FORMAT_EXTENSIBLE`) |
 | `void nr_resample_fit(const s16 *in, u32 in_frames, int channels, int ch, s16 *out, u32 out_frames)` | one channel stretched to a length (linear) |
@@ -538,9 +554,13 @@ Steam Audio; falls back to own with a message), upmix, reverb level.
 
 ### `void nr_spatial_set_mesh(...)`, `void nr_spatial_update(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24])`
 
-The track mesh in metres (builds the ray tracing scene); once per frame the
-listener (position, right/up/forward) and where each of the 24 voices is
-(placed or not). Rays for occlusion, reflections and the reverb run here.
+The track mesh in metres with a material per triangle (`NR_MAT_*`, from
+`u8 nr_spatial_material(r, g, b)`; absorptions in `nr_spatial_absorption`)
+builds the ray tracing scene; once per frame the listener (position,
+right/up/forward) and where each of the 24 voices is (placed or not). Rays
+for occlusion, reflections and the reverb run here; echoes keep what the
+surface hit does not absorb and the reverb time follows the mean absorption
+of the surfaces around the listener.
 
 ### `u32 nr_spatial_process(nr_spatial *s, const nr_spu_frame *in, u32 n, u32 queued, s16 *out, u32 cap)`
 
@@ -556,10 +576,11 @@ time difference, Brown-Duda head-shadow alpha per ear).
 
 ## audio/rtscene.h — rays
 
-`nr_rt_build(v, nv, tri, ntri)` builds a bounding volume hierarchy (median
-split, leaves of 4 triangles); `nr_rt_closest` returns the first hit and the
-triangle's normal facing the ray; `nr_rt_occluded` answers whether anything
-lies on a segment. Coordinates in metres; built on one thread.
+`nr_rt_build(v, nv, tri, ntri, mat)` builds a bounding volume hierarchy
+(median split, leaves of 4 triangles; `mat` NULL: every material 0);
+`nr_rt_closest` returns the first hit, the triangle's normal facing the ray
+and its material; `nr_rt_occluded` answers whether anything lies on a
+segment. Coordinates in metres; built on one thread.
 
 ## app/audio_out.h — the engine's audio output
 
@@ -569,7 +590,10 @@ at its default (the console's stereo output is then used as before);
 otherwise it configures the SPU's output path and a `nr_spatial`, watches
 the disc reads for the `.TRK` the game loads and builds its mesh.
 `nr_audio_out_frame` (after each emulated frame) reads cars, camera and sound
-records; `nr_audio_out_pull` returns device frames.
+records and queues the frame's samples for the audio thread;
+`nr_audio_out_pull` returns the device frames finished so far;
+`nr_audio_out_sync` waits for the audio thread (used before writing the end
+of a WAV).
 
 ## psx/psx.h — SPU output path
 
@@ -594,3 +618,12 @@ split, faces with an index beyond their vertices dropped);
 speed, position), `nr_gamestate_camera(p, player, &cam)` (position and the
 view record's right/up/forward, or a look-at fallback),
 `nr_gamestate_voices(p, &cam, out[24])` (placed or not, owner id, position).
+
+## common/thread.h — worker thread
+
+`nr_worker_new(fn, ctx)` starts one thread that runs `fn(ctx)` after each
+`nr_worker_kick` until `fn` returns (nothing left to do);
+`nr_worker_sync` waits until `fn` has run after the last kick;
+`nr_worker_lock`/`nr_worker_unlock` guard the data shared with `fn`;
+`nr_worker_free` lets the queued work finish and stops the thread. Used by
+the audio output; the software renderer uses the pool (`nr_pool_*`).

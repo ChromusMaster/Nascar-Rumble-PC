@@ -13,6 +13,7 @@
 #include "../src/render/fsr1.h"
 #include "../src/render/cas.h"
 #include "../src/render/ffx.h"
+#include "../src/render/fxaa.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -331,15 +332,15 @@ static void test_upscale(void)
     s.upscaler = GFX_UPSCALER_FSR2; s.upscale_mode = GFX_UPSCALE_NATIVE;
     CHECK(nr_upscale_sanitize(&s, &g, "opengl", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && strstr(why, "Direct3D 12"));
 #endif
-    /* MSAA: GPU renderers, combined with SSAA; not drawn yet */
+    /* MSAA: GPU renderers, combined with SSAA */
     nr_gfx_defaults(&s);
     CHECK(s.msaa == 1 && nr_gfx_msaa_max("software") == 1 && nr_gfx_msaa_max("opengl") == 8);
     CHECK(nr_gfx_parse(&s, "msaa", "4") && s.msaa == 4 && nr_gfx_parse(&s, "msaa", "3") && s.msaa == 1);
     s.msaa = 8; s.antialias = 4;
     CHECK(nr_gfx_msaa_sanitize(&s, "software", why, sizeof(why)) && s.msaa == 1 && s.antialias == 4);
     s.msaa = 4;
-    CHECK(nr_gfx_msaa_sanitize(&s, "d3d11", why, sizeof(why)) && s.msaa == 1 && strstr(why, "prepared"));
-    CHECK(!nr_gfx_msaa_backend_available() && !nr_upscaler_backend_available(GFX_UPSCALER_FSR3));
+    CHECK(!nr_gfx_msaa_sanitize(&s, "d3d11", why, sizeof(why)) && s.msaa == 4);
+    CHECK(nr_gfx_msaa_backend_available() && !nr_upscaler_backend_available(GFX_UPSCALER_FSR3));
     /* configuration names */
     CHECK(nr_gfx_parse(&s, "upscaler", "fsr4") && s.upscaler == GFX_UPSCALER_FSR4 && strcmp(nr_upscaler_name(s.upscaler), "fsr4") == 0);
     CHECK(nr_gfx_parse(&s, "frame_gen", "3x") && s.frame_gen == GFX_FG_3X && nr_gfx_parse(&s, "upscale_mode", "ultra_performance") &&
@@ -375,6 +376,37 @@ static void test_fsr1(void)
 #endif
 }
 
+/* FXAA: a staircase edge gets intermediate values, flat areas and the
+ * console's dither (one 15-bit step in the dark) are left alone */
+static void test_fxaa(void)
+{
+    enum { W = 32, H = 32 };
+    static u32 src[W * H], dst[W * H];
+    int x, y, mid = 0, changed_flat = 0, changed_dither = 0;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            u32 v;
+            if (x < 16) v = (x / 1 > y / 4 + 4) ? 0xFFFFFFFFu : 0xFF000000u;   /* staircase: 4 rows per step */
+            else v = 0xFF000000u | (((x + y) & 1) ? 0x404040u : 0x383838u);   /* dark dither, 8/255 apart */
+            src[y * W + x] = v;
+        }
+    nr_fxaa(src, dst, W, H, NULL);
+    for (y = 1; y < H - 1; y++)
+        for (x = 1; x < W - 1; x++) {
+            u32 a = src[y * W + x], b = dst[y * W + x];
+            int r = (int)(b & 0xFF);
+            if (x < 15 && r > 16 && r < 239) mid++;
+            if (x < 15 && (a == b) == false && ((src[y * W + x - 1] == a) && (src[y * W + x + 1] == a) && (src[(y - 1) * W + x] == a) && (src[(y + 1) * W + x] == a)))
+                changed_flat++;
+            if (x > 17 && a != b) changed_dither++;
+            CHECK((b & 0xFF000000u) == (a & 0xFF000000u));
+        }
+    CHECK(mid > 8);              /* the steps are smoothed */
+    CHECK(changed_flat == 0);    /* a pixel with equal neighbours stays */
+    CHECK(changed_dither == 0);  /* the dither is below the thresholds */
+    CHECK(nr_fxaa_step(0) == 1.0f && nr_fxaa_step(NR_FXAA_STEPS - 1) == 8.0f && nr_fxaa_step(NR_FXAA_STEPS) == 0.0f);
+}
+
 static void test_ffx(void)
 {
     nr_gfx_settings s;
@@ -391,6 +423,11 @@ static void test_ffx(void)
     CHECK(j && j[0] == 0);
     free(j);
     CHECK(nr_ffx_source(NR_FFX_SRC_COUNT) == NULL);
+    /* the grading pass before FSR 1.0 / CAS is skipped only when neutral */
+    nr_gfx_defaults(&s);
+    CHECK(nr_gfx_grading_identity(&s));
+    s.gamma = 1.1f; CHECK(!nr_gfx_grading_identity(&s)); s.gamma = 1.0f;
+    s.tonemap = GFX_TM_ACES; CHECK(!nr_gfx_grading_identity(&s)); s.tonemap = GFX_TM_OFF;
     /* FSR 1.0 only when it enlarges and the renderer built it */
     nr_gfx_defaults(&s);
     s.fsr1 = true;
@@ -456,6 +493,7 @@ int main(void)
     test_upscale();
     test_fsr1();
     test_ffx();
+    test_fxaa();
     test_cas_aniso();
     {
         /* crash report: header, cause, log tail and where to report */

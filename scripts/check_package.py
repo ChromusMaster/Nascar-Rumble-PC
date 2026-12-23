@@ -22,9 +22,13 @@ PROJECT_IMAGES = {
     "packaging/icons/nrlauncher.png": "804165717b8f43e5cc8612a5e22e7d888f2328c722af3dbd2ea5a068f2c50cfe",
     "packaging/icons/nrengine_headless.ico": "a4c3f10c09c8c0ad5a99ed1d771747aa0a577663e0db92794ffc17b71dcf179e",
     "packaging/icons/nrlauncher.ico": "f8db84b036987a7785cbb66344d4d0355faa1b2543a7c2fd0a7197fdc1e46b0f",
-    "docs/images/launcher-general.png": "4c38ba6faa20664bf84ed394568bd2811e923dc9874c26d8e19734cc0d931ba8",
-    "docs/images/launcher-graphics.png": "0a45be49c2ecf6ebb0ebfbb604c5bdd59044ea1c39b7e30178207361445522e7",
-    "docs/images/launcher-effects.png": "b33ba3cb1048a8b96d44798990240f1ffe1147ac3cebfe43488b5f6cc7eb1619",
+    # launcher captures (2026-12-23); the Advanced tab is left out: it shows
+    # the folders and hardware of the machine that took them
+    "docs/images/launcher-general.png": "cf3ddc395fa0af96cc9f27b20d5bc56f205e6c799c631107848ce5c5c79e4f31",
+    "docs/images/launcher-graphics.png": "bcc46731f46c4c94b4261e3904614313d40f00be691e7548144295743d64c986",
+    "docs/images/launcher-effects.png": "ca46c8e534cf9798a503b00e598e11cde414f7f282869d342e3a8206c0345d60",
+    "docs/images/launcher-audio.png": "55af71361a6e3cecd5338ac29f08dc28d73e99f86c7f442c7b69dd4bc9a7018e",
+    "docs/images/launcher-controls.png": "b7ac32bda4d2ef4824211a942dc86750cf8ad7fc4fa1fc0303d4af45db3fc9d7",
     # synthetic CD made by tests/data/gen_chd_synth.py (no game data)
     "tests/data/chd_synth.chd": "9cef2e3342c70b23a332eec1e533ab1aa0fa8776370ab00a209359c8b2615311",
 }

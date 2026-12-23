@@ -56,6 +56,17 @@ bool nr_cpag_decode(const u8 *res, u32 len, nr_image *img, int *regions, int *pa
  * y signed); returns how many the chunk holds (at most max are copied) or
  * -1. */
 int nr_ctrk_centerline(const u8 *res, u32 len, s32 (*pts)[3], int max);
+/* Ctrk TTEX: one 12-byte record per texture region of the mesh: the u, v of
+ * its four corners on a 256x256 page, and the page (low byte: the Cpag in
+ * the order of the container, 0 = first). A TSEG face names its record with
+ * the low 11 bits of its last field (checked by drawing GR1 from above with
+ * the mean colours: road, rock faces, grass and buildings in place).
+ * Returns how many the chunk holds (at most max are copied) or -1. */
+typedef struct { u8 uv[4][2]; u32 page; } nr_track_tex;
+int nr_ctrk_textures(const u8 *res, u32 len, nr_track_tex *out, int max);
+#define NR_TRACK_TEX_INDEX 0x7FFu
+/* mean colour of the opaque texels of a region (page from nr_cpag_decode) */
+bool nr_track_tex_color(const nr_image *page, const nr_track_tex *t, u8 rgb[3]);
 /* Ctrk: the road and scenery mesh of the TSEG chunks in world units (the
  * coordinates of the race objects: TCRV points x 32, y up). Quads are split
  * into triangles; tex is the face's last 16-bit field (texture/mode). */

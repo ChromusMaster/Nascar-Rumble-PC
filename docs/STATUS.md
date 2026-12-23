@@ -212,7 +212,7 @@ features, but they were not walked through systematically.
 | CD-DA / XA-ADPCM / multi-track CUE | synthetic tests in `tests/test_regressions.c` (the game uses none of them) |
 | Crash report | a forced access violation produced the report with version, commit, module offset, log tail and the issue address |
 | CI | every job passes on the branch (unit Linux/Windows, `windows-gui` with SDL3 and Direct3D, sanitizers with the fontconfig fix, CodeQL) |
-| Prepared features | DLSS, FSR 1/2/3/4, MSAA, anisotropic filtering, CAS: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet (since 2026-12-22 the launcher hides the rows a build cannot run; FSR 1.0 and CAS work in builds with AMD's code) |
+| Prepared features | DLSS, FSR 2/3/4, anisotropic filtering: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet (since 2026-12-22 the launcher hides the rows a build cannot run). FSR 1.0 and CAS work in builds with AMD's code; MSAA and FXAA since 2026-12-23 |
 | Not run yet | the game on Linux, a crash on Linux, Direct3D device loss on real hardware |
 
 ### Validated in the development version (after 0.3.2)
@@ -476,9 +476,9 @@ exit). None of these was triggered by the game in the tests.
    the comparison with a real console and the platform tests (controllers,
    Windows 7/8/11, device loss) go to beta testers; Linux is tested later in
    Docker images (Debian 13, then Ubuntu 26.04) that the user will provide.
-0b. Upscalers (DLSS, FSR 2/3/4) and MSAA: settings, detection and launcher
-   rows exist; the renderer integration (SDKs, depth and motion vectors,
-   jitter; multisampled targets) is open, see
+0b. Upscalers (DLSS, FSR 2/3/4): settings, detection and launcher rows
+   exist; the renderer integration (SDKs, depth and motion vectors, jitter)
+   is open (MSAA was done on 2026-12-23), see
    [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
 0d. Anisotropic filtering: settings, rules and launcher rows exist; the
    shader pass is open, see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet).

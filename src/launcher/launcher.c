@@ -163,6 +163,7 @@ static bool settings_save(const settings *s)
     put(s, "video.pgxp", "%d", g->pgxp ? 1 : 0);
     put(s, "video.widescreen", "%d", g->widescreen ? 1 : 0);
     put(s, "video.msaa", "%d", g->msaa);
+    put(s, "video.fxaa", "%d", g->fxaa ? 1 : 0);
     put(s, "video.anisotropy", "%d", g->anisotropy);
     put(s, "video.cas", "%d", g->cas ? 1 : 0);
     put(s, "video.cas_sharpness", "%.2f", (double)g->cas_sharpness);
@@ -617,6 +618,8 @@ static void tab_graphics(launcher *L)
         g->msaa = ms[combo_row(L, COL1, 4, T(S_MSAA), help, items, n, c)];
         next_row = 5;
     }
+    g->fxaa = toggle_row(L, COL1, next_row, T(S_FXAA), T(S_H_FXAA), g->fxaa);
+    next_row++;
     {
         const char *items[2];
         items[0] = T(S_COLOR_15); items[1] = T(S_COLOR_24);

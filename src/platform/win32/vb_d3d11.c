@@ -33,7 +33,7 @@ typedef struct {
     ID3D11Texture2D *tex;
     ID3D11RenderTargetView *rtv;
     ID3D11ShaderResourceView *srv;
-    int w, h;
+    int w, h, samples;
 } rt_tex;
 
 typedef struct {
@@ -45,8 +45,10 @@ typedef struct {
     int bb_w, bb_h;
     D3D_FEATURE_LEVEL fl;
     ID3D11VertexShader *vs;
-    ID3D11PixelShader *ps_prim, *ps_upload, *ps_copy, *ps_fill, *ps_resolve, *ps_present, *ps_overlay;
+    ID3D11PixelShader *ps_prim, *ps_upload, *ps_copy, *ps_fill, *ps_resolve, *ps_present, *ps_overlay, *ps_fxaa;
     ID3D11PixelShader *ps_cas, *ps_easu, *ps_rcas;   /* AMD passes, built when first enabled */
+    ID3D11PixelShader *ps_msresolve;                 /* MSAA: built for the sample count in use */
+    int ms, ms_built;                                /* MSAA samples of the VRAM target (1 = off) */
     bool cas_tried, fsr_tried;
     ID3D11InputLayout *layout;
     ID3D11Buffer *vb, *cb;
@@ -57,6 +59,7 @@ typedef struct {
     rt_tex vram, vread, internal;
     rt_tex upload, picture, overlay;   /* no rtv */
     rt_tex ffx_a, ffx_b;               /* output-size targets of the AMD passes */
+    rt_tex aa;                         /* the picture after FXAA (internal size) */
     rt_tex atlas;                      /* texture replacements (render/texrep.h), t1 */
     int atlas_n;
     int sx, sy, S, ax, ay;
@@ -76,23 +79,25 @@ static void rt_free(rt_tex *t)
     memset(t, 0, sizeof(*t));
 }
 
-static bool rt_make(d11 *d, rt_tex *t, int w, int h, bool rtv)
+static bool rt_make_ms(d11 *d, rt_tex *t, int w, int h, bool rtv, int samples)
 {
     D3D11_TEXTURE2D_DESC td;
-    if (t->tex && t->w == w && t->h == h) return true;
+    if (t->tex && t->w == w && t->h == h && t->samples == samples) return true;
     rt_free(t);
     memset(&td, 0, sizeof(td));
     td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1;
     td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    td.SampleDesc.Count = 1;
+    td.SampleDesc.Count = (UINT)samples;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (rtv ? D3D11_BIND_RENDER_TARGET : 0);
     if (FAILED(ID3D11Device_CreateTexture2D(d->dev, &td, NULL, &t->tex))) return false;
     if (FAILED(ID3D11Device_CreateShaderResourceView(d->dev, (ID3D11Resource *)t->tex, NULL, &t->srv))) { rt_free(t); return false; }
     if (rtv && FAILED(ID3D11Device_CreateRenderTargetView(d->dev, (ID3D11Resource *)t->tex, NULL, &t->rtv))) { rt_free(t); return false; }
-    t->w = w; t->h = h;
+    t->w = w; t->h = h; t->samples = samples;
     return true;
 }
+
+static bool rt_make(d11 *d, rt_tex *t, int w, int h, bool rtv) { return rt_make_ms(d, t, w, h, rtv, 1); }
 
 static void set_cb(d11 *d)
 {
@@ -213,6 +218,17 @@ static void op_refresh(void *ctx, int x0, int y0, int x1, int y1)
 {
     d11 *d = (d11 *)ctx;
     D3D11_BOX b;
+    if (d->ms > 1) {
+        /* MSAA: average the samples of the region into the read copy, then
+         * draw into the VRAM target again */
+        ID3D11ShaderResourceView *null_srv = NULL;
+        set_target(d, d->vread.rtv, d->vread.w, d->vread.h);
+        ID3D11DeviceContext_PSSetShaderResources(d->ctx, 2, 1, &d->vram.srv);
+        quad_draw(d, d->ps_msresolve, NULL, x0 * d->sx, y0 * d->sy, x1 * d->sx, y1 * d->sy);
+        ID3D11DeviceContext_PSSetShaderResources(d->ctx, 2, 1, &null_srv);
+        set_target(d, d->vram.rtv, d->vram.w, d->vram.h);
+        return;
+    }
     b.left = (UINT)(x0 * d->sx); b.top = (UINT)(y0 * d->sy); b.front = 0;
     b.right = (UINT)(x1 * d->sx); b.bottom = (UINT)(y1 * d->sy); b.back = 1;
     ID3D11DeviceContext_CopySubresourceRegion(d->ctx, (ID3D11Resource *)d->vread.tex, 0, b.left, b.top, 0,
@@ -375,7 +391,7 @@ static bool d11_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     if (!make_ps(d, "ps_prim", "ps_4_0", &d->ps_prim, err, n) || !make_ps(d, "ps_upload", "ps_4_0", &d->ps_upload, err, n) ||
         !make_ps(d, "ps_copy", "ps_4_0", &d->ps_copy, err, n) || !make_ps(d, "ps_fill", "ps_4_0", &d->ps_fill, err, n) ||
         !make_ps(d, "ps_resolve", "ps_4_0", &d->ps_resolve, err, n) || !make_ps(d, "ps_present", "ps_4_0", &d->ps_present, err, n) ||
-        !make_ps(d, "ps_overlay", "ps_4_0", &d->ps_overlay, err, n))
+        !make_ps(d, "ps_overlay", "ps_4_0", &d->ps_overlay, err, n) || !make_ps(d, "ps_fxaa", "ps_4_0", &d->ps_fxaa, err, n))
         return false;
     memset(&bd, 0, sizeof(bd));
     d->vb_size = 4u << 20;
@@ -428,10 +444,38 @@ static bool d11_configure(nr_vbackend *b, const nr_gfx_settings *s)
     int S = s->internal_scale < 1 ? 1 : s->internal_scale, ax, ay;
     nr_gfx_aa_grid(s->antialias, &ax, &ay);
     if (S * ax > b->max_vram_scale || S * ay > b->max_vram_scale) return false;
-    if (!rt_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, true) || !rt_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, false)) {
-        rt_free(&d->vram); rt_free(&d->vread);
-        S = d->S ? d->S : 1;
-        return false;
+    {
+        /* MSAA: the largest count up to the setting that the device offers for
+         * the VRAM format, and the resolve shader for it; without memory for
+         * it, no MSAA */
+        int ms = s->msaa == 2 || s->msaa == 4 || s->msaa == 8 ? s->msaa : 1;
+        UINT q = 0;
+        char err[512];
+        while (ms > 1 && (FAILED(ID3D11Device_CheckMultisampleQualityLevels(d->dev, DXGI_FORMAT_R8G8B8A8_UNORM, (UINT)ms, &q)) || q == 0)) ms /= 2;
+        if (ms > 1 && ms != d->ms_built) {
+            char def[32];
+            const char *parts[3];
+            char *src;
+            if (d->ps_msresolve) { ID3D11PixelShader_Release(d->ps_msresolve); d->ps_msresolve = NULL; }
+            d->ms_built = 0;
+            snprintf(def, sizeof(def), "#define NR_MS %d\n", ms);
+            parts[0] = def; parts[1] = k_hlsl_sm4; parts[2] = k_hlsl_msresolve;
+            src = nr_ffx_join(parts, 3);
+            if (src && make_ps_src(d, src, "ps_msresolve", "ps_4_0", &d->ps_msresolve, err, sizeof(err))) d->ms_built = ms;
+            else { NR_WARN("video", "MSAA not used: %s", src ? err : "out of memory"); ms = 1; }
+            free(src);
+        }
+        if (ms > 1 && (!rt_make_ms(d, &d->vram, 1024 * S * ax, 512 * S * ay, true, ms) || !rt_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, true))) {
+            NR_WARN("video", "MSAA %dx not used: no memory for the multisampled VRAM", ms);
+            rt_free(&d->vram); rt_free(&d->vread);
+            ms = 1;
+        }
+        if (ms == 1 && (!rt_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, true) || !rt_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, false))) {
+            rt_free(&d->vram); rt_free(&d->vread);
+            return false;
+        }
+        if (ms != d->ms && ms > 1) NR_INFO("video", "MSAA %dx (d3d11)", ms);
+        d->ms = ms;
     }
     d->S = S; d->ax = ax; d->ay = ay; d->sx = S * ax; d->sy = S * ay;
     d->s = *s;
@@ -548,11 +592,26 @@ static void d11_present(nr_vbackend *b, const nr_vpresent *p)
             d->cbd.resolve[0] = (float)(p->display->disp_x * (u32)d->sx);
             d->cbd.resolve[1] = (float)(p->display->disp_y * (u32)d->sy);
             d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
-            quad_draw(d, d->ps_resolve, d->vram.srv, 0, 0, ow, oh);
+            if (d->ms > 1) {
+                /* MSAA: the displayed area averaged into the read copy first */
+                int x0 = p->display->disp_x, y0 = p->display->disp_y;
+                int x1 = x0 + (p->display->width > 0 ? p->display->width : 320), y1 = y0 + (p->display->height > 0 ? p->display->height : 240);
+                op_refresh(d, x0, y0, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
+                set_target(d, d->internal.rtv, ow, oh);
+                quad_draw(d, d->ps_resolve, d->vread.srv, 0, 0, ow, oh);
+            } else quad_draw(d, d->ps_resolve, d->vram.srv, 0, 0, ow, oh);
             src = d->internal.srv; sw = ow; sh = oh;
         }
     } else if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
         if (upload_rgba(d, &d->picture, p->picture, p->pic_w, p->pic_h)) { src = d->picture.srv; sw = p->pic_w; sh = p->pic_h; }
+    }
+    if (src && d->s.fxaa && rt_make(d, &d->aa, sw, sh, true)) {
+        /* FXAA at the internal resolution, before everything else */
+        set_target(d, d->aa.rtv, sw, sh);
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)sw; d->cbd.psize[3] = (float)sh;
+        d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+        quad_draw(d, d->ps_fxaa, src, 0, 0, sw, sh);
+        src = d->aa.srv;
     }
     if (src) {
         nr_ffx_plan fx;
@@ -632,13 +691,14 @@ static void d11_shutdown(nr_vbackend *b)
     if (!d) return;
     if (d->ctx) ID3D11DeviceContext_ClearState(d->ctx);
     rt_free(&d->vram); rt_free(&d->vread); rt_free(&d->internal); rt_free(&d->upload); rt_free(&d->picture); rt_free(&d->overlay);
-    rt_free(&d->ffx_a); rt_free(&d->ffx_b); rt_free(&d->atlas);
+    rt_free(&d->ffx_a); rt_free(&d->ffx_b); rt_free(&d->aa); rt_free(&d->atlas);
     if (d->staging) ID3D11Texture2D_Release(d->staging);
 #define REL(x, T) if (x) T##_Release(x)
     REL(d->ps_prim, ID3D11PixelShader); REL(d->ps_upload, ID3D11PixelShader); REL(d->ps_copy, ID3D11PixelShader);
-    REL(d->ps_fill, ID3D11PixelShader); REL(d->ps_resolve, ID3D11PixelShader); REL(d->ps_present, ID3D11PixelShader);
+    REL(d->ps_fill, ID3D11PixelShader); REL(d->ps_resolve, ID3D11PixelShader); REL(d->ps_present, ID3D11PixelShader); REL(d->ps_fxaa, ID3D11PixelShader);
     REL(d->ps_overlay, ID3D11PixelShader); REL(d->vs, ID3D11VertexShader); REL(d->layout, ID3D11InputLayout);
     REL(d->ps_cas, ID3D11PixelShader); REL(d->ps_easu, ID3D11PixelShader); REL(d->ps_rcas, ID3D11PixelShader);
+    REL(d->ps_msresolve, ID3D11PixelShader);
     REL(d->vb, ID3D11Buffer); REL(d->cb, ID3D11Buffer);
     for (i = 0; i < 4; i++) REL(d->bs_semi[i], ID3D11BlendState);
     REL(d->bs_opaque, ID3D11BlendState); REL(d->bs_alpha, ID3D11BlendState); REL(d->rs, ID3D11RasterizerState);

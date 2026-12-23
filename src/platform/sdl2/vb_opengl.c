@@ -48,7 +48,10 @@
     X(PFNGLFRAMEBUFFERTEXTURE2DPROC, FramebufferTexture2D) X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, CheckFramebufferStatus) \
     X(PFNGLDELETEFRAMEBUFFERSPROC, DeleteFramebuffers) X(PFNGLBLITFRAMEBUFFERPROC, BlitFramebuffer) \
     X(PFNGLBLENDFUNCSEPARATEPROC, BlendFuncSeparate) X(PFNGLBLENDEQUATIONSEPARATEPROC, BlendEquationSeparate) \
-    X(PFNGLBLENDCOLORPROC, BlendColor) X(PFNGLACTIVETEXTUREPROC, ActiveTexture)
+    X(PFNGLBLENDCOLORPROC, BlendColor) X(PFNGLACTIVETEXTUREPROC, ActiveTexture) \
+    X(PFNGLGENRENDERBUFFERSPROC, GenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC, BindRenderbuffer) \
+    X(PFNGLDELETERENDERBUFFERSPROC, DeleteRenderbuffers) X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, RenderbufferStorageMultisample) \
+    X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, FramebufferRenderbuffer)
 
 typedef void(APIENTRY *pfn_glGenTextures)(GLsizei, GLuint *);
 typedef void(APIENTRY *pfn_glDeleteTextures)(GLsizei, const GLuint *);
@@ -87,11 +90,12 @@ typedef struct {
 
 typedef struct {
     GLuint tex, fbo;
-    int w, h;
+    GLuint rbo;                   /* multisampled colour (MSAA VRAM), instead of tex */
+    int w, h, samples;
 } gtex;
 
 /* GP_CAS.. are the AMD passes, built only when their setting is on */
-enum { GP_PRIM, GP_UPLOAD, GP_COPY, GP_FILL, GP_RESOLVE, GP_PRESENT, GP_OVERLAY, GP_BASE, GP_CAS = GP_BASE, GP_EASU, GP_RCAS, GP_COUNT };
+enum { GP_PRIM, GP_UPLOAD, GP_COPY, GP_FILL, GP_RESOLVE, GP_PRESENT, GP_OVERLAY, GP_FXAA, GP_BASE, GP_CAS = GP_BASE, GP_EASU, GP_RCAS, GP_COUNT };
 
 typedef struct {
     SDL_Window *win;
@@ -102,9 +106,11 @@ typedef struct {
     GLuint vao, vbo;
     gtex vram, vread, internal, upload, picture, overlay;
     gtex ffx_a, ffx_b;            /* output-size targets of the AMD passes */
+    gtex aa;                      /* the picture after FXAA (internal size) */
     gtex atlas;                   /* texture replacements (render/texrep.h), unit 1 */
     int atlas_n;                  /* pictures uploaded to it */
     int sx, sy, S, ax, ay;
+    int ms;                       /* MSAA samples of the VRAM target (1 = off) */
     int win_w, win_h;
     int max_tex;
     bool glsl420;                 /* the context accepts #version 420 */
@@ -124,13 +130,42 @@ static void t_free(glb *d, gtex *t)
 {
     if (t->fbo) GL.DeleteFramebuffers(1, &t->fbo);
     if (t->tex) GL.DeleteTextures(1, &t->tex);
+    if (t->rbo) GL.DeleteRenderbuffers(1, &t->rbo);
     memset(t, 0, sizeof(*t));
+}
+
+/* multisampled render target (MSAA VRAM): a renderbuffer in an FBO; it is
+ * read through blits into a single-sample target, which resolve it */
+static bool t_make_ms(glb *d, gtex *t, int w, int h, int samples)
+{
+    if (t->rbo && t->w == w && t->h == h && t->samples == samples) return true;
+    t_free(d, t);
+    GL.GetError();
+    GL.GenRenderbuffers(1, &t->rbo);
+    GL.BindRenderbuffer(GL_RENDERBUFFER, t->rbo);
+    GL.RenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, w, h);
+    GL.BindRenderbuffer(GL_RENDERBUFFER, 0);
+    if (GL.GetError() != GL_NO_ERROR) { t_free(d, t); return false; }
+    GL.GenFramebuffers(1, &t->fbo);
+    GL.BindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+    GL.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t->rbo);
+    if (GL.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        GL.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        t_free(d, t);
+        return false;
+    }
+    GL.ClearColor(0, 0, 0, 0);
+    GL.Disable(GL_SCISSOR_TEST);
+    GL.Clear(GL_COLOR_BUFFER_BIT);
+    GL.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    t->w = w; t->h = h; t->samples = samples;
+    return true;
 }
 
 /* RGBA8 texture, nearest sampling; with an FBO when it is a render target */
 static bool t_make(glb *d, gtex *t, int w, int h, bool target)
 {
-    if (t->tex && t->w == w && t->h == h && (!target || t->fbo)) return true;
+    if (t->tex && !t->rbo && t->w == w && t->h == h && (!target || t->fbo)) return true;
     t_free(d, t);
     GL.GetError();
     GL.GenTextures(1, &t->tex);
@@ -436,7 +471,7 @@ static bool gl_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char
     nr_gfx_settings fit;
     glb *d;
     int i;
-    static const char *const entries[GP_BASE] = { "ps_prim", "ps_upload", "ps_copy", "ps_fill", "ps_resolve", "ps_present", "ps_overlay" };
+    static const char *const entries[GP_BASE] = { "ps_prim", "ps_upload", "ps_copy", "ps_fill", "ps_resolve", "ps_present", "ps_overlay", "ps_fxaa" };
     if (!window) { snprintf(err, n, "no window"); return false; }
     d = (glb *)calloc(1, sizeof(glb));
     if (!d) return false;
@@ -495,9 +530,24 @@ static bool gl_configure(nr_vbackend *b, const nr_gfx_settings *s)
     int S = s->internal_scale < 1 ? 1 : s->internal_scale, ax, ay;
     nr_gfx_aa_grid(s->antialias, &ax, &ay);
     if (S * ax > b->max_vram_scale || S * ay > b->max_vram_scale) return false;
-    if (!t_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, true) || !t_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, true)) {
-        t_free(d, &d->vram); t_free(d, &d->vread);
-        return false;
+    {
+        /* MSAA: up to what the context offers; the blits of op_refresh
+         * resolve it */
+        int ms = s->msaa == 2 || s->msaa == 4 || s->msaa == 8 ? s->msaa : 1;
+        GLint maxs = 1;
+        GL.GetIntegerv(GL_MAX_SAMPLES, &maxs);
+        while (ms > maxs) ms /= 2;
+        if (ms > 1 && (!t_make_ms(d, &d->vram, 1024 * S * ax, 512 * S * ay, ms) || !t_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, true))) {
+            NR_WARN("video", "MSAA %dx not used: no memory for the multisampled VRAM", ms);
+            t_free(d, &d->vram); t_free(d, &d->vread);
+            ms = 1;
+        }
+        if (ms == 1 && (!t_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, true) || !t_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, true))) {
+            t_free(d, &d->vram); t_free(d, &d->vread);
+            return false;
+        }
+        if (ms != d->ms && ms > 1) NR_INFO("video", "MSAA %dx (OpenGL)", ms);
+        d->ms = ms;
     }
     d->S = S; d->ax = ax; d->ay = ay; d->sx = S * ax; d->sy = S * ay;
     d->s = *s;
@@ -607,11 +657,26 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
             d->cbd.resolve[0] = (float)(p->display->disp_x * (u32)d->sx);
             d->cbd.resolve[1] = (float)(p->display->disp_y * (u32)d->sy);
             d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
-            quad_draw(d, GP_RESOLVE, d->vram.tex, 0, 0, ow, oh);
+            if (d->ms > 1) {
+                /* MSAA: the displayed area resolved into the read copy first */
+                int x0 = p->display->disp_x, y0 = p->display->disp_y;
+                int x1 = x0 + (p->display->width > 0 ? p->display->width : 320), y1 = y0 + (p->display->height > 0 ? p->display->height : 240);
+                op_refresh(d, x0, y0, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
+                set_target(d, &d->internal);
+                quad_draw(d, GP_RESOLVE, d->vread.tex, 0, 0, ow, oh);
+            } else quad_draw(d, GP_RESOLVE, d->vram.tex, 0, 0, ow, oh);
             src = d->internal.tex; sw = ow; sh = oh;
         }
     } else if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
         if (upload_rgba(d, &d->picture, p->picture, p->pic_w, p->pic_h)) { src = d->picture.tex; sw = p->pic_w; sh = p->pic_h; }
+    }
+    if (src && d->s.fxaa && t_make(d, &d->aa, sw, sh, true)) {
+        /* FXAA at the internal resolution, before everything else */
+        set_target(d, &d->aa);
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)sw; d->cbd.psize[3] = (float)sh;
+        d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+        quad_draw(d, GP_FXAA, src, 0, 0, sw, sh);
+        src = d->aa.tex;
     }
     if (src) {
         nr_ffx_plan fx;
@@ -695,7 +760,7 @@ static void gl_shutdown(nr_vbackend *b)
         if (d->gl.DeleteFramebuffers) {
             t_free(d, &d->vram); t_free(d, &d->vread); t_free(d, &d->internal);
             t_free(d, &d->upload); t_free(d, &d->picture); t_free(d, &d->overlay);
-            t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->atlas);
+            t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->aa); t_free(d, &d->atlas);
             for (i = 0; i < GP_COUNT; i++) if (d->prog[i]) GL.DeleteProgram(d->prog[i]);
             if (d->vbo) GL.DeleteBuffers(1, &d->vbo);
             if (d->vao) GL.DeleteVertexArrays(1, &d->vao);

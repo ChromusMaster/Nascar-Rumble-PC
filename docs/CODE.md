@@ -353,6 +353,16 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   FSR 1.0 (RCAS already sharpens) and in builds without the AMD code
   (`nr_cas_backend_available()` is true only with `-DNR_CAS=ON`).
 
+## render/fxaa.h — FXAA
+
+### `void nr_fxaa(const u32 *src, u32 *dst, int w, int h, struct nr_pool *pool)`
+
+- Purpose: FXAA of an RGBA picture (the engine's own implementation of
+  Lottes' method; thresholds `NR_FXAA_EDGE_MIN`/`NR_FXAA_EDGE_REL`,
+  sub-pixel blend `NR_FXAA_SUBPIX`, `NR_FXAA_STEPS` search steps of
+  `nr_fxaa_step(i)` pixels). The GPU shaders `ps_fxaa` follow it step for
+  step. Alpha is kept; `src` and `dst` must differ; `pool` may be NULL.
+
 ## render/ffx.h — AMD FidelityFX passes (FSR 1.0, CAS)
 
 ### `const char *nr_ffx_source(nr_ffx_src which)`

@@ -30,6 +30,7 @@ typedef enum { GFX_FG_OFF = 0, GFX_FG_2X, GFX_FG_3X, GFX_FG_4X, GFX_FG_COUNT } n
 typedef struct {
     int internal_scale;      /* 1..8: output resolution multiplier */
     int antialias;           /* 1 (off), 2, 4, 8, 16: supersampling samples per pixel */
+    bool fxaa;               /* FXAA on the picture at the internal resolution (render/fxaa.h) */
     bool true_color;         /* 24-bit shading/blending instead of the console's 15-bit */
     bool dithering;          /* apply the console's 4x4 dither where the game requests it */
     int texture_filter;      /* 0 nearest (console), 1 bilinear, 2 bilinear also on 2D sprites */
@@ -45,7 +46,7 @@ typedef struct {
     bool vsync;
     bool pgxp;               /* sub-pixel vertices + perspective-correct textures (experimental) */
     bool widescreen;         /* 16:9 projection hack (experimental, changes what the game computes) */
-    int msaa;                      /* 1 (off), 2, 4, 8: multisampling of polygon edges, GPU renderers (prepared) */
+    int msaa;                      /* 1 (off), 2, 4, 8: multisampling of polygon edges, GPU renderers */
     nr_gfx_upscaler upscaler;      /* DLSS / FSR 2 / FSR 3 / FSR 4 (prepared) */
     nr_gfx_upscale_mode upscale_mode;
     nr_gfx_dlss_model dlss_model;  /* CNN (DLSS 2/3) or transformer (DLSS 4) */
@@ -59,10 +60,10 @@ typedef struct {
 
 void nr_gfx_defaults(nr_gfx_settings *s);
 
-/* MSAA (preparation): multisampled render targets smooth polygon edges, not
- * textures; it combines with SSAA (`antialias`). Offered on the GPU renderers
- * (OpenGL, Direct3D 9/10/11/12) up to 8x; the renderer will clamp to what the
- * device reports when it is implemented. No renderer uses it yet. */
+/* MSAA: multisampled VRAM targets smooth polygon edges, not textures; it
+ * combines with SSAA (`antialias`). GPU renderers (OpenGL, Direct3D
+ * 9/10/11/12) up to 8x; each clamps it to what the device offers and drops
+ * it when the multisampled VRAM does not fit in memory. */
 int nr_gfx_msaa_max(const char *renderer);
 
 /* Anisotropic filtering (preparation). The PlayStation textures are decoded

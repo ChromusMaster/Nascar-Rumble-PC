@@ -124,7 +124,8 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (OpenGL, Direct3D 10/11/12; builds with `NR_FSR`): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10) |
 | `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet) |
 | `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (OpenGL, Direct3D 9/10/11/12; builds with `NR_CAS`): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas) |
-| `video.msaa` | `1` | MSAA 2/4/8 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
+| `video.msaa` | `1` | MSAA 2/4/8 on the GPU renderers: see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
+| `video.fxaa` | `0` | FXAA on the picture (every renderer): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
 | `video.upscaler`, `video.upscale_mode`, `video.frame_gen`, `video.dlss_model` | `off`, `quality`, `off`, `transformer` | DLSS / FSR 2 / FSR 3 / FSR 4 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
 | `input.<button>` | see [CONTROLLERS.md](CONTROLLERS.md) | player 1 key (SDL key name) |
 | `input2.<button>` | — | player 2 keys |
@@ -211,7 +212,8 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--renderer R` | renderer name (headless always draws with the software renderer) |
 | `--internal-res N`, `--aa N`, `--true-color`, `--no-dither`, `--filter N`, `--scaling M`, `--postfx M`, `--tonemap M`, `--pgxp`, `--widescreen` | picture enhancements |
 | `--cas S`, `--fsr-sharpness S` | AMD CAS strength (0 = off) and FSR 1.0 sharpening, with `--scaling fsr1` (GPU renderers in a window; ignored by the headless runner) |
-| `--msaa N`, `--anisotropy N`, `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
+| `--msaa N`, `--fxaa` | MSAA (GPU renderers) and FXAA (every renderer); ignored by the headless runner |
+| `--anisotropy N`, `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
 | `--overclock N`, `--physics-step S`, `--threads N` | emulated CPU, physics step, renderer threads |
 | `--verify`, `--allow-modified` | disc checks |

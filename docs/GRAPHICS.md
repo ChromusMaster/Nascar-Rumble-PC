@@ -325,19 +325,51 @@ adds nothing).
 times and averaged, which smooths polygon edges and textures. Its limit
 comes from the GPU memory (see "Memory limit" above).
 
-**MSAA** (multisampling, "Anti-aliasing (MSAA)", `video.msaa` 2/4/8) is
-**prepared, not active yet**. It smooths only polygon edges (not textures)
-and is cheaper than SSAA; the two combine. It is offered on the GPU renderers
-(OpenGL, Direct3D 9/10/11/12) up to 8x; the renderer will clamp it to what the
-device reports. The remaining work is multisampled render targets in the
-render-list replay, resolved before the game's VRAM copies and reads.
+**MSAA** (multisampling, "Anti-aliasing (MSAA)", `video.msaa` 2/4/8; since
+2026-12-23) smooths only polygon edges (not textures) and is cheaper than
+SSAA; the two combine. GPU renderers (OpenGL, Direct3D 9/10/11/12): the
+high-resolution VRAM target is multisampled, and every time the replay needs
+to read it (a texture drawn from VRAM, a VRAM copy, the mask bit test, the
+displayed area) the region is resolved (samples averaged) into the read copy:
+Direct3D 9 and OpenGL with a blit (`StretchRect`, `glBlitFramebuffer`),
+Direct3D 10/11 with a small shader that reads the samples
+(`Texture2DMS`), Direct3D 12 with `ResolveSubresourceRegion` (its VRAM
+pipelines are rebuilt for the sample count). Each renderer takes the
+largest count up to the setting that the device offers, and runs without
+MSAA (with a message) when the multisampled VRAM does not fit in memory. The
+software renderer ignores it.
+
+**FXAA** (`video.fxaa`, `--fxaa`; since 2026-12-23) smooths the edges of the
+finished picture at the internal resolution: the engine's own implementation
+of Timothy Lottes' method (NVIDIA), written from its published description
+(`src/render/fxaa.c`, the same steps in the GPU shaders). Every renderer,
+software included; it runs first, before tone mapping, scaling, FSR 1.0 /
+CAS and the screen effects. Its thresholds leave the console's dither alone;
+like any FXAA it also softens the edges of the HUD and other 2D, which the
+console draws into the same frame. On the scripted race the GPU renderers
+match the software one within 17/255 (149 of 76,800 pixels differ by more
+than 1/255).
+
+**The other methods** (2026-12-23):
+
+| Method | State |
+|---|---|
+| SSAA, OGSSAA | done: the supersampling above is an ordered grid (2×1, 2×2, 4×2, 4×4) |
+| MSAA | done (above) |
+| FXAA | done (above) |
+| SMAA, MLAA | not done: SMAA (which superseded MLAA) needs its precomputed area and search textures and three passes; its reference code (MIT) would have to be downloaded and kept outside the repository like AMD's |
+| CMAA | not done: Intel's CMAA 2 is written for compute shaders, which Direct3D 9 and OpenGL 3.3 lack |
+| TAA, TSSAA | not done: they reproject earlier frames with motion vectors, which a PlayStation game does not produce; without them the picture smears when the camera moves |
+| TXAA | not possible: NVIDIA's proprietary library, discontinued |
+| CSAA, EQAA | not done: vendor modes of MSAA (NVIDIA up to Kepler, AMD); current NVIDIA cards do not offer CSAA, so it could not be tested here |
+| DEAA | not done: it needs the distance from each pixel to the edges of its triangle, stored by the rasteriser in an extra target, then a post pass |
 
 ### What the launcher shows
 
-The launcher offers only what the running build can do. MSAA, anisotropic
+The launcher offers only what the running build can do. Anisotropic
 filtering and the temporal upscalers (DLSS, FSR 2/3/4, frame generation) have
 no renderer code yet, so their rows are hidden and the settings are kept
-off; AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and the
+off; MSAA shows on the GPU renderers since 2026-12-23; AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and the
 Steam Audio engine only when its library is next to the programs. The rows
 come back by themselves once the code exists. Developers can show every row
 with the environment variable `NRLAUNCHER_SHOW_PREPARED=1`. The settings in

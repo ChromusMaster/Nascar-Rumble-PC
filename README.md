@@ -69,7 +69,7 @@ and the test suite verifies it.
 
 <p align="center">
   <img src="docs/images/launcher-general.png" width="49%" alt="Launcher, General tab: disc detected and ready">
-  <img src="docs/images/launcher-graphics.png" width="49%" alt="Launcher, Graphics tab: renderer, internal resolution, anti-aliasing">
+  <img src="docs/images/launcher-graphics.png" width="49%" alt="Launcher, Graphics tab: renderer, internal resolution, SSAA, MSAA and FXAA">
   <img src="docs/images/launcher-audio.png" width="49%" alt="Launcher, Audio tab: 3D audio, ray tracing, output rate">
   <img src="docs/images/launcher-controls.png" width="49%" alt="Launcher, Controls tab: keyboard and controller buttons">
 </p>
@@ -103,7 +103,7 @@ refused native calls and frames identical to the standard engine. See the
 | Crash and error reports that say where to report | ✅ |
 | PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
 | Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
-| MSAA 2x/4x/8x next to SSAA (GPU renderers): settings ready; renderer integration pending | 🔧 prepared |
+| Anti-aliasing: SSAA up to 16× (every renderer), MSAA 2x/4x/8x (GPU renderers), FXAA (every renderer) | ✅ |
 | AMD FSR 1.0 window scaling (any GPU; OpenGL, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
 | Anisotropic filtering up to 16x (GPU renderers): settings ready; shaders pending | 🔧 prepared |
 | Two-player split screen | Two scripted runs reached racing. Full races remain open. |
@@ -325,6 +325,8 @@ this repository):
 - **[Steam Audio](https://github.com/ValveSoftware/steam-audio)** (Valve,
   Apache-2.0) — optional second engine of the 3D sound, loaded at run time;
   its SDK is not part of this repository.
+- **FXAA** (Timothy Lottes, NVIDIA) — the method of the FXAA option,
+  written here from its published description (`src/render/fxaa.c`).
 
 NR Engine is an unofficial fan project, not affiliated with, sponsored or
 endorsed by Electronic Arts, NASCAR or Sony Interactive Entertainment.

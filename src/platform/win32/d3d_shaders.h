@@ -175,7 +175,46 @@ NR_HLSL_COMMON_DECL
 "  if (fx == 3 || fx == 1 || fx == 7) { float2 d = uv - 0.5; c *= 1.0 - (fx == 3 ? 0.75 : 0.45) * k * dot(d, d) * 2.0; }\n"
 "  return float4(grade(c), 1.0);\n"
 "}\n"
+/* FXAA (src/render/fxaa.c, the same steps and constants): the picture is t0
+ * of g_psize.xy texels, written 1:1 */
+"float3 fx_tx(int2 p) { p = clamp(p, int2(0, 0), (int2)g_psize.xy - 1); return t0.Load(int3(p, 0)).rgb; }\n"
+"float fx_l(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\n"
+"float3 fx_bl(float2 q) { float2 f = q - 0.5; int2 b = (int2)floor(f); float2 t = f - (float2)b;\n"
+"  return lerp(lerp(fx_tx(b), fx_tx(b + int2(1, 0)), t.x), lerp(fx_tx(b + int2(0, 1)), fx_tx(b + int2(1, 1)), t.x), t.y); }\n"
+"static const float fx_k[10] = { 1, 1, 1, 1, 1, 1.5, 2, 2, 4, 8 };\n"
+"float4 ps_fxaa(PSIn i) : SV_Target {\n"
+"  int2 p = (int2)floor(i.pos.xy - g_pmisc.zw); float3 cm = fx_tx(p);\n"
+"  float m = fx_l(cm), n = fx_l(fx_tx(p + int2(0, -1))), s = fx_l(fx_tx(p + int2(0, 1)));\n"
+"  float w = fx_l(fx_tx(p + int2(-1, 0))), e = fx_l(fx_tx(p + int2(1, 0)));\n"
+"  float mx = max(max(max(m, n), max(s, w)), e), mn = min(min(min(m, n), min(s, w)), e), range = mx - mn;\n"
+"  if (range < max(1.0 / 24.0, mx * 0.125)) return float4(cm, 1.0);\n"
+"  float nw = fx_l(fx_tx(p + int2(-1, -1))), ne = fx_l(fx_tx(p + int2(1, -1)));\n"
+"  float sw = fx_l(fx_tx(p + int2(-1, 1))), se = fx_l(fx_tx(p + int2(1, 1)));\n"
+"  float avg = (2.0 * (n + s + w + e) + nw + ne + sw + se) / 12.0, sub = min(abs(avg - m) / range, 1.0);\n"
+"  sub = (-2.0 * sub + 3.0) * sub * sub; sub = sub * sub * 0.75;\n"
+"  float eh = abs(-2.0 * w + nw + sw) + 2.0 * abs(-2.0 * m + n + s) + abs(-2.0 * e + ne + se);\n"
+"  float ev = abs(-2.0 * n + nw + ne) + 2.0 * abs(-2.0 * m + w + e) + abs(-2.0 * s + sw + se);\n"
+"  bool horz = eh >= ev; float l1 = horz ? n : w, l2 = horz ? s : e, g1 = l1 - m, g2 = l2 - m;\n"
+"  bool steep = abs(g1) >= abs(g2); float grad = 0.25 * max(abs(g1), abs(g2)), stp = steep ? -1.0 : 1.0, loc = 0.5 * ((steep ? l1 : l2) + m);\n"
+"  float2 c = (float2)p + 0.5, q = c; if (horz) q.y += stp * 0.5; else q.x += stp * 0.5;\n"
+"  float2 d = horz ? float2(1, 0) : float2(0, 1), p1 = q - d, p2 = q + d;\n"
+"  float e1 = fx_l(fx_bl(p1)) - loc, e2 = fx_l(fx_bl(p2)) - loc; bool d1 = abs(e1) >= grad, d2 = abs(e2) >= grad;\n"
+"  [loop] for (int k = 1; k < 10 && !(d1 && d2); k++) {\n"
+"    if (!d1) { p1 -= d * fx_k[k]; e1 = fx_l(fx_bl(p1)) - loc; d1 = abs(e1) >= grad; }\n"
+"    if (!d2) { p2 += d * fx_k[k]; e2 = fx_l(fx_bl(p2)) - loc; d2 = abs(e2) >= grad; } }\n"
+"  float dist1 = horz ? c.x - p1.x : c.y - p1.y, dist2 = horz ? p2.x - c.x : p2.y - c.y;\n"
+"  float off = 0.5 - min(dist1, dist2) / (dist1 + dist2); if (((dist1 < dist2 ? e1 : e2) < 0.0) == (m < loc)) off = 0.0;\n"
+"  off = max(off, sub); float2 r = c; if (horz) r.y += off * stp; else r.x += off * stp;\n"
+"  return float4(fx_bl(r), 1.0); }\n"
 "float4 ps_overlay(PSIn i) : SV_Target { return t0.Load(int3((int2)floor(i.uv), 0)); }\n";
+
+/* MSAA: the multisampled VRAM target averaged into the read copy, one
+ * console-VRAM region at a time (NR_MS = samples, defined before
+ * k_hlsl_sm4 when the program is built). Bound at t2. */
+static const char k_hlsl_msresolve[] =
+"Texture2DMS<float4, NR_MS> tms : register(t2);\n"
+"float4 ps_msresolve(PSIn i) : SV_Target { int2 p = (int2)floor(i.pos.xy); float4 s = 0; int k;\n"
+"  [unroll] for (k = 0; k < NR_MS; k++) s += tms.Load(p, k); return s / NR_MS; }\n";
 
 /* ------------------------------------------------------------------ SM3 */
 /* Direct3D 9: no integer ops nor Load(); texels are read with tex2Dlod at
@@ -349,6 +388,36 @@ static const char k_hlsl_sm3[] =
 "  if (g_pgrade.w != 1.0) c = pow(c, 1.0 / g_pgrade.w);\n"
 "  return float4(c, 1.0);\n"
 "}\n"
+/* FXAA (src/render/fxaa.c): Shader Model 3 version, float coordinates */
+"float3 fx_tx(float2 p) { p = clamp(p, 0.0, g_psize.xy - 1.0); return tload(p).rgb; }\n"
+"float fx_l(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\n"
+"float3 fx_bl(float2 q) { float2 f = q - 0.5; float2 b = floor(f); float2 t = f - b;\n"
+"  return lerp(lerp(fx_tx(b), fx_tx(b + float2(1, 0)), t.x), lerp(fx_tx(b + float2(0, 1)), fx_tx(b + float2(1, 1)), t.x), t.y); }\n"
+"float fx_step(int k) { return k < 5 ? 1.0 : k == 5 ? 1.5 : k < 8 ? 2.0 : k == 8 ? 4.0 : 8.0; }\n"
+"float4 ps_fxaa(PSIn i) : COLOR0 {\n"
+"  float2 p = floor(i.vpos - g_pmisc.zw); float3 cm = fx_tx(p);\n"
+"  float m = fx_l(cm), n = fx_l(fx_tx(p + float2(0, -1))), s = fx_l(fx_tx(p + float2(0, 1)));\n"
+"  float w = fx_l(fx_tx(p + float2(-1, 0))), e = fx_l(fx_tx(p + float2(1, 0)));\n"
+"  float mx = max(max(max(m, n), max(s, w)), e), mn = min(min(min(m, n), min(s, w)), e), range = mx - mn;\n"
+"  if (range < max(1.0 / 24.0, mx * 0.125)) return float4(cm, 1.0);\n"
+"  float nw = fx_l(fx_tx(p + float2(-1, -1))), ne = fx_l(fx_tx(p + float2(1, -1)));\n"
+"  float sw = fx_l(fx_tx(p + float2(-1, 1))), se = fx_l(fx_tx(p + float2(1, 1)));\n"
+"  float avg = (2.0 * (n + s + w + e) + nw + ne + sw + se) / 12.0, sub = min(abs(avg - m) / range, 1.0);\n"
+"  sub = (-2.0 * sub + 3.0) * sub * sub; sub = sub * sub * 0.75;\n"
+"  float eh = abs(-2.0 * w + nw + sw) + 2.0 * abs(-2.0 * m + n + s) + abs(-2.0 * e + ne + se);\n"
+"  float ev = abs(-2.0 * n + nw + ne) + 2.0 * abs(-2.0 * m + w + e) + abs(-2.0 * s + sw + se);\n"
+"  bool horz = eh >= ev; float l1 = horz ? n : w, l2 = horz ? s : e, g1 = l1 - m, g2 = l2 - m;\n"
+"  bool steep = abs(g1) >= abs(g2); float grad = 0.25 * max(abs(g1), abs(g2)), stp = steep ? -1.0 : 1.0, loc = 0.5 * ((steep ? l1 : l2) + m);\n"
+"  float2 c = p + 0.5, q = c; if (horz) q.y += stp * 0.5; else q.x += stp * 0.5;\n"
+"  float2 d = horz ? float2(1, 0) : float2(0, 1), p1 = q - d, p2 = q + d;\n"
+"  float e1 = fx_l(fx_bl(p1)) - loc, e2 = fx_l(fx_bl(p2)) - loc; bool d1 = abs(e1) >= grad, d2 = abs(e2) >= grad;\n"
+"  [loop] for (int k = 1; k < 10; k++) { if (d1 && d2) break;\n"
+"    if (!d1) { p1 -= d * fx_step(k); e1 = fx_l(fx_bl(p1)) - loc; d1 = abs(e1) >= grad; }\n"
+"    if (!d2) { p2 += d * fx_step(k); e2 = fx_l(fx_bl(p2)) - loc; d2 = abs(e2) >= grad; } }\n"
+"  float dist1 = horz ? c.x - p1.x : c.y - p1.y, dist2 = horz ? p2.x - c.x : p2.y - c.y;\n"
+"  float off = 0.5 - min(dist1, dist2) / (dist1 + dist2); if (((dist1 < dist2 ? e1 : e2) < 0.0) == (m < loc)) off = 0.0;\n"
+"  off = max(off, sub); float2 r = c; if (horz) r.y += off * stp; else r.x += off * stp;\n"
+"  return float4(fx_bl(r), 1.0); }\n"
 "float4 ps_overlay(PSIn i) : COLOR0 { return tload(floor(i.uv)); }\n";
 
 /* ------------------------------------------------------- AMD FidelityFX */

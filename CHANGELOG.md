@@ -111,6 +111,13 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   only hands each frame's samples and scene over. The scripted race takes
   21.7–22.2 s instead of 24.2 s (Release), no longer than with the console's
   audio; the own engine's output is identical byte for byte.
+- Anti-aliasing: MSAA 2x/4x/8x on every GPU renderer (multisampled VRAM
+  target, resolved region by region into the read copy whenever the replay
+  reads it) and FXAA on every renderer (own implementation of Lottes'
+  method, at the internal resolution, first in the chain). The launcher
+  shows both on the Graphics tab. SMAA, MLAA, CMAA, TAA, TSSAA, TXAA, CSAA,
+  EQAA and DEAA were looked at and left out, with the reasons in
+  docs/GRAPHICS.md.
 - AMD FSR 1.0 and CAS: the passes follow AMD's order (tone mapping and
   colour before them, CRT/scanlines/grain/vignette after them; CAS used to
   sharpen the scanlines); RCAS runs AMD's noise detection and both leave

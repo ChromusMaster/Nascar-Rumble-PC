@@ -25,7 +25,7 @@ PROJECT_IMAGES = {
     # launcher captures (2026-12-23); the Advanced tab is left out: it shows
     # the folders and hardware of the machine that took them
     "docs/images/launcher-general.png": "cf3ddc395fa0af96cc9f27b20d5bc56f205e6c799c631107848ce5c5c79e4f31",
-    "docs/images/launcher-graphics.png": "13f82e175412a068ad44cc8358139d9c99317a150c2b2aaf17b3d6287ca8cb76",
+    "docs/images/launcher-graphics.png": "bcc46731f46c4c94b4261e3904614313d40f00be691e7548144295743d64c986",
     "docs/images/launcher-effects.png": "ca46c8e534cf9798a503b00e598e11cde414f7f282869d342e3a8206c0345d60",
     "docs/images/launcher-audio.png": "55af71361a6e3cecd5338ac29f08dc28d73e99f86c7f442c7b69dd4bc9a7018e",
     "docs/images/launcher-controls.png": "b7ac32bda4d2ef4824211a942dc86750cf8ad7fc4fa1fc0303d4af45db3fc9d7",

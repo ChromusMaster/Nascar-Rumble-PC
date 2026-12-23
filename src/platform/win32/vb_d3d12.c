@@ -30,18 +30,18 @@ typedef HRESULT(WINAPI *pfn_D3D12CreateDevice)(IUnknown *, D3D_FEATURE_LEVEL, RE
 typedef HRESULT(WINAPI *pfn_D3D12SerializeRootSignature)(const D3D12_ROOT_SIGNATURE_DESC *, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob **, ID3DBlob **);
 typedef HRESULT(WINAPI *pfn_CreateDXGIFactory1)(REFIID, void **);
 
-enum { SRV_VREAD = 0, SRV_VRAM, SRV_UPLOAD, SRV_INTERNAL, SRV_PICTURE, SRV_OVERLAY, SRV_FFX_A, SRV_FFX_B, SRV_ATLAS, SRV_COUNT };
-enum { RTV_VRAM = 0, RTV_INTERNAL, RTV_BB0, RTV_BB1, RTV_FFX_A, RTV_FFX_B, RTV_COUNT };
+enum { SRV_VREAD = 0, SRV_VRAM, SRV_UPLOAD, SRV_INTERNAL, SRV_PICTURE, SRV_OVERLAY, SRV_FFX_A, SRV_FFX_B, SRV_ATLAS, SRV_AA, SRV_COUNT };
+enum { RTV_VRAM = 0, RTV_INTERNAL, RTV_BB0, RTV_BB1, RTV_FFX_A, RTV_FFX_B, RTV_AA, RTV_COUNT };
 /* PSO_CAS.. are the AMD passes, built only when their setting is on */
 enum { PSO_PRIM_OPAQUE = 0, PSO_PRIM_SEMI0, PSO_PRIM_SEMI1, PSO_PRIM_SEMI2, PSO_PRIM_SEMI3, PSO_UPLOAD, PSO_COPY, PSO_FILL,
-       PSO_RESOLVE, PSO_PRESENT, PSO_OVERLAY, PSO_CAS, PSO_EASU, PSO_RCAS, PSO_COUNT };
+       PSO_RESOLVE, PSO_PRESENT, PSO_OVERLAY, PSO_FXAA, PSO_CAS, PSO_EASU, PSO_RCAS, PSO_COUNT };
 
 #define NBB 2
 #define RING_SIZE (64u << 20)
 
 typedef struct {
     ID3D12Resource *res;
-    int w, h;
+    int w, h, samples;
     D3D12_RESOURCE_STATES state;
 } tex12;
 
@@ -51,6 +51,9 @@ typedef struct {
     ID3D12CommandQueue *queue;
     ID3D12CommandAllocator *alloc;
     ID3D12GraphicsCommandList *cl;
+    ID3D12GraphicsCommandList1 *cl1;   /* region resolves (MSAA); NULL when the runtime lacks it */
+    int ms;                            /* MSAA samples of the VRAM target (1 = off) */
+    int pso_ms;                        /* sample count the VRAM pipelines were built for */
     ID3D12Fence *fence;
     HANDLE fence_ev;
     UINT64 fence_val;
@@ -68,6 +71,7 @@ typedef struct {
     UINT64 readback_size;
     tex12 vram, vread, internal, upload, picture, overlay;
     tex12 ffx_a, ffx_b;   /* output-size targets of the AMD passes */
+    tex12 aa;             /* the picture after FXAA (internal size) */
     tex12 atlas;          /* texture replacements (render/texrep.h), t1 (1x1 until needed) */
     int atlas_n;
     void *vs_blob;        /* kept for the AMD pipelines built later */
@@ -265,14 +269,14 @@ static void t_free(tex12 *t)
     memset(t, 0, sizeof(*t));
 }
 
-static bool t_make(d12 *d, tex12 *t, int w, int h, int rtv, int srv)
+static bool t_make_ms(d12 *d, tex12 *t, int w, int h, int rtv, int srv, int samples)
 {
     D3D12_HEAP_PROPERTIES hp;
     D3D12_RESOURCE_DESC rd;
     D3D12_CLEAR_VALUE cv;
     D3D12_SHADER_RESOURCE_VIEW_DESC sv;
     D3D12_RESOURCE_STATES st = rtv >= 0 ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    if (t->res && t->w == w && t->h == h) return true;
+    if (t->res && t->w == w && t->h == h && t->samples == samples) return true;
     if (t->res) { submit(d); t_free(t); }
     memset(&hp, 0, sizeof(hp));
     hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -280,7 +284,7 @@ static bool t_make(d12 *d, tex12 *t, int w, int h, int rtv, int srv)
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     rd.Width = (UINT64)w; rd.Height = (UINT)h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
     rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    rd.SampleDesc.Count = 1;
+    rd.SampleDesc.Count = (UINT)samples;
     rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     rd.Flags = rtv >= 0 ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE;
     memset(&cv, 0, sizeof(cv));
@@ -288,16 +292,18 @@ static bool t_make(d12 *d, tex12 *t, int w, int h, int rtv, int srv)
     if (FAILED(ID3D12Device_CreateCommittedResource(d->dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, st, rtv >= 0 ? &cv : NULL,
                                                     &IID_ID3D12Resource, (void **)&t->res)))
         return false;
-    t->w = w; t->h = h; t->state = st;
+    t->w = w; t->h = h; t->state = st; t->samples = samples;
     if (rtv >= 0) ID3D12Device_CreateRenderTargetView(d->dev, t->res, NULL, cpu_handle(d->rtv_heap, d->rtv_inc, rtv));
     memset(&sv, 0, sizeof(sv));
     sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.ViewDimension = samples > 1 ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
     sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    sv.Texture2D.MipLevels = 1;
+    if (samples == 1) sv.Texture2D.MipLevels = 1;
     ID3D12Device_CreateShaderResourceView(d->dev, t->res, &sv, cpu_handle(d->srv_heap, d->srv_inc, srv));
     return true;
 }
+
+static bool t_make(d12 *d, tex12 *t, int w, int h, int rtv, int srv) { return t_make_ms(d, t, w, h, rtv, srv, 1); }
 
 /* ------------------------------------------------------------ replay ops */
 
@@ -355,6 +361,18 @@ static void op_refresh(void *ctx, int x0, int y0, int x1, int y1)
     d12 *d = (d12 *)ctx;
     D3D12_TEXTURE_COPY_LOCATION dst, src;
     D3D12_BOX b;
+    if (d->ms > 1) {
+        /* MSAA: the samples of the region averaged into the read copy */
+        D3D12_RECT r;
+        r.left = x0 * d->sx; r.top = y0 * d->sy; r.right = x1 * d->sx; r.bottom = y1 * d->sy;
+        barrier(d, &d->vram, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+        barrier(d, &d->vread, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+        ID3D12GraphicsCommandList1_ResolveSubresourceRegion(d->cl1, d->vread.res, 0, (UINT)r.left, (UINT)r.top, d->vram.res, 0, &r,
+                                                            DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOLVE_MODE_AVERAGE);
+        barrier(d, &d->vread, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        barrier(d, &d->vram, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        return;
+    }
     memset(&dst, 0, sizeof(dst));
     memset(&src, 0, sizeof(src));
     dst.pResource = d->vread.res; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -412,7 +430,8 @@ static bool make_pso_src(d12 *d, int idx, void *vs, const char *src, const char 
     pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pd.NumRenderTargets = 1;
     pd.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
-    pd.SampleDesc.Count = 1;
+    /* the pipelines that draw into the VRAM target follow its sample count */
+    pd.SampleDesc.Count = idx <= PSO_FILL ? (UINT)(d->pso_ms > 1 ? d->pso_ms : 1) : 1;
     hr = ID3D12Device_CreateGraphicsPipelineState(d->dev, &pd, &IID_ID3D12PipelineState, (void **)&d->pso[idx]);
     nr_d3d_blob_release(ps);
     if (FAILED(hr)) { snprintf(err, n, "CreateGraphicsPipelineState(%s) failed (0x%08lX)", entry, (unsigned long)hr); return false; }
@@ -543,6 +562,7 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
         snprintf(err, n, "command list/fence"); return false;
     }
     ID3D12GraphicsCommandList_Close(d->cl);
+    if (FAILED(ID3D12GraphicsCommandList_QueryInterface(d->cl, &IID_ID3D12GraphicsCommandList1, (void **)&d->cl1))) d->cl1 = NULL;
     d->fence_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
     memset(&hd, 0, sizeof(hd));
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors = SRV_COUNT; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
@@ -590,9 +610,10 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
             { PSO_PRIM_OPAQUE, "ps_prim", 0 }, { PSO_PRIM_SEMI0, "ps_prim", 1 }, { PSO_PRIM_SEMI1, "ps_prim", 2 },
             { PSO_PRIM_SEMI2, "ps_prim", 3 }, { PSO_PRIM_SEMI3, "ps_prim", 4 }, { PSO_UPLOAD, "ps_upload", 0 },
             { PSO_COPY, "ps_copy", 0 }, { PSO_FILL, "ps_fill", 0 }, { PSO_RESOLVE, "ps_resolve", 0 },
-            { PSO_PRESENT, "ps_present", 0 }, { PSO_OVERLAY, "ps_overlay", 5 },
+            { PSO_PRESENT, "ps_present", 0 }, { PSO_OVERLAY, "ps_overlay", 5 }, { PSO_FXAA, "ps_fxaa", 0 },
         };
         d->vs_blob = vs;   /* released at shutdown */
+        d->pso_ms = 1;
         for (i = 0; i < (int)(sizeof(list) / sizeof(list[0])); i++)
             if (!make_pso(d, list[i].idx, vs, list[i].ps, list[i].blend, err, n)) return false;
     }
@@ -643,10 +664,47 @@ static bool d12_configure(nr_vbackend *b, const nr_gfx_settings *s)
     nr_gfx_aa_grid(s->antialias, &ax, &ay);
     if (S * ax > b->max_vram_scale || S * ay > b->max_vram_scale) return false;
     submit(d);
-    if (!t_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, RTV_VRAM, SRV_VRAM) ||
-        !t_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, -1, SRV_VREAD)) {
-        t_free(&d->vram); t_free(&d->vread);
-        return false;
+    {
+        /* MSAA: the largest count up to the setting that the device offers;
+         * the pipelines that draw into VRAM are rebuilt for it */
+        int ms = s->msaa == 2 || s->msaa == 4 || s->msaa == 8 ? s->msaa : 1, i;
+        char err[512];
+        if (!d->cl1) ms = 1;
+        while (ms > 1) {
+            D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS q;
+            memset(&q, 0, sizeof(q));
+            q.Format = DXGI_FORMAT_R8G8B8A8_UNORM; q.SampleCount = (UINT)ms;
+            if (SUCCEEDED(ID3D12Device_CheckFeatureSupport(d->dev, D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &q, sizeof(q))) && q.NumQualityLevels > 0) break;
+            ms /= 2;
+        }
+        if (ms > 1 && (!t_make_ms(d, &d->vram, 1024 * S * ax, 512 * S * ay, RTV_VRAM, SRV_VRAM, ms) ||
+                       !t_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, -1, SRV_VREAD))) {
+            NR_WARN("video", "MSAA %dx not used: no memory for the multisampled VRAM", ms);
+            t_free(&d->vram); t_free(&d->vread);
+            ms = 1;
+        }
+        if (ms == 1 && (!t_make(d, &d->vram, 1024 * S * ax, 512 * S * ay, RTV_VRAM, SRV_VRAM) ||
+                        !t_make(d, &d->vread, 1024 * S * ax, 512 * S * ay, -1, SRV_VREAD))) {
+            t_free(&d->vram); t_free(&d->vread);
+            return false;
+        }
+        if (ms != d->pso_ms) {
+            static const struct { int idx; const char *ps; int blend; } list[] = {
+                { PSO_PRIM_OPAQUE, "ps_prim", 0 }, { PSO_PRIM_SEMI0, "ps_prim", 1 }, { PSO_PRIM_SEMI1, "ps_prim", 2 },
+                { PSO_PRIM_SEMI2, "ps_prim", 3 }, { PSO_PRIM_SEMI3, "ps_prim", 4 }, { PSO_UPLOAD, "ps_upload", 0 },
+                { PSO_COPY, "ps_copy", 0 }, { PSO_FILL, "ps_fill", 0 },
+            };
+            d->pso_ms = ms;
+            for (i = 0; i < (int)(sizeof(list) / sizeof(list[0])); i++) {
+                if (d->pso[list[i].idx]) { ID3D12PipelineState_Release(d->pso[list[i].idx]); d->pso[list[i].idx] = NULL; }
+                if (!make_pso(d, list[i].idx, d->vs_blob, list[i].ps, list[i].blend, err, sizeof(err))) {
+                    NR_ERR("video", "Direct3D 12 pipelines for MSAA %dx: %s", ms, err);
+                    return false;
+                }
+            }
+        }
+        if (ms != d->ms && ms > 1) NR_INFO("video", "MSAA %dx (d3d12)", ms);
+        d->ms = ms;
     }
     d->S = S; d->ax = ax; d->ay = ay; d->sx = S * ax; d->sy = S * ay;
     d->s = *s;
@@ -737,14 +795,19 @@ static void d12_present(nr_vbackend *b, const nr_vpresent *p)
         int ow = (p->display->width > 0 ? p->display->width : 320) * d->S, oh = (p->display->height > 0 ? p->display->height : 240) * d->S;
         if (p->display->enabled && t_make(d, &d->internal, ow, oh, RTV_INTERNAL, SRV_INTERNAL)) {
             if (!d->recording) begin(d);
-            barrier(d, &d->vram, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            if (d->ms > 1) {
+                /* MSAA: the displayed area resolved into the read copy, read from there */
+                int x0 = p->display->disp_x, y0 = p->display->disp_y;
+                int x1 = x0 + (p->display->width > 0 ? p->display->width : 320), y1 = y0 + (p->display->height > 0 ? p->display->height : 240);
+                op_refresh(d, x0, y0, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
+            } else barrier(d, &d->vram, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             barrier(d, &d->internal, D3D12_RESOURCE_STATE_RENDER_TARGET);
             tint.rtv = RTV_INTERNAL; tint.w = ow; tint.h = oh;
             d->cbd.resolve[0] = (float)(p->display->disp_x * (u32)d->sx);
             d->cbd.resolve[1] = (float)(p->display->disp_y * (u32)d->sy);
             d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
             set_target(d, RTV_INTERNAL, ow, oh);
-            quad(d, PSO_RESOLVE, SRV_VRAM, 0, 0, ow, oh, 0, 0, &tint);
+            quad(d, PSO_RESOLVE, d->ms > 1 ? SRV_VREAD : SRV_VRAM, 0, 0, ow, oh, 0, 0, &tint);
             barrier(d, &d->internal, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             barrier(d, &d->vram, D3D12_RESOURCE_STATE_RENDER_TARGET);
             src = SRV_INTERNAL; sw = ow; sh = oh;
@@ -762,6 +825,20 @@ static void d12_present(nr_vbackend *b, const nr_vpresent *p)
     }
     fx.fsr1 = fx.cas = false;
     scaling = (int)d->s.scaling;
+    /* FXAA at the internal resolution, before everything else (t_make may
+     * submit the list when it replaces a texture) */
+    if (src >= 0 && d->s.fxaa && t_make(d, &d->aa, sw, sh, RTV_AA, SRV_AA)) {
+        target_info tg;
+        if (!d->recording) begin(d);
+        tg.rtv = RTV_AA; tg.w = sw; tg.h = sh;
+        barrier(d, &d->aa, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)sw; d->cbd.psize[3] = (float)sh;
+        d->cbd.pmisc[2] = 0; d->cbd.pmisc[3] = 0;
+        set_target(d, tg.rtv, sw, sh);
+        quad(d, PSO_FXAA, src, 0, 0, sw, sh, 0, 0, &tg);
+        barrier(d, &d->aa, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        src = SRV_AA;
+    }
     if (src >= 0) {
         int native_h = p->native_h > 0 ? p->native_h : sh;
         bool effects = d->s.post_fx != GFX_FX_OFF;
@@ -893,7 +970,7 @@ static void d12_shutdown(nr_vbackend *b)
     if (!d) return;
     if (d->queue && d->fence) { submit(d); wait_idle(d); }
     t_free(&d->vram); t_free(&d->vread); t_free(&d->internal); t_free(&d->upload); t_free(&d->picture); t_free(&d->overlay);
-    t_free(&d->ffx_a); t_free(&d->ffx_b); t_free(&d->atlas);
+    t_free(&d->ffx_a); t_free(&d->ffx_b); t_free(&d->aa); t_free(&d->atlas);
     nr_d3d_blob_release(d->vs_blob);
 #define REL(x, T) if (x) T##_Release(x)
     for (i = 0; i < PSO_COUNT; i++) REL(d->pso[i], ID3D12PipelineState);
@@ -901,6 +978,7 @@ static void d12_shutdown(nr_vbackend *b)
     if (d->ring && d->ring_map) ID3D12Resource_Unmap(d->ring, 0, NULL);
     REL(d->ring, ID3D12Resource); REL(d->readback, ID3D12Resource);
     REL(d->rs, ID3D12RootSignature); REL(d->srv_heap, ID3D12DescriptorHeap); REL(d->rtv_heap, ID3D12DescriptorHeap);
+    REL(d->cl1, ID3D12GraphicsCommandList1);
     REL(d->cl, ID3D12GraphicsCommandList); REL(d->alloc, ID3D12CommandAllocator); REL(d->fence, ID3D12Fence);
     REL(d->sc, IDXGISwapChain3); REL(d->queue, ID3D12CommandQueue); REL(d->dev, ID3D12Device);
 #undef REL

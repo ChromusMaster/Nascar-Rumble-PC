@@ -77,7 +77,8 @@ static void usage(void)
         "  --tonemap M           off | reinhard | aces | filmic\n"
         "  --pgxp                sub-pixel vertices + perspective-correct textures\n"
         "  --widescreen          16:9 picture (narrows the projection the game computes)\n"
-        "  --msaa N              multisampling 1, 2, 4, 8 (prepared: no renderer uses it yet)\n"
+        "  --msaa N              multisampling 1, 2, 4, 8 (GPU renderers)\n"
+        "  --fxaa                FXAA on the picture (every renderer)\n"
         "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (prepared)\n"
         "  --cas S               AMD CAS sharpening 0..1 (0 = off)\n"
         "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (prepared: no renderer runs them yet)\n"
@@ -169,6 +170,7 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     else if (strcmp(key, "pgxp") == 0) s->pgxp = parse_bool(v);
     else if (strcmp(key, "widescreen") == 0) s->widescreen = parse_bool(v);
     else if (strcmp(key, "msaa") == 0) { int n = atoi(v); s->msaa = (n == 2 || n == 4 || n == 8) ? n : 1; }
+    else if (strcmp(key, "fxaa") == 0) s->fxaa = parse_bool(v);
     else if (strcmp(key, "anisotropy") == 0) { int n = atoi(v); s->anisotropy = (n == 2 || n == 4 || n == 8 || n == 16) ? n : 1; }
     else if (strcmp(key, "cas") == 0) s->cas = parse_bool(v);
     else if (strcmp(key, "cas_sharpness") == 0) s->cas_sharpness = nr_cas_clamp_sharpness((float)atof(v));
@@ -202,7 +204,7 @@ static void apply_config(nr_options *o, const nr_config *c)
     static const char *const gfx_keys[] = { "internal_resolution", "antialiasing", "true_color", "dithering", "texture_filter",
                                             "scaling", "aspect", "post_fx", "post_fx_strength", "tonemap", "brightness",
                                             "contrast", "saturation", "gamma", "vsync", "pgxp", "widescreen",
-                                            "msaa", "anisotropy", "cas", "cas_sharpness", "upscaler", "upscale_mode", "dlss_model", "frame_gen", "fsr1_sharpness" };
+                                            "msaa", "fxaa", "anisotropy", "cas", "cas_sharpness", "upscaler", "upscale_mode", "dlss_model", "frame_gen", "fsr1_sharpness" };
     size_t k;
     if ((v = nr_config_get(c, "game.disc", NULL))) nr_strlcpy(o->cfg_disc, v, sizeof(o->cfg_disc));
     if ((v = nr_config_get(c, "game.disc_image", NULL))) nr_strlcpy(o->cfg_disc_image, v, sizeof(o->cfg_disc_image));
@@ -350,6 +352,7 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--widescreen") == 0) { o->gfx.widescreen = true; o->gfx.aspect = GFX_AR_16_9; }
         else if (strcmp(s, "--fsr-sharpness") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "fsr1_sharpness", v); }
         else if (strcmp(s, "--msaa") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "msaa", v); }
+        else if (strcmp(s, "--fxaa") == 0) o->gfx.fxaa = true;
         else if (strcmp(s, "--anisotropy") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "anisotropy", v); }
         else if (strcmp(s, "--cas") == 0) {
             char *v = NEXT();

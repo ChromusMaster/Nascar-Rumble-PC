@@ -44,16 +44,56 @@ static void test_rays(void)
     static const u32 t[14][3] = {
         { 0, 1, 2 }, { 0, 2, 3 }, { 4, 6, 5 }, { 4, 7, 6 }, { 0, 4, 5 }, { 0, 5, 1 }, { 3, 2, 6 }, { 3, 6, 7 },
         { 0, 3, 7 }, { 0, 7, 4 }, { 1, 5, 6 }, { 1, 6, 2 }, { 8, 9, 10 }, { 8, 10, 11 } };
-    nr_rtscene *s = nr_rt_build(v, 12, t, 14);
+    nr_rtscene *s = nr_rt_build(v, 12, t, 14, NULL);
     float o[3] = { 0, 0, 0 }, up[3] = { 0, 1, 0 }, px[3] = { 1, 0, 0 }, th, n[3];
     /* segments a -> a + ab and c -> c + cd (directions, not end points) */
     float a[3] = { 0, 0, 0 }, ab[3] = { 4, 0, 0 }, c[3] = { 0, 3, 0 }, cd[3] = { 4, 0, 0 };
     CHECK(s && nr_rt_triangles(s) == 14);
-    CHECK(nr_rt_closest(s, o, up, 0.01f, 100, &th, n) && NEAR(th, 5, 1e-3) && NEAR(n[1], -1, 1e-3));
-    CHECK(nr_rt_closest(s, o, px, 0.01f, 100, &th, n) && NEAR(th, 3, 1e-3));
+    CHECK(nr_rt_closest(s, o, up, 0.01f, 100, &th, n, NULL) && NEAR(th, 5, 1e-3) && NEAR(n[1], -1, 1e-3));
+    CHECK(nr_rt_closest(s, o, px, 0.01f, 100, &th, n, NULL) && NEAR(th, 3, 1e-3));
     CHECK(nr_rt_occluded(s, a, ab, 0.001f, 0.999f));               /* through the wall */
     CHECK(!nr_rt_occluded(s, c, cd, 0.001f, 0.999f));              /* above it */
     nr_rt_free(s);
+    {
+        /* the material of the triangle hit follows the BVH's reordering */
+        u8 mat[14], got = 0;
+        int k;
+        for (k = 0; k < 14; k++) mat[k] = (u8)(k < 12 ? NR_MAT_HARD : NR_MAT_VEGETATION);   /* the wall is green */
+        s = nr_rt_build(v, 12, t, 14, mat);
+        CHECK(nr_rt_closest(s, o, px, 0.01f, 100, &th, n, &got) && got == NR_MAT_VEGETATION);
+        CHECK(nr_rt_closest(s, o, up, 0.01f, 100, &th, n, &got) && got == NR_MAT_HARD);
+        nr_rt_free(s);
+    }
+}
+
+/* materials from texture colours, and the TTEX records */
+static void test_materials(void)
+{
+    u8 res[8 + 24], rgb[3];
+    nr_track_tex t[2];
+    nr_image page;
+    u32 x, y;
+    CHECK(nr_spatial_material(60, 60, 64) == NR_MAT_HARD);         /* asphalt */
+    CHECK(nr_spatial_material(20, 30, 10) == NR_MAT_HARD);         /* dark */
+    CHECK(nr_spatial_material(60, 110, 40) == NR_MAT_VEGETATION);  /* grass */
+    CHECK(nr_spatial_material(140, 100, 60) == NR_MAT_SOIL);       /* earth */
+    CHECK(nr_spatial_material(40, 80, 160) == NR_MAT_WATER);
+    CHECK(nr_spatial_absorption[NR_MAT_VEGETATION][1] > nr_spatial_absorption[NR_MAT_HARD][1]);
+    memset(res, 0, sizeof(res));
+    res[0] = 'X'; res[1] = 'E'; res[2] = 'T'; res[3] = 'T';          /* "TTEX" reversed */
+    nr_wr32(res + 4, sizeof(res));
+    res[8] = 10; res[9] = 20; res[10] = 13; res[11] = 20; res[12] = 13; res[13] = 21; res[14] = 10; res[15] = 21;
+    nr_wr32(res + 16, 0x80005);
+    res[20] = 1; nr_wr32(res + 28, 2);
+    CHECK(nr_ctrk_textures(res, sizeof(res), NULL, 0) == 2);
+    CHECK(nr_ctrk_textures(res, sizeof(res), t, 2) == 2 && t[0].uv[2][0] == 13 && t[0].uv[3][1] == 21 && (t[0].page & 0xFF) == 5 && t[1].page == 2);
+    page.w = page.h = 256;
+    page.rgba = (u32 *)calloc(256 * 256, 4);
+    if (!page.rgba) { CHECK(!"memory"); return; }
+    for (y = 20; y <= 21; y++)
+        for (x = 10; x <= 13; x++) page.rgba[y * 256 + x] = x == 13 ? 0 : 0xFF000000u | (40u << 16) | (110u << 8) | 60u;
+    CHECK(nr_track_tex_color(&page, &t[0], rgb) && rgb[0] == 60 && rgb[1] == 110 && rgb[2] == 40);   /* transparent column ignored */
+    free(page.rgba);
 }
 
 /* one synthetic TSEG: origin (100, 200, 300), 4 vertices, one quad and one triangle */
@@ -158,6 +198,7 @@ int main(void)
 {
     test_panning();
     test_rays();
+    test_materials();
     test_mesh();
     test_opts();
     test_chain();

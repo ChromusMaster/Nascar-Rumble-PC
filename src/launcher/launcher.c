@@ -16,6 +16,7 @@
 #include "../render/postfx.h"
 #include "../render/upscale.h"
 #include "../audio/spatial.h"
+#include "../audio/steamaudio.h"
 #include "../render/fsr1.h"
 #include "../render/cas.h"
 #include "../platform/sysinfo.h"
@@ -530,6 +531,24 @@ static void tab_general(launcher *L)
 
 static void upscaler_rows(launcher *L);
 
+/* The launcher offers only what this build can run: options whose renderer
+ * code is not written yet (MSAA, anisotropic filtering, temporal upscalers)
+ * or whose library is not in this build (AMD FSR 1.0 / CAS, Steam Audio)
+ * stay hidden and off. NRLAUNCHER_SHOW_PREPARED=1 shows them (development). */
+static bool show_prepared(void)
+{
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("NRLAUNCHER_SHOW_PREPARED"); v = e && e[0] == '1'; }
+    return v == 1;
+}
+
+static bool any_upscaler_available(void)
+{
+    int i;
+    for (i = 1; i < GFX_UPSCALER_COUNT; i++) if (nr_upscaler_backend_available((nr_gfx_upscaler)i)) return true;
+    return false;
+}
+
 static void tab_graphics(launcher *L)
 {
     nr_options *o = &L->st.o;
@@ -582,7 +601,9 @@ static void tab_graphics(launcher *L)
         for (i = 0; i < naa; i++) if (aa[i] <= g->antialias) c = i;
         g->antialias = aa[combo_row(L, COL1, 3, T(S_AA), T(S_H_AA), items, naa, c)];
     }
-    {
+    next_row = 4;
+    if (!nr_gfx_msaa_backend_available() && !show_prepared()) g->msaa = 1;
+    else {
         /* MSAA next to SSAA (they combine); GPU renderers only. Not drawn yet. */
         static char help[640];
         static const int ms[4] = { 1, 2, 4, 8 };
@@ -594,13 +615,15 @@ static void tab_graphics(launcher *L)
         c = 0;
         for (i = 0; i < n; i++) if (ms[i] <= g->msaa) c = i;
         g->msaa = ms[combo_row(L, COL1, 4, T(S_MSAA), help, items, n, c)];
+        next_row = 5;
     }
     {
         const char *items[2];
         items[0] = T(S_COLOR_15); items[1] = T(S_COLOR_24);
-        g->true_color = combo_row(L, COL1, 5, T(S_COLOR), T(S_H_COLOR), items, 2, g->true_color ? 1 : 0) == 1;
+        g->true_color = combo_row(L, COL1, next_row, T(S_COLOR), T(S_H_COLOR), items, 2, g->true_color ? 1 : 0) == 1;
     }
-    g->dithering = toggle_row(L, COL1, 6, T(S_DITHER), T(S_H_DITHER), g->dithering);
+    g->dithering = toggle_row(L, COL1, next_row + 1, T(S_DITHER), T(S_H_DITHER), g->dithering);
+    next_row += 2;
     {
         const char *items[3];
         items[0] = T(S_FILTER_NEAREST); items[1] = T(S_FILTER_3D); items[2] = T(S_FILTER_ALL);
@@ -612,7 +635,7 @@ static void tab_graphics(launcher *L)
          * fallback (FSR does not apply, or the build does not include it) */
         static char help[768];
         const char *items[5];
-        bool fsr_ok = nr_fsr1_renderer_ok(o->renderer);
+        bool fsr_ok = nr_fsr1_renderer_ok(o->renderer) && (nr_fsr1_backend_available() || show_prepared());
         int n = 4, cur;
         items[0] = T(S_SCALE_INTEGER); items[1] = T(S_SCALE_NEAREST); items[2] = T(S_SCALE_BILINEAR); items[3] = T(S_SCALE_SHARP);
         if (fsr_ok) items[n++] = "AMD FSR 1.0";
@@ -626,8 +649,14 @@ static void tab_graphics(launcher *L)
     }
     {
         const char *items[3];
+        nr_gfx_aspect before;
         items[0] = "4:3"; items[1] = T(S_ASPECT_STRETCH); items[2] = "16:9";
+        /* widescreen needs 16:9: show what the engine will use, and choosing
+         * another proportion turns widescreen off */
+        if (g->widescreen) g->aspect = GFX_AR_16_9;
+        before = g->aspect;
         g->aspect = (nr_gfx_aspect)combo_row(L, COL2, 2, T(S_ASPECT), T(S_H_ASPECT), items, 3, (int)g->aspect);
+        if (g->aspect != before && g->aspect != GFX_AR_16_9) g->widescreen = false;
     }
     g->pgxp = toggle_row(L, COL2, 3, T(S_PGXP), T(S_H_PGXP), g->pgxp);
     {
@@ -635,11 +664,12 @@ static void tab_graphics(launcher *L)
         if (w && !g->widescreen) g->aspect = GFX_AR_16_9;
         g->widescreen = w;
     }
-    upscaler_rows(L);
+    if (any_upscaler_available() || show_prepared()) upscaler_rows(L);
+    else { g->upscaler = GFX_UPSCALER_OFF; g->frame_gen = GFX_FG_OFF; }
     {
         /* anisotropic filtering: GPU renderers, 3D textures with bilinear filtering */
         int amax = nr_gfx_aniso_max(o->renderer);
-        next_row = 7;
+        if (!nr_gfx_aniso_backend_available() && !show_prepared()) { g->anisotropy = 1; amax = 1; }
         if (amax > 1 && g->texture_filter >= 1) {
             static char help[640];
             static const int an[5] = { 1, 2, 4, 8, 16 };
@@ -648,8 +678,8 @@ static void tab_graphics(launcher *L)
             c = 0;
             for (i = 0; i < 5; i++) if (an[i] <= g->anisotropy) c = i;
             snprintf(help, sizeof(help), "%s %s", T(S_H_ANISO), nr_gfx_aniso_backend_available() ? "" : T(S_UP_NOT_ACTIVE));
-            g->anisotropy = an[combo_row(L, COL1, 7, T(S_ANISO), help, items, 5, c)];
-            next_row = 8;
+            g->anisotropy = an[combo_row(L, COL1, next_row, T(S_ANISO), help, items, 5, c)];
+            next_row++;
         }
     }
     if (g->fsr1) {
@@ -804,7 +834,8 @@ static void tab_effects(launcher *L)
         lui_help(&L->u, T(S_H_ADJUST));
         g->gamma = lui_slider(&L->u, ctrl(L, COL1, 6), g->gamma, 0.5f, 2.0f, 0.05f, t);
     }
-    if (nr_cas_renderer_ok(L->st.o.renderer)) {
+    if (!nr_cas_backend_available() && !show_prepared()) g->cas = false;
+    else if (nr_cas_renderer_ok(L->st.o.renderer)) {
         /* AMD CAS: GPU renderers; after the post-processing effect */
         static char help[768];
         snprintf(help, sizeof(help), "%s %s %s", T(S_H_CAS), g->fsr1 ? T(S_CAS_FSR) : "", nr_cas_backend_available() ? "" : T(S_CAS_NOT_IN_BUILD));
@@ -841,6 +872,7 @@ static void tab_effects(launcher *L)
 static void tab_audio(launcher *L)
 {
     nr_audio_opts *a = &L->st.o.audio;
+    int r;
     {
         const char *items[3];
         items[0] = T(S_OFF); items[1] = T(S_AUD_SPEAKERS); items[2] = T(S_AUD_HEADPHONES);
@@ -851,30 +883,32 @@ static void tab_audio(launcher *L)
         items[0] = T(S_OFF); items[1] = T(S_AUD_OCCLUSION); items[2] = T(S_AUD_RT_FULL);
         a->raytrace = combo_row(L, COL1, 1, T(S_AUD_RT), T(S_H_AUD_RT), items, 3, a->raytrace);
     }
-    {
+    r = 2;
+    if (!nr_steam_available() && !show_prepared()) a->engine = NR_AUDIO_ENGINE_OWN;
+    else {
         const char *items[2];
         items[0] = "NR Engine"; items[1] = "Steam Audio";
-        a->engine = combo_row(L, COL1, 2, T(S_AUD_ENGINE), T(S_H_AUD_ENGINE), items, 2, a->engine);
+        a->engine = combo_row(L, COL1, r++, T(S_AUD_ENGINE), T(S_H_AUD_ENGINE), items, 2, a->engine);
     }
     {
         static const int rates[3] = { 44100, 48000, 96000 };
         const char *items[3];
         int c = a->rate == 96000 ? 2 : a->rate == 48000 ? 1 : 0;
         items[0] = "44.1 kHz"; items[1] = "48 kHz"; items[2] = "96 kHz";
-        a->rate = rates[combo_row(L, COL1, 3, T(S_AUD_RATE), T(S_H_AUD_RATE), items, 3, c)];
+        a->rate = rates[combo_row(L, COL1, r++, T(S_AUD_RATE), T(S_H_AUD_RATE), items, 3, c)];
     }
     {
         static const int chans[3] = { 2, 6, 8 };
         const char *items[3];
         int c = a->channels == 8 ? 2 : a->channels == 6 ? 1 : 0;
         items[0] = T(S_AUD_STEREO); items[1] = "5.1"; items[2] = "7.1";
-        a->channels = chans[combo_row(L, COL1, 4, T(S_AUD_CHANNELS), T(S_H_AUD_CHANNELS), items, 3, c)];
+        a->channels = chans[combo_row(L, COL1, r++, T(S_AUD_CHANNELS), T(S_H_AUD_CHANNELS), items, 3, c)];
     }
-    a->upmix = toggle_row(L, COL1, 5, T(S_AUD_UPMIX), T(S_H_AUD_UPMIX), a->upmix);
+    a->upmix = toggle_row(L, COL1, r++, T(S_AUD_UPMIX), T(S_H_AUD_UPMIX), a->upmix);
     {
         const char *items[2];
         items[0] = T(S_AUD_GAUSS); items[1] = T(S_AUD_CUBIC);
-        a->interp = combo_row(L, COL1, 6, T(S_AUD_INTERP), T(S_H_AUD_INTERP), items, 2, a->interp);
+        a->interp = combo_row(L, COL1, r, T(S_AUD_INTERP), T(S_H_AUD_INTERP), items, 2, a->interp);
     }
     {
         char t[16];

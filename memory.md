@@ -160,7 +160,12 @@ seems to need one, stop and ask the user.
   audio thread change): the same picture (63 members, headers and linker
   members readable, a second build links). Since 2026-12-22 the
   development PC's antivirus no longer scans the repository's folder (the
-  user's decision): a new occurrence rules the antivirus out.
+  user's decision): a new occurrence rules the antivirus out. Fifth
+  occurrence (2026-12-23, both MSVC trees, with the folder excluded): the
+  antivirus is ruled out; a second build links and CTest passes (9/9 in
+  both). The parallel-build race is the remaining explanation. Sixth
+  (2026-12-23, both trees, 4–5 programs each): same; the second build
+  links and CTest passes.
 - **Prepared, not active features:** DLSS, FSR 2/3/4, MSAA and anisotropic
   filtering have settings, GPU detection (`src/render/gpucaps.c`) and
   launcher rows, but no renderer runs them; their SDKs stay outside the
@@ -278,3 +283,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-22 — Claude (claude-features) — 3D audio with ray tracing (own engine and optional Steam Audio), launcher Audio tab, RAM map of cars/cameras/sound, TSEG track mesh decoded.
 - 2026-12-22 — Claude (claude-features) — documents refreshed; claude-features merged into main; Claude's next branch is claude-features-v2.
 - 2026-12-22 — Claude (claude-features-v2) — README section on why a MIPS interpreter remains; working fact against recompiling the executable in the repository.
+- 2026-12-23 — Claude (claude-features-v2) — widescreen fixes from the user's video, test build that hides unfinished features, `--verify-natives` with the trials fixed, SPU reverb FIR, mask bit on the GPU renderers, DMA CPU halt tried and reverted, P1 race position, TTEX texture regions and audio materials, launcher captures (Advanced tab left out: machine data).

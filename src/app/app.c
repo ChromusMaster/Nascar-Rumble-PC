@@ -226,6 +226,13 @@ static void apply_config(nr_options *o, const nr_config *c)
         snprintf(key, sizeof(key), "video.%s", gfx_keys[k]);
         if ((v = nr_config_get(c, key, NULL))) nr_gfx_parse(&o->gfx, gfx_keys[k], v);
     }
+    /* the widescreen 3D is drawn for 16:9: a 4:3 or stretched picture would
+     * squeeze it (and show the edges of the wider view). The window and the
+     * renderer are set up from these options, so it is decided here. */
+    if (o->gfx.widescreen && o->gfx.aspect != GFX_AR_16_9) {
+        NR_WARN("config", "video.widescreen = 1 needs video.aspect = 16:9: the picture is shown at 16:9");
+        o->gfx.aspect = GFX_AR_16_9;
+    }
     o->threads = nr_config_get_int(c, "engine.threads", o->threads);
     if ((v = nr_config_get(c, "memcard.slot1", NULL))) nr_strlcpy(o->memcard_path[0], v, sizeof(o->memcard_path[0]));
     if ((v = nr_config_get(c, "memcard.slot2", NULL))) nr_strlcpy(o->memcard_path[1], v, sizeof(o->memcard_path[1]));

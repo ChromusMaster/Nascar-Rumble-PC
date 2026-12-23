@@ -22,6 +22,7 @@ Confidence: **[V]** checked here as described; **[H]** not checked.
 | car `+0xCC` | `u16` | speed shown by the speedometer, in mph | [V] |
 | `801A2E00` | `u8` | laps completed by player 1: 0 on the first lap | [V] |
 | `801A2E00 + 0x1404` | `u8` | the same for player 2 (one block per human player, not per car) | [H] |
+| `801A41F6` | `u8` | race position of player 1 minus 1 in a **single-player** race (`2` while the screen shows `3/6`) | [V] |
 | `800AA700` | 32 × 12 bytes | car roster (also in the executable): name pointer, car number (`u16`), model, rating, class; `nrtool cars` lists it | [V] |
 
 ### Race objects (cars) [V]
@@ -82,8 +83,27 @@ always matches the voice, and for all 217 placed voices with a clear pan the
 side of the game's left/right volumes matches the side of the emitter seen
 from the camera. The 3D audio (`docs/AUDIO.md`) uses these addresses.
 
-Not found: the lap counters of the computer's cars and the race position
-(`4/6` on the screen); neither is stored in the car record.
+The race position of player 1 in a single-player race is the byte at
+`801A41F6` plus 1 (found on 2026-12-23): over 42 snapshots of the scripted
+one-lap race (every 200 frames from 5,000 to 13,200) it followed the screen
+exactly (`3/6`, `3/6`, `5/6`, `5/6`, then `6/6`), and it held 5 for the
+whole 4-lap scripted race, where the screen shows `6/6` from frame 6,000 to
+17,000; it is the only byte of the 2 MB that does so. The telemetry shows
+it (`pos 4` at frame 5,600 of the race test, where the screen shows `4/6`;
+the race test checks it). In a two-player race
+it does **not** follow the screen (1, 2, 3 while player 1 shows `5/6`), and
+`801A2E00 + 0x1404` there holds pointers, not player 2's block: the
+two-player layout is different.
+
+Not found: the race position of player 2 and of the computer's cars, and
+the computer's lap counters. Searched on 2026-12-23 in 58 snapshots of the
+4-lap race (every 200 frames, 5,600 to 17,000): no group of 6 bytes, at
+any stride up to 0x400 bytes (and 0x1404), is an ordering of 0..5 or 1..6
+in every snapshot; no group of 6 pointers (stride up to 0x100 bytes) to
+the six car records is; no group of 5 or 6 bytes at a stride up to 0x2000
+behaves like lap counters (same start, never decreasing, at least three
+going up at different times). The game may keep the computer's progress as
+a distance along the track and work out positions when it draws them.
 
 How they were checked (2026-12-22, scripted single race, frames 5,590 to
 16,000):

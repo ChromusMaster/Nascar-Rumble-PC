@@ -201,9 +201,16 @@ differ (please report with the log file).
 
 Known limitations of the enhanced renderers:
 
-- the mask bit ("do not draw over marked pixels") is not honoured by the GPU
-  renderers (the software renderer honours it). The game was not seen using
-  it, but it was not proven that it never does;
+- the mask bit ("do not draw over marked pixels", GP0 `E6h`) is honoured by
+  every renderer since 2026-12-23: the GPU renderers keep it in the alpha of
+  the target and test it in the primitive and copy shaders against the read
+  copy, refreshed before a primitive that tests it overlaps what was drawn
+  since. The game never turns it on (no `E6h` with a bit set over a whole
+  session and a two-player race); to test it, `NR_TEST_MASK=1` turns both
+  settings on for everything drawn. At 1× each GPU renderer (OpenGL,
+  Direct3D 9/10/11/12, in a window) gave the same pixels as the software one
+  at 7 frames of the scripted race, with and without it. At higher internal
+  resolutions a pixel's mask is that of its own sample;
 - 24-bit with dithering off gives smoother gradients than the console — that
   is the intended enhancement, but it is not the original picture;
 - PGXP: a polygon none of whose vertices comes from the projection (2D) is
@@ -275,10 +282,20 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   (a tree, a particle, an item) keeps its place (the projection already
   moved it) and is narrowed around its own centre.
 - **Menus**. A frame with fewer than 16 projected polygons whose 2D covers
-  at least half the screen (menus, loading screens, movies) is shown at 4:3
-  with bars at the sides, and the GTE is not narrowed meanwhile, so 2D that
-  the game places with the GTE stays in place. A frame with neither (the
-  same frame shown twice by a 30 fps game) keeps the last choice.
+  90 % of the screen (menus, loading screens, movies; measured on a 40×30
+  grid, so overlapping pieces count once), or half of it after a second
+  without 3D, is shown at 4:3 with bars at the sides, and the GTE is not
+  narrowed meanwhile, so 2D that the game places with the GTE stays in
+  place. A frame with neither (the same frame shown twice by a 30 fps game,
+  or a panel drawn over the 3D in a vblank of its own, like the race
+  results, where the 3D and the panel take turns) keeps the last choice.
+  Fixed on 2026-12-22: the race results panel switched between 16:9 and
+  4:3 every other vblank (the panel's pieces overlap and counted 112 % of
+  the screen while covering under half of it).
+- **Proportion**. Widescreen needs a 16:9 picture: with `video.widescreen =
+  1` the engine shows 16:9 whatever `video.aspect` says (a 4:3 picture
+  squeezed the wider view) and opens a 16:9 window; in the launcher,
+  choosing 4:3 or Stretch turns widescreen off.
 - **Edges**. The game also tests points in camera space against its own
   4:3 view, which the GTE narrowing does not touch, so terrain and objects
   at the left and right edges were dropped (holes showing the sky). The
@@ -314,6 +331,18 @@ and is cheaper than SSAA; the two combine. It is offered on the GPU renderers
 (OpenGL, Direct3D 9/10/11/12) up to 8x; the renderer will clamp it to what the
 device reports. The remaining work is multisampled render targets in the
 render-list replay, resolved before the game's VRAM copies and reads.
+
+### What the launcher shows
+
+The launcher offers only what the running build can do. MSAA, anisotropic
+filtering and the temporal upscalers (DLSS, FSR 2/3/4, frame generation) have
+no renderer code yet, so their rows are hidden and the settings are kept
+off; AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and the
+Steam Audio engine only when its library is next to the programs. The rows
+come back by themselves once the code exists. Developers can show every row
+with the environment variable `NRLAUNCHER_SHOW_PREPARED=1`. The settings in
+`nrengine.ini` and on the command line are unchanged (and ignored by the
+renderers where there is no code).
 
 ## Anisotropic filtering (prepared, not active yet)
 

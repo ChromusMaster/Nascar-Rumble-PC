@@ -111,6 +111,41 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   only hands each frame's samples and scene over. The scripted race takes
   21.7–22.2 s instead of 24.2 s (Release), no longer than with the console's
   audio; the own engine's output is identical byte for byte.
+- `--verify-natives` no longer stalls with the native trials (seen from a
+  snapshot of the race: the CD-ROM read past the end of the disc and the
+  game stopped). The native now runs first; the machine (RAM, scratchpad,
+  CPU, devices, kernel state, clock) goes back and the original runs to the
+  point where the native stopped, so routines that start or resume inside a
+  function are verified too; a cycle budget lets the original run as usual
+  when it does not get there; routines that wait on interrupts or devices
+  are not verified. 600 frames of the race from that snapshot: 896,337
+  checks, 0 mismatches (`docs/NATIVE.md`).
+- The SPU reverb runs between the 39-tap FIR filters of the console
+  (deviation D5 removed). The game uses its reverb outside the race (in the
+  one-lap session from 111.9 s to 148.4 s).
+- 3D audio: every triangle of the track mesh has a material (hard, soil,
+  vegetation, water) taken from the colour of its texture region (`TTEX`,
+  now decoded); echoes keep what the surface does not absorb and the reverb
+  time follows the surfaces around (own engine and Steam Audio). 8-bit
+  texture pages with a 4-bit smallest level decode now (one page of each
+  Gold Rush track failed). `TCOL` is a colour table, not collision.
+- RAM map: race position of player 1 in a single-player race
+  (`801A41F6`).
+- The GPU renderers honour the mask bit (GP0 `E6h`): set and check, in
+  primitives and VRAM copies. `NR_TEST_MASK=1` turns it on for everything
+  drawn; at 1× OpenGL and Direct3D 9/10/11/12 gave the same pixels as the
+  software renderer at 7 frames, with and without it.
+- Widescreen fixes from the user's test video (Direct3D 12, race results):
+  the results panel no longer switches between 16:9 and 4:3 every other
+  vblank (a vblank without 3D is a 2D screen only when its 2D covers 90 % of
+  the screen, measured once per pixel area, or half of it after a second
+  without 3D); widescreen always shows 16:9, opens a 16:9 window, and the
+  launcher turns it off when 4:3 or Stretch is chosen. Debug log lines for
+  each 3D/2D switch and for the camera lens of the widened view test.
+- The launcher offers only what the build can run: MSAA, anisotropic
+  filtering and the temporal upscalers (no renderer code yet) are hidden and
+  kept off; AMD FSR 1.0 / CAS and the Steam Audio engine appear only when the
+  build has them (`NRLAUNCHER_SHOW_PREPARED=1` shows everything).
 - Diagnostics: `--gte-log` (every perspective transform of a frame),
   `--voice-log` (sounding SPU voices), `--ram-at` also writes the
   scratchpad; `--watch-pc` prints more registers.

@@ -94,6 +94,7 @@ static void fill_common(nr_gvtx *o, const nr_rcmd *c, const nr_gfx_settings *s, 
     if (sprite) fl |= GV_SPRITE;
     if ((c->flags & RF_TEXTURED) && (s->texture_filter >= 2 || (s->texture_filter == 1 && !sprite))) fl |= GV_FILTER;
     if (c->flags & RF_SET_MASK) fl |= GV_SETMASK;
+    if (c->flags & RF_CHECK_MASK) fl |= GV_CHECKMASK;
     o->tpx = c->tp_x; o->tpy = c->tp_y; o->clx = c->clut_x; o->cly = c->clut_y;
     o->mode = c->tp_mode;
     o->flags = (float)fl;
@@ -245,8 +246,11 @@ void nr_gpu_replay(nr_gpu_replay_state *st, const nr_rlist *l, const nr_gfx_sett
                     (c->tp_mode < 2 && hits(st, c->clut_x, c->clut_y, c->clut_x + (c->tp_mode ? 256 : 16), c->clut_y + 1)))
                     refresh(st, ops);
             }
-            emit_prim(st, c, s, sx, sy, ops);
             prim_bounds(c, &x0, &y0, &x1, &y1);
+            /* the mask bit check reads the destination from the read copy,
+             * earlier primitives of the batch included */
+            if ((c->flags & RF_CHECK_MASK) && x0 < x1 && y0 < y1 && hits(st, x0, y0, x1, y1)) refresh(st, ops);
+            emit_prim(st, c, s, sx, sy, ops);
             if (x0 < x1 && y0 < y1) mark(st, x0, y0, x1, y1);
             break;
         }
@@ -271,8 +275,11 @@ void nr_gpu_replay(nr_gpu_replay_state *st, const nr_rlist *l, const nr_gfx_sett
         }
         case R_COPY:
             flush(st, ops);
-            if (hits(st, c->sx, c->sy, c->sx + c->w, c->sy + c->h)) refresh(st, ops);
-            ops->copy(ops->ctx, c->sx, c->sy, c->x, c->y, c->w, c->h);
+            if (hits(st, c->sx, c->sy, c->sx + c->w, c->sy + c->h) ||
+                ((c->flags & RF_CHECK_MASK) && hits(st, c->x, c->y, c->x + c->w, c->y + c->h)))
+                refresh(st, ops);
+            ops->copy(ops->ctx, c->sx, c->sy, c->x, c->y, c->w, c->h,
+                      ((c->flags & RF_SET_MASK) ? GC_SETMASK : 0) | ((c->flags & RF_CHECK_MASK) ? GC_CHECKMASK : 0));
             mark(st, c->x, c->y, c->x + c->w, c->y + c->h);
             break;
         default: break;

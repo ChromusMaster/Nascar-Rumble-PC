@@ -28,6 +28,12 @@ bool nr_gamestate_read(psx *p, int player, nr_gamestate *s)
     s->speed_mph = nr_rd16(r + NR_GS_CAR_SPEED);
     r = psx_ram_ptr(p, NR_GS_LAP_BASE + (u32)player * NR_GS_LAP_STRIDE);
     s->lap = r ? r[0] : 0;
+    /* the position byte follows the screen only when there is no player 2 */
+    if (player == 0) {
+        u32 p2 = 0;
+        r = psx_ram_ptr(p, NR_GS_P1_POSITION);
+        if (r && r[0] < 8 && rd32(p, NR_GS_PLAYER_CARS + 0x40u, &p2) && p2 == 0) s->position = (u8)(r[0] + 1);
+    }
     s->in_race = true;
     return true;
 }
@@ -35,6 +41,7 @@ bool nr_gamestate_read(psx *p, int player, nr_gamestate *s)
 void nr_gamestate_format(const nr_gamestate *s, int player, char *out, size_t n)
 {
     if (!s->in_race) snprintf(out, n, "P%d -", player + 1);
+    else if (s->position) snprintf(out, n, "P%d %3u mph  lap %u  pos %u", player + 1, s->speed_mph, s->lap + 1u, s->position);
     else snprintf(out, n, "P%d %3u mph  lap %u", player + 1, s->speed_mph, s->lap + 1u);
 }
 

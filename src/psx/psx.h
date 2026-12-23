@@ -302,6 +302,7 @@ typedef struct {
     u64 verified_ok, verified_bad;
     u64 orig_cycles, native_cycles; /* totals measured in verify mode */
     bool observe_only;   /* runs before the original (e.g. captures a table) */
+    bool no_verify;      /* waits on devices or interrupts: --verify-natives runs only the original */
     /* Routines may run across the events that psx_native_horizon allows.
      * One that reads device state also stops at the events that change
      * it: one bit per EV_* (PSX_EV_ALL: every event). */
@@ -310,6 +311,7 @@ typedef struct {
      * is always a stall, so interrupts are serviced during it. */
     bool interruptible;
     u64 stepped;         /* declined calls run by the instruction-level models */
+    u32 live_pc[4], live_mask[4]; /* --verify-natives: registers live where it resumes */
 } psx_override;
 #ifdef NR_AUDIT
 bool nr_reject(const char *);
@@ -377,6 +379,11 @@ struct psx {
     bool ovr_verify;      /* compare each native call against the original */
     u32 ovr_resume;       /* optional continuation address for a native batch */
     bool ovr_busy;        /* re-entrancy guard */
+    /* --verify-natives: where the original running nested stops */
+    u32 vstop_pc, vstop_mask;
+    u64 vstop_time;
+    const psx_cpu *vstop_want;
+    bool vstop_regs, vstop_hit;
 
     /* diagnostics */
     u64 instr_count;

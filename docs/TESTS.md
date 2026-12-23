@@ -88,7 +88,11 @@ ceilings in the same change.
 Typical time: about 2 s without data; about 16 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
-`NR_TEST_GEOMETRY=1`. Last result at `21aac88` (2026-12-22): 984 ok
+`NR_TEST_GEOMETRY=1`. Last result on the branch `claude-features-v2`
+(2026-12-23): 986 ok without the disc and 3,139 ok with
+`NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest
+10/10 (GCC Debug and Release with FSR, CAS and Steam Audio) and 9/9 (both
+MSVC trees). Before that, at `21aac88` (2026-12-22): 984 ok
 without the disc and 3,123 ok with `NR_TEST_GEOMETRY=1`, zero failures
 (fewer checks than before because the direct tests of the removed
 `race.c` and `geometry_paths.c` routines went with them). Same counts on
@@ -151,9 +155,10 @@ done locally.
 | Game messages (TTY) | appear in the log as `tty` |
 | Missing features | "Features NOT implemented" summary on exit |
 | Investigate code | `nrtool disasm IMG 800A5440 40`, `--watch-pc`, `--watch-write`, `--trace`, `--dump-hle`, `--profile-pc A,B` |
-| Validate a native routine | `--verify-natives` (report on exit) |
+| Validate a native routine | `--verify-natives` (report on exit); with `--native-trials` from a snapshot: `--save-state-at 5000:FILE` once, then `--load-state FILE --verify-natives --native-trials` (600 frames of the race take about 16 minutes: 896,337 checks, 0 mismatches on 2026-12-23) |
+| Compare the GPU renderers with the software one on the mask bit | `NR_TEST_MASK=1` turns both mask settings on for everything drawn; window captures (`--screenshot-at`) at `video.scale = 1`, `internal_resolution = 1`, `scaling = nearest`, one run per `--renderer` (keep them local) |
 | Isolate the GPU model / natives | `--gpu-instant`, `--no-native` |
 | Compare physics settings | `--save-state-at N:FILE` once, then several `--load-state FILE` runs with different `--overclock` / `--physics-step` and `--screenshot-at` (snapshots hold game memory: keep them local) |
-| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB` and `NRLAUNCHER_LANG` work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
+| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB`, `NRLAUNCHER_LANG` and `NRLAUNCHER_SHOW_PREPARED=1` (rows of features this build cannot run) work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
 | Engine log of a launcher session | `nrengine.log` in the settings folder (the previous one is `nrengine.log.1`) |
 | After a crash | `<program>-crash-<date>.txt` in the settings folder: version, commit, cause, last log lines and where to report |

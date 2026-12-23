@@ -322,6 +322,7 @@ bool psx_state_load(psx *p, const u8 *in, size_t len)
     p->hle = keep.hle; p->disc = keep.disc; p->host = keep.host;
     p->ovr = keep.ovr; p->novr = keep.novr; p->ovr_cap = keep.ovr_cap; p->ovr_bitmap = keep.ovr_bitmap; p->ovr_verify = keep.ovr_verify;
     p->ovr_busy = false;
+    p->vstop_pc = 0; p->vstop_want = NULL;
     p->trace = keep.trace; p->watch_pc = keep.watch_pc; p->watch_write = keep.watch_write; p->pcprof = keep.pcprof;
     p->cycles_per_instr = keep.cycles_per_instr; p->cpu_overclock = keep.cpu_overclock;
     off = 16 + sizeof(psx);

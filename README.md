@@ -70,6 +70,8 @@ and the test suite verifies it.
 <p align="center">
   <img src="docs/images/launcher-general.png" width="49%" alt="Launcher, General tab: disc detected and ready">
   <img src="docs/images/launcher-graphics.png" width="49%" alt="Launcher, Graphics tab: renderer, internal resolution, anti-aliasing">
+  <img src="docs/images/launcher-audio.png" width="49%" alt="Launcher, Audio tab: 3D audio, ray tracing, output rate">
+  <img src="docs/images/launcher-controls.png" width="49%" alt="Launcher, Controls tab: keyboard and controller buttons">
 </p>
 
 The pictures show the project's own launcher; captures of the game are

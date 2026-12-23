@@ -92,6 +92,7 @@ NR_HLSL_COMMON_DECL
 "  uint fl = (uint)i.fl.y;\n"
 "  bool textured = (fl & 1u) != 0, raw = (fl & 2u) != 0, semi = (fl & 4u) != 0, dith = (fl & 8u) != 0;\n"
 "  bool sprite = (fl & 16u) != 0, filt = (fl & 32u) != 0, setm = (fl & 64u) != 0;\n"
+"  if ((fl & 128u) != 0 && t0.Load(int3((int2)floor(i.pos.xy), 0)).a > 0.5) discard;   /* mask bit check */\n"
 "  float3 c; float stp = 0;\n"
 "  if (textured) {\n"
 "    float4 t;\n"
@@ -114,7 +115,10 @@ NR_HLSL_COMMON_DECL
 /* upload: RT pixel <- upload texture at the console pixel under it */
 "float4 ps_upload(PSIn i) : SV_Target { int2 n = (int2)floor(i.pos.xy / g_vram.zw); return t0.Load(int3(n, 0)); }\n"
 /* copy: RT pixel <- read texture, offset in high-resolution pixels */
-"float4 ps_copy(PSIn i) : SV_Target { int2 s = (int2)floor(i.pos.xy) - (int2)g_quad.xy + (int2)g_quad.zw; return t0.Load(int3(s, 0)); }\n"
+/* copy: g_color.x = mask bit check, g_color.y = mask bit set */
+"float4 ps_copy(PSIn i) : SV_Target { int2 d = (int2)floor(i.pos.xy), s = d - (int2)g_quad.xy + (int2)g_quad.zw;\n"
+"  if (g_color.x > 0.5 && t0.Load(int3(d, 0)).a > 0.5) discard;\n"
+"  float4 c = t0.Load(int3(s, 0)); if (g_color.y > 0.5) c.a = 1.0; return c; }\n"
 "float4 ps_fill(PSIn i) : SV_Target { return g_color; }\n"
 /* resolve: box filter of the supersampled display area */
 "float4 ps_resolve(PSIn i) : SV_Target {\n"
@@ -267,6 +271,7 @@ static const char k_hlsl_sm3[] =
 "  float fl = i.fl.y;\n"
 "  bool textured = flag(fl, 1) > 0.5, raw = flag(fl, 2) > 0.5, semi = flag(fl, 4) > 0.5, dith = flag(fl, 8) > 0.5;\n"
 "  bool sprite = flag(fl, 16) > 0.5, filt = flag(fl, 32) > 0.5, setm = flag(fl, 64) > 0.5;\n"
+"  if (flag(fl, 128) > 0.5 && tload(floor(i.vpos)).a > 0.5) discard;   /* mask bit check */\n"
 "  float3 c; float stp = 0;\n"
 "  if (textured) {\n"
 "    float4 t; bool ok;\n"
@@ -287,7 +292,9 @@ static const char k_hlsl_sm3[] =
 "  return float4(saturate(c), (stp > 0.5 || setm) ? 1.0 : 0.0);\n"
 "}\n"
 "float4 ps_upload(PSIn i) : COLOR0 { return tload(floor(i.vpos / g_vram.zw)); }\n"
-"float4 ps_copy(PSIn i) : COLOR0 { return tload(floor(i.vpos) - g_quad.xy + g_quad.zw); }\n"
+"float4 ps_copy(PSIn i) : COLOR0 {\n"
+"  if (g_color.x > 0.5 && tload(floor(i.vpos)).a > 0.5) discard;\n"
+"  float4 c = tload(floor(i.vpos) - g_quad.xy + g_quad.zw); if (g_color.y > 0.5) c.a = 1.0; return c; }\n"
 "float4 ps_fill(PSIn i) : COLOR0 { return g_color; }\n"
 "float4 ps_resolve(PSIn i) : COLOR0 {\n"
 "  float2 o = floor(i.vpos); float3 s = 0;\n"

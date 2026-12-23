@@ -58,7 +58,17 @@ before.
 3. **Track geometry.** When the game reads a `.TRK` file, its mesh (`TSEG`,
    [FORMATS.md](FORMATS.md)) is decoded and a bounding volume hierarchy is
    built for the rays (`src/audio/rtscene.c`): about 30,000 triangles per
-   track.
+   track. Each triangle gets a material from the texture the game puts on it
+   (`TTEX`, [FORMATS.md](FORMATS.md)): the mean colour of its texture
+   region says hard (grey or dark: asphalt, concrete, rock; also red and
+   purple), soil (brown, ochre, sand), vegetation (green) or water (blue),
+   and an earth-coloured face steeper than 45° counts as rock (canyon
+   walls). On Gold Rush 1: 17,500 hard, 6,609 soil, 1,067 vegetation and
+   2,608 water triangles (a light blue surface above the road on the west
+   side is taken as water). This is a guess from colours, not data from the
+   game. Absorption (low, mid, high frequencies): hard 0.02/0.03/0.05, soil
+   0.15/0.30/0.45, vegetation 0.15/0.35/0.60, water 0.01/0.01/0.02,
+   unknown 0.10/0.20/0.30.
 4. **Processing** (`src/audio/spatial.c`, blocks of 512 samples):
    - direction: constant-power panning (stereo), pairwise panning between
      neighbouring speakers (5.1/7.1); on headphones the interaural time
@@ -69,11 +79,13 @@ before.
      share that is blocked lowers the level (down to 30 %) and the top end
      (down to 700 Hz);
    - early reflections: 12 rays leave each source; a hit whose point sees
-     the listener becomes an echo with the path's delay, its direction and a
-     softer top end (up to 4 per voice, faded in and out);
-   - reverb: 16 rays from the listener measure how enclosed it is and the
-     mean free path; Sabine's formula gives the reverb time and level of an
-     8-line feedback delay network.
+     the listener becomes an echo with the path's delay, its direction, a
+     softer top end and the level the surface keeps (1 − its mid-frequency
+     absorption, in energy) (up to 4 per voice, faded in and out);
+   - reverb: 16 rays from the listener measure how enclosed it is, the
+     mean free path and the mean absorption of the surfaces hit; Sabine's
+     formula gives the reverb time and level of an 8-line feedback delay
+     network.
    The rays run on the processor; no graphics card is involved (measured
    cost below).
 5. **Output**: resampled to the device rate; the same resampler follows
@@ -89,7 +101,8 @@ before.
 
 `engine = steam` uses Valve's Steam Audio (Apache-2.0) for the placed
 voices: its HRTF or panning, its occlusion and air absorption on the track
-mesh and, with `raytracing = full`, a listener-centred reflection simulation
+mesh (with the same materials; vegetation also scatters more and lets more
+through) and, with `raytracing = full`, a listener-centred reflection simulation
 convolved with the placed voices (every fourth frame, 2,048 rays, 4
 bounces). The SDK is not part of this repository: build with
 `-DNR_STEAMAUDIO=ON -DNR_STEAMAUDIO_SDK_DIR=<steamaudio folder>`

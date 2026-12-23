@@ -194,7 +194,7 @@ static void op_fill(void *ctx, int x, int y, int w, int h, const float col[4])
     quad_draw(d, d->ps_fill, NULL, x * d->sx, y * d->sy, (x + cw) * d->sx, (y + ch) * d->sy);
 }
 
-static void op_copy(void *ctx, int sx, int sy, int dx, int dy, int w, int h)
+static void op_copy(void *ctx, int sx, int sy, int dx, int dy, int w, int h, int mask)
 {
     d10 *d = (d10 *)ctx;
     int cw = w, ch = h;
@@ -205,6 +205,9 @@ static void op_copy(void *ctx, int sx, int sy, int dx, int dy, int w, int h)
     if (cw <= 0 || ch <= 0) return;
     d->cbd.quad[0] = (float)(dx * d->sx); d->cbd.quad[1] = (float)(dy * d->sy);
     d->cbd.quad[2] = (float)(sx * d->sx); d->cbd.quad[3] = (float)(sy * d->sy);
+    d->cbd.color[0] = (mask & GC_CHECKMASK) ? 1.0f : 0.0f;
+    d->cbd.color[1] = (mask & GC_SETMASK) ? 1.0f : 0.0f;
+    d->cbd.color[2] = d->cbd.color[3] = 0.0f;
     quad_draw(d, d->ps_copy, d->vread.srv, dx * d->sx, dy * d->sy, (dx + cw) * d->sx, (dy + ch) * d->sy);
 }
 

@@ -64,6 +64,7 @@ typedef struct nr_pgxp_s {
     bool render, widescreen;
     bool ws_on;            /* widescreen already set up (app) */
     bool ws_pillarbox;     /* the last choice (starts 2D: the game starts in menus) */
+    u64 ws_last3d;         /* vblank of the last 3D drawing */
     u64 ws_frames_3d, ws_frames_2d, ws_hud, ws_billboards;
     u64 overlay;           /* triangles drawn after the 3D whose match was a coincidence */
     nr_pgxp_reg reg[32];

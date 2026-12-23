@@ -280,12 +280,37 @@ void nr_spatial_destroy(nr_spatial *s)
 const nr_spatial_cfg *nr_spatial_config(const nr_spatial *s) { return &s->cfg; }
 const char *nr_spatial_engine_name(const nr_spatial *s) { return s->engine_name; }
 
-void nr_spatial_set_mesh(nr_spatial *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri)
+const float nr_spatial_absorption[NR_MAT_COUNT][3] = {
+    { 0.10f, 0.20f, 0.30f },   /* unknown */
+    { 0.02f, 0.03f, 0.05f },   /* hard: asphalt, concrete, rock */
+    { 0.15f, 0.30f, 0.45f },   /* soil: earth, sand, gravel */
+    { 0.15f, 0.35f, 0.60f },   /* vegetation: grass, bushes, trees */
+    { 0.01f, 0.01f, 0.02f },   /* water */
+};
+
+u8 nr_spatial_material(u8 r, u8 g, u8 b)
+{
+    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    float sat, hue;
+    if (mx < 48) return NR_MAT_HARD;                         /* dark: asphalt, shadowed rock */
+    sat = (float)(mx - mn) / (float)mx;
+    if (sat < 0.20f) return NR_MAT_HARD;                     /* grey: asphalt, concrete, rock */
+    if (mx == r) hue = 60.0f * (float)(g - b) / (float)(mx - mn);
+    else if (mx == g) hue = 120.0f + 60.0f * (float)(b - r) / (float)(mx - mn);
+    else hue = 240.0f + 60.0f * (float)(r - g) / (float)(mx - mn);
+    if (hue < 0) hue += 360.0f;
+    if (hue >= 70.0f && hue < 170.0f) return NR_MAT_VEGETATION;
+    if (hue >= 170.0f && hue < 260.0f) return NR_MAT_WATER;
+    if (hue >= 15.0f && hue < 70.0f) return NR_MAT_SOIL;     /* brown, ochre, sand */
+    return NR_MAT_HARD;                                      /* red, purple: brick, paint, metal */
+}
+
+void nr_spatial_set_mesh(nr_spatial *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat)
 {
     nr_rt_free(s->rt);
     s->rt = NULL;
-    if (v && tri && ntri && s->cfg.raytrace != NR_RT_OFF) s->rt = nr_rt_build(v, nv, tri, ntri);
-    if (s->steam) nr_steam_set_mesh(s->steam, v, nv, tri, ntri);
+    if (v && tri && ntri && s->cfg.raytrace != NR_RT_OFF) s->rt = nr_rt_build(v, nv, tri, ntri, mat);
+    if (s->steam) nr_steam_set_mesh(s->steam, v, nv, tri, ntri, mat);
 }
 
 /* ------------------------------------------------------------------ per frame */
@@ -327,9 +352,10 @@ static void reflections(nr_spatial *s, voice *v)
     if (direct < 0.3f) direct = 0.3f;
     for (k = 0; k < n; k++) {
         float d[3], t, nrm[3], h[3], toL[3], l2, path;
+        u8 m = 0;
         fib_dir(k, n, rot, d);
         s->st.rays_reflection++;
-        if (!nr_rt_closest(s->rt, v->pos, d, 0.05f, 80.0f, &t, nrm)) continue;
+        if (!nr_rt_closest(s->rt, v->pos, d, 0.05f, 80.0f, &t, nrm, &m)) continue;
         for (j = 0; j < 3; j++) h[j] = v->pos[j] + d[j] * t + nrm[j] * 0.05f;
         for (j = 0; j < 3; j++) toL[j] = s->lis.pos[j] - h[j];
         l2 = sqrtf(dot3(toL, toL));
@@ -339,7 +365,8 @@ static void reflections(nr_spatial *s, voice *v)
         path = t + l2;
         if (path < direct + 0.7f || nc >= 16) continue;
         c[nc].len = path;
-        c[nc].gain = 0.55f * direct / path;
+        /* the surface keeps 1 - absorption of the energy (mid frequencies) */
+        c[nc].gain = 0.55f * direct / path * sqrtf(1.0f - nr_spatial_absorption[m < NR_MAT_COUNT ? m : 0][1]);
         for (j = 0; j < 3; j++) c[nc].dir[j] = -toL[j] / l2;
         nc++;
     }
@@ -376,18 +403,24 @@ static void reflections(nr_spatial *s, voice *v)
 static void environment(nr_spatial *s)
 {
     int k, n = 16, hits = 0;
-    float sum = 0, rot = rndf(s) * 6.2831853f;
+    float sum = 0, absorb = 0, rot = rndf(s) * 6.2831853f;
     for (k = 0; k < n; k++) {
         float d[3], t, nrm[3];
+        u8 m = 0;
         fib_dir(k, n, rot, d);
         s->st.rays_environment++;
-        if (nr_rt_closest(s->rt, s->lis.pos, d, 0.05f, 60.0f, &t, nrm)) { hits++; sum += t; }
+        if (nr_rt_closest(s->rt, s->lis.pos, d, 0.05f, 60.0f, &t, nrm, &m)) {
+            hits++;
+            sum += t;
+            absorb += nr_spatial_absorption[m < NR_MAT_COUNT ? m : 0][1];
+        }
     }
     {
         float enc = (float)hits / (float)n, mfp = hits ? sum / (float)hits : 60.0f;
-        /* Sabine with the mean free path (4V/S) and an average absorption of 0.25,
-         * scaled by how enclosed the listener is */
-        float rt = 0.161f * mfp / (4.0f * 0.25f);
+        float alpha = hits ? clampf(absorb / (float)hits, 0.02f, 0.9f) : 0.25f;
+        /* Sabine with the mean free path (4V/S) and the mean absorption of the
+         * surfaces hit, scaled by how enclosed the listener is */
+        float rt = 0.161f * mfp / (4.0f * alpha);
         s->trt60 = clampf(0.25f + rt * enc * enc, 0.25f, 3.0f);
         s->twet = (0.08f + 0.6f * enc * enc) * s->cfg.reverb_level;
         s->tpre = clampf(mfp / SPEED_OF_SOUND, 0.005f, 0.08f) * FS;

@@ -19,7 +19,9 @@ typedef struct {
     float twmx, twmy, twox, twoy;
 } nr_gvtx;
 
-enum { GV_TEXTURED = 1, GV_RAW = 2, GV_SEMI = 4, GV_DITHER = 8, GV_SPRITE = 16, GV_FILTER = 32, GV_SETMASK = 64 };
+enum { GV_TEXTURED = 1, GV_RAW = 2, GV_SEMI = 4, GV_DITHER = 8, GV_SPRITE = 16, GV_FILTER = 32, GV_SETMASK = 64, GV_CHECKMASK = 128 };
+/* mask bit settings of a copy (GP0 E6h) */
+enum { GC_SETMASK = 1, GC_CHECKMASK = 2 };
 
 /* constant buffer layout (see d3d_shaders.h), 11 float4 */
 typedef struct {
@@ -35,7 +37,8 @@ typedef struct {
     /* native rectangle from 15-bit data (already expanded to RGBA8, alpha = bit 15) */
     void (*upload)(void *ctx, int x, int y, int w, int h, const u32 *rgba);
     void (*fill)(void *ctx, int x, int y, int w, int h, const float rgba[4]);
-    void (*copy)(void *ctx, int sx, int sy, int dx, int dy, int w, int h);
+    /* mask: GC_* (the destination's mask bit is the read copy's alpha) */
+    void (*copy)(void *ctx, int sx, int sy, int dx, int dy, int w, int h, int mask);
     /* make the texture-read copy of the render target current for a native rectangle */
     void (*refresh)(void *ctx, int x0, int y0, int x1, int y1);
 } nr_gpu_ops;

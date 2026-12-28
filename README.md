@@ -116,15 +116,17 @@ refused native calls and frames identical to the standard engine. See the
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
 | PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12; a 16:9/4:3 flicker on the selection screens reported by the user was not reproduced yet | ✅ |
 
-Last verification (2026-12-27, branch `claude-features-v3`, Windows, GCC
+Last verification (2026-12-28, branch `claude-features-v3`, Windows, GCC
 16.2 + SDL3 and MSVC, warnings as errors): every program builds with GCC, all
 test programs pass (12 with GCC, 11 with MSVC), and the game suite with the
 reference disc (3,139 checks with `NR_TEST_GEOMETRY=1`) reproduces the golden
 VRAM checksums (`boot400=9B2E1255`, `race5600=6FA475B2`,
-`race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). The scene effects
-were compared between the GPU renderers in a window; with them off the
-picture is identical to the one before them (numbers in
-[GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-27)).
+`race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). The GPU renderers
+were compared with each other in 15 scenes, ray tracing with DXR included,
+without a failure (numbers in
+[GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-28)). All of it ran within a
+quarter of the processor and of the graphics card
+([TESTS.md](docs/TESTS.md#measured-2026-12-28)).
 The complete list of differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
@@ -234,7 +236,7 @@ screen, F12 = screenshot (local, personal use). Controllers:
 `sudo apt install ./dist/nrengine_*.deb` and run `nrlauncher`.
 
 **Game tests:** `NR_DISC=<your .cue> build/nrtests` adds the regression tests
-with your disc (about 16 minutes). Everything else, including the CMake
+with your disc (about 8 minutes, within a quarter of the processor). Everything else, including the CMake
 options, is in [docs/BUILD.md](docs/BUILD.md) and [docs/TESTS.md](docs/TESTS.md).
 
 ## How it works

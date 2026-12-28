@@ -1,20 +1,20 @@
 # Cases of nr_render_check (tests/render_check.c). One per line:
-# name | script (tests/scripts) | frame | fields drawn before it | largest difference allowed (of 255) | renderers, or all | options of nrengine
+# name | script (tests/scripts) | frame | fields drawn before it | largest difference allowed (of 255; 32 pixels may pass it) | renderers, or all | options of nrengine
 #
 # The first renderer is the one the others are compared with. A setting may
 # follow its name: d3d12+rt_dxr=0.
 plain | race | 5600 | 8 | 8 | all | --internal-res 3
 pgxp | race | 5600 | 8 | 8 | all | --internal-res 3 --filter 1 --true-color --pgxp
 ssaa | race | 5600 | 8 | 8 | all | --internal-res 3 --filter 1 --true-color --pgxp --aa 4
-msaa | race | 5600 | 8 | 60 | d3d11 d3d12 d3d10 opengl | --internal-res 3 --filter 1 --true-color --pgxp --msaa 4
+msaa | race | 5600 | 8 | 8 | d3d11 d3d12 d3d10 opengl | --internal-res 3 --filter 1 --true-color --pgxp --msaa 4
 wide | race | 5600 | 8 | 8 | all | --internal-res 2 --widescreen
-high | race | 5600 | 20 | 10 | all | --internal-res 3 --filter 1 --true-color --scene preset=high
-ultra | race | 6800 | 24 | 10 | all | --internal-res 3 --filter 1 --true-color --scene preset=ultra
-rays | race | 6800 | 24 | 10 | d3d11 d3d12 d3d12+rt_dxr=0 d3d10 opengl | --internal-res 3 --filter 1 --true-color --scene preset=ultra --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1
-rays_high | race | 6800 | 24 | 10 | d3d12+rt_dxr=0 d3d12 | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1 --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1 --scene rt_quality=high
-rain | race | 5600 | 20 | 10 | all | --internal-res 3 --filter 1 --true-color --scene preset=high --scene weather=rain
-split | race2p | 5700 | 20 | 10 | d3d11 d3d12 opengl | --internal-res 3 --filter 1 --true-color --pad2 --scene preset=ultra --scene rt_reflections=1
-pause | race_pause | 5700 | 8 | 10 | d3d11 d3d9 opengl | --internal-res 3 --filter 1 --true-color --scene preset=ultra
-city | track_city | 5700 | 20 | 10 | d3d11 d3d12 opengl | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1 --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1
-hills | track_hills | 5700 | 20 | 10 | all | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1
-beach | track_beach | 5700 | 20 | 10 | d3d11 d3d12 opengl | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1 --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1
+high | race | 5600 | 20 | 8 | all | --internal-res 3 --filter 1 --true-color --scene preset=high
+ultra | race | 6800 | 24 | 8 | all | --internal-res 3 --filter 1 --true-color --scene preset=ultra
+rays | race | 6800 | 24 | 8 | d3d11 d3d12 d3d12+rt_dxr=0 d3d10 opengl | --internal-res 3 --filter 1 --true-color --scene preset=ultra --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1
+rays_high | race | 6800 | 24 | 8 | d3d12+rt_dxr=0 d3d12 | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1 --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1 --scene rt_quality=high
+rain | race | 5600 | 20 | 8 | all | --internal-res 3 --filter 1 --true-color --scene preset=high --scene weather=rain
+split | race2p | 5700 | 20 | 8 | d3d11 d3d12 opengl | --internal-res 3 --filter 1 --true-color --pad2 --scene preset=ultra --scene rt_reflections=1
+pause | race_pause | 5700 | 8 | 8 | d3d11 d3d9 opengl | --internal-res 3 --filter 1 --true-color --scene preset=ultra
+city | track_city | 5700 | 20 | 8 | d3d11 d3d12 opengl | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1 --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1
+hills | track_hills | 5700 | 20 | 8 | all | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1
+beach | track_beach | 5700 | 20 | 8 | d3d11 d3d12 opengl | --internal-res 3 --filter 1 --true-color --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.5 --scene grass=0.6 --scene decals=full --scene reflection_probes=1 --scene rt_light=1 --scene rt_shadows=1 --scene rt_reflections=1

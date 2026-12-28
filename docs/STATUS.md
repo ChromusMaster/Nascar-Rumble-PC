@@ -137,6 +137,20 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
+### Validated on the branch `claude-features-v3` (2026-12-28)
+
+DXR and the tests within a quarter of the computer; times and load in
+[TESTS.md](TESTS.md#measured-2026-12-28).
+
+| Item | How it was validated |
+|---|---|
+| Tests | GCC 16.2 Release and Debug: CTest 12/12; MSVC 19.52: 11/11, also with AddressSanitizer; warnings as errors (not in the AddressSanitizer build); CI green at `e29d12a` |
+| Game regression | `nrtests` 3,139 ok with the disc and `NR_TEST_GEOMETRY=1`, zero failures, golden values unchanged; 18,753 covered instructions, zero mismatches; zero refused native calls in the three race scripts, with the instruction counts of 2026-12-22 |
+| Renderers | `nr_render_check`: 15 scenes on four tracks, 63 pictures, all five GPU renderers, zero failures ([numbers](GRAPHICS.md#validation-2026-12-28)); the same pixels in three runs |
+| Load | processor peak 25%, graphics card peak 21% (one second) |
+| Package check | `scripts/check_package.py`: 281 files, no game data; the launcher pictures of 2026-12-27 were reviewed and their SHA-256 recorded |
+| Not run | `scripts/limit.py`, `nrtests` and `nr_render_check` on Linux; DXR on Radeon and Arc |
+
 ### Validated on the branch `claude-features-v3` (2026-12-27)
 
 Scene effects, anisotropic filtering, dynamic resolution and draw batching;
@@ -494,12 +508,6 @@ exit). None of these was triggered by the game in the tests.
    exist; the renderer integration (the SDKs) is open; the depth, motion and
    jitter they need exist since the scene effects (MSAA was done on 2026-12-23), see
    [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
-0d. Tests within a quarter of the computer (2026-12-28): the parallel checks
-   with the game's data, `nr_render_check`, the kept shaders and
-   `scripts/limit.py` are compiled (GCC and MSVC, warnings as errors) but have
-   not been run yet; nor have the checks with the game's data after DXR.
-   Open: run them, compare `nr_render_check --fresh 1 --save` with a normal
-   `--ref`, and write down the times.
 0c. Scene effects and the 3D built again (branch `claude-features-v3`,
    2026-12-27): checked on four tracks in short runs (Copper Canyon also with
    two players, menus, pause, results). Open: the other tracks (tunnels,

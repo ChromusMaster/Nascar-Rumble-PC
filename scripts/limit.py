@@ -25,7 +25,7 @@ def options(a):
         a = a[2:]
     if not a or a[0] in v or v['--cpu'] <= 0:
         sys.exit(__doc__)
-    if os.path.exists(a[0]):
+    if os.path.isfile(a[0]):    # not a folder of that name, such as cmake/
         a[0] = os.path.abspath(a[0])
     return v['--cpu'], v['--gpu'], a
 

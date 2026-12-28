@@ -1411,8 +1411,11 @@ static u32 golden_get(const char *key)
  * one that started them adds up what they report. "--serial" runs them one
  * after another in this program, for a debugger. */
 enum { PART_ENHANCED, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
-static const struct { const char *name; int threads; } k_part[PART_COUNT] = {     /* the longest ones first */
-    { "enhanced", 2 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
+/* The longest ones first. "enhanced" draws in software and is most of the
+ * work: it may use every processor (0 threads), and the others, one processor
+ * each, run beside it. */
+static const struct { const char *name; int threads; } k_part[PART_COUNT] = {
+    { "enhanced", 0 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
 };
 static bool g_serial;
 

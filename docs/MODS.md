@@ -5,7 +5,7 @@ user. **No file of your disc image is changed**: whatever a mod replaces is
 handed to the game in memory while it runs.
 
 Kinds supported in this version: **language** (`mods/Language`), file
-replacement, **asset packs** (textures, sound effects, music and speech) and
+replacement, **asset packs** (textures, models, sound effects, music and speech) and
 **cheats**. See "Other mods", "Asset packs" and "Cheats" below.
 
 The launcher's own language (menu texts of the launcher) is a separate
@@ -213,3 +213,7 @@ the log, and results of such runs are not comparable with the reference.
 - mods only change what the game reads **while it runs**;
 - replacing the same file twice uses the last replacement for both its data
   and its directory entry.
+
+The asset packs, cheat names and unsafe paths are covered by `nr_asset_tests`,
+`nr_geometry_tests` (OBJ models) and `nr_mod_security` ([TESTS.md](TESTS.md));
+last run on 2026-12-28 with GCC, MSVC and AddressSanitizer, without a failure.

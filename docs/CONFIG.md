@@ -282,7 +282,7 @@ change one effect each. Values marked 0..1 are strengths.
 | `reflection_probes` | 0/1: what surrounds the car, in its paint and glass |
 | `rt_reflections`, `rt_shadows`, `rt_light` | 0/1: rays traced by the graphics card (OpenGL, Direct3D 10–12) |
 | `rt_quality` | `low`, `medium`, `high` |
-| `rt_dxr` | 0/1 (default 1): on Direct3D 12, rays by the ray tracing units of the card where it has them (DXR 1.1); same picture, less work |
+| `rt_dxr` | 0/1 (default 1): on Direct3D 12, rays by the ray tracing units of the card where it has them (DXR 1.1); the same picture (within 7 of 255 steps, 2026-12-28), less work |
 | `depth_buffer` | 0/1: the 3D drawn with a depth per pixel; the next five turn it on by themselves |
 | `models` | `original`, `smooth`: curved cars and objects |
 | `terrain` | `original`, `smooth`, `relief`: curved track; with bumps on rock, soil and grass |

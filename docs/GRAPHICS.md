@@ -498,7 +498,7 @@ night, hills, beach):
 | Effects off against the build before them | identical pixels: 24 frames (race, results; Direct3D 9/11/12, OpenGL; mask bit test) |
 | `high` with every option of the 3D and the probe, against Direct3D 11 | Direct3D 10 identical, Direct3D 12 within 1/255, OpenGL and Direct3D 9 within 8/255 |
 | The same with the three kinds of rays | Direct3D 10 identical, Direct3D 12 within 1/255, OpenGL within 6/255 |
-| Rays by the card (DXR) against the shaders, Direct3D 12 | within 1/255 on Copper Canyon, 4/255 on the hills; the shaders give the same pixels as before DXR on Direct3D 11, 12 and OpenGL |
+| Rays by the card (DXR) against the shaders, Direct3D 12 | within 1/255 on Copper Canyon, 4/255 on the hills (single pictures; whole runs of fields [below](#validation-2026-12-28)); the shaders give the same pixels as before DXR on Direct3D 11, 12 and OpenGL |
 | Cost of the passes with rays, both ways in the same frames, 960×720 | with DXR 2.0 (`low`), 2.2 (`medium`) and 2.5 (`high`) times less, the tree of each frame included. Measured with the card held under 25% of its time, so only the ratio counts |
 | The view traced by rays against the drawn one (`NR_SCENE_DEBUG=11`) | the same scene, cars, wheels and textures included |
 | Console VRAM | the golden checksums are unchanged |
@@ -507,6 +507,38 @@ night, hills, beach):
 | Pace | the console's with `ultra` and the three kinds of rays on Direct3D 11 and 12 (Ryzen 7 5700X, nothing else running; with test programs running beside it, 0.7 of it); the rays add about 2 s of start on Direct3D (shaders) |
 | Direct3D 12 under Microsoft's debug layer | no messages: one and two players, `ultra` with rays, MSAA 8x with dynamic resolution, FSR 1.0; DXR with one and two players, rain, and its trees thrown away and rebuilt every 7 frames |
 | Draw calls without effects | 674 to 390 per frame in the race, 941 to 354 in the last part of another |
+
+### Validation (2026-12-28)
+
+`nr_render_check` ([TESTS.md](TESTS.md#renderers-against-each-other-nr_render_check)),
+960×720 (widescreen 1280×720), GeForce RTX 3060. Largest difference to Direct3D
+11 over all the fields drawn (8 to 24 per scene), in steps of 255, and in
+brackets how many pixels (of 691,200) differ by more than 8 in the worst
+field; without brackets, none. "—": not in that scene.
+
+| Scene | Direct3D 10 | Direct3D 12 | OpenGL | Direct3D 9 |
+|---|---:|---:|---:|---:|
+| 3×, console look | 0 | 0 | 0 | 2 |
+| 3×, 24-bit, filter, PGXP | 0 | 0 | 2 | 191 (1) |
+| the same with SSAA 4x | 0 | 0 | 6 | 32 (3) |
+| the same with MSAA 4x | 0 | 1 | 14 (1) | — |
+| widescreen | 0 | 0 | 1 | 2 |
+| `high` | 0 | 1 | 61 (5) | 60 (3) |
+| `high` with rain | 0 | 1 | 53 (6) | 52 (4) |
+| `ultra` | 0 | 2 | 24 (6) | 10 (2) |
+| `ultra`, three kinds of rays | 0 | 5 with DXR, 2 without | 23 (7) | — |
+| `ultra`, two players, rays | — | 1 | 18 (2) | — |
+| `ultra`, pause menu | — | — | 11 (2) | 6 |
+| the 3D built again, rays, city at night | — | 10 (6) | 12 (3) | — |
+| the 3D built again, probe, hills | 0 | 8 | 18 (5) | 32 (18) |
+| the 3D built again, rays, beach | — | 6 | 46 (4) | — |
+
+- The few pixels above 8 lie on edges of polygons and texels, which the APIs
+  round differently.
+- DXR against the shaders, both on Direct3D 12, `high` rays with every option
+  of the 3D: within 7 of 255, no pixel above 8.
+- With the effects off, Direct3D 12 gives the pixels of Direct3D 11 (within 1
+  with MSAA): its new root signature for DXR shows no difference there.
 
 ## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4 (prepared, not active yet)
 

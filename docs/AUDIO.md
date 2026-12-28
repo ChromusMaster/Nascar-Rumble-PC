@@ -172,6 +172,9 @@ new code in the own engine.
   between the ears falls from 0.94 to 0.77–0.85 (the cars are placed); no
   non-finite samples; 5.1 with upmix fills all six channels. Window run on
   Direct3D 11 with 48 kHz headphone output.
+- Repeated on 2026-12-28 (GCC, MSVC, AddressSanitizer): the unit tests pass,
+  and the race with the disc still places 6 voices around the recorded camera
+  at frame 5,600.
 
 ## Measured cost (2026-12-22)
 

@@ -136,7 +136,8 @@ that both vehicles respond. These tests bypass physical USB input.
 
 The HID descriptor parser and the report decoding are covered by unit tests
 with synthetic descriptors (a "PC Twin Shock"-style pad with 5 axes, a hat,
-12 buttons and vendor padding; a game pad using report IDs). The system-driver path is SDL2's own code. **No physical
+12 buttons and vendor padding; a game pad using report IDs), last run on
+2026-12-28 without a failure, as the two scripted tests. The system-driver path is SDL2's own code. **No physical
 controller was connected during development of this release**, so direct USB
 reading has not been exercised with real hardware; please report the
 controller's name and VID:PID with the engine log if something does not work.

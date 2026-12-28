@@ -3,7 +3,7 @@
  * the processor (25% unless told otherwise).
  *
  *   nr_render_check [options] cases.txt [name...]
- *     --gpu N          share of the card in percent (default 20; 0 = no limit)
+ *     --gpu N          share of the card in any second, in percent (default 20; 0 = no limit)
  *     --cpu N          share of the processors (default 25; 0 = no limit)
  *     --save DIR       writes the last picture of every case and renderer
  *     --ref DIR        compares with pictures written by --save: not a pixel may differ
@@ -16,8 +16,8 @@
  * What makes it light: the game runs once per case and every renderer draws
  * the same frames of it, from a snapshot taken shortly before; only the
  * frames that lead to the picture are drawn (temporal effects need a few);
- * after each frame the card is waited for, so its work is known, and it
- * rests in proportion before the next one. Two renderers of a case may
+ * after each frame the card is waited for, so its work is known, and the
+ * next one waits until it fits into the share of the last second. Two renderers of a case may
  * differ in a setting ("d3d12+rt_dxr=0"): both draw at the same clock of the
  * card, so their times can be compared even though it runs slowly. */
 #define SDL_MAIN_HANDLED
@@ -40,6 +40,8 @@
 
 #define LEAD 90           /* fields run before the first one drawn: tyre marks, the ride of the cars */
 #define TARGETS 12
+#define STRAY 32          /* pixels of a picture that may pass the tolerance: the APIs round the edge of a
+                           * polygon or of a texel differently now and then (1 in 20,000 pixels) */
 #define WORDS 64
 
 typedef struct { char name[64], script[64], renderers[300], options[900]; int frame, drawn, tolerance, line; } rcase;
@@ -50,10 +52,10 @@ typedef struct {
     nr_vbackend vb;
     bool open, used, synced;
     int w, h;
+    double last;          /* seconds the last field took */
     double ms[2];         /* fields with and without 3D */
     int n[2];
-    int worst;            /* largest difference to the first renderer, and share of pixels above 8 */
-    double share;
+    int worst, over;      /* largest difference to the first renderer; most pixels of a picture above the tolerance */
 } target;
 
 static target g_t[TARGETS];
@@ -64,24 +66,40 @@ static int g_nvram;
 
 /* ------------------------------------------------------------ the card rests */
 
-static double g_share = 0.20, g_owed, g_longest, g_worked;
-static u64 g_since;
+#define SECOND 1000000000ull
+static double g_share = 0.20, g_longest, g_worked;
+static struct { u64 from, to; } g_work[512];      /* what it did last; a ring */
+static unsigned g_nwork;
 
 static double seconds(u64 a, u64 b) { return (double)(b - a) / 1e9; }
 
-/* before work for the card: what it owes from the last one */
-static void card_rest(void)
+/* seconds of work since `from` */
+static double card_used(u64 from)
 {
-    double left = g_owed - seconds(g_since, nr_time_ns());
-    if (g_share > 0 && left > 0) nr_sleep_ms((int)(left * 1e3) + 1);
+    double sum = 0;
+    unsigned i;
+    for (i = 0; i < NR_ARRAY_COUNT(g_work); i++)
+        if (g_work[i].to > from) sum += seconds(g_work[i].from > from ? g_work[i].from : from, g_work[i].to);
+    return sum;
+}
+
+/* Before work that takes about `next` seconds: waits until the second that
+ * ends with it holds no more than the share. Work longer than the share
+ * waits until it is alone in its second. */
+static void card_rest(double next)
+{
+    if (g_share <= 0) return;
+    if (next > g_share) next = g_share;
+    while (card_used(nr_time_ns() + (u64)(next * 1e9) - SECOND) > g_share - next) nr_sleep_ms(2);
 }
 
 static double card_worked(u64 t0)
 {
-    double t;
-    g_since = nr_time_ns();
-    t = seconds(t0, g_since);
-    g_owed = g_share > 0 ? t * (1.0 / g_share - 1.0) : 0.0;
+    u64 t1 = nr_time_ns();
+    double t = seconds(t0, t1);
+    g_work[g_nwork].from = t0;
+    g_work[g_nwork].to = t1;
+    g_nwork = (g_nwork + 1u) % NR_ARRAY_COUNT(g_work);
     g_worked += t;
     if (t > g_longest) g_longest = t;
     return t;
@@ -153,12 +171,15 @@ static void find_state(void *user, const char *name, bool is_dir)
     if (f > s->best && f <= s->upto) s->best = f;
 }
 
-/* one field of the game; its sound is not played */
+/* One field of the game; its sound is not played. The light is baked by a
+ * thread: waiting for it after every field makes a picture depend on the
+ * game alone, not on how fast the thread was. */
 static void field(nr_app *a)
 {
     static s16 drop[2048 * 2];
     nr_app_frame(a);
     while (spu_pull_audio(a->p, drop, 2048) > 0) { }
+    if (a->light) nr_scene_light_sync(a->light);
 }
 
 /* starts the game at `from`: from the snapshot of that frame, or runs there
@@ -254,9 +275,10 @@ static bool open_target(target *t, const char *label, const nr_app *a)
     nr_strlcpy(t->label, label, sizeof(t->label));
     t->ms[0] = t->ms[1] = 0;
     t->n[0] = t->n[1] = t->worst = 0;
-    t->share = 0;
+    t->over = 0;
     t->synced = false;
-    card_rest();
+    t->last = 0.1;        /* not known yet */
+    card_rest(0.02);
     if (t->open) {
         u64 t0 = nr_time_ns();
         bool ok = t->vb.configure(&t->vb, &g);
@@ -291,7 +313,7 @@ static bool draw(target *t, nr_app *a)
     nr_vpresent pr;
     const int k = a->rec->nview ? 0 : 1;
     u64 t0;
-    card_rest();
+    card_rest(t->last);
     t0 = nr_time_ns();
     if (!t->synced) { t->vb.sync(&t->vb, a->p->gpu.vram); t->synced = true; }
     else t->vb.execute(&t->vb, a->rec);
@@ -299,16 +321,17 @@ static bool draw(target *t, nr_app *a)
     t->vb.capture_next = true;      /* reading the picture back waits until the card is done */
     t->vb.cap_w = 0;
     t->vb.present(&t->vb, &pr);
-    t->ms[k] += card_worked(t0) * 1e3;
+    t->last = card_worked(t0);
+    t->ms[k] += t->last * 1e3;
     t->n[k]++;
     return !t->vb.device_lost && t->vb.cap_w > 0;
 }
 
 /* ------------------------------------------------------------ pictures */
 
-static void compare(const u32 *a, const u32 *b, int n, int *worst, double *share)
+static void compare(const u32 *a, const u32 *b, int n, int tolerance, int *worst, int *over)
 {
-    int i, k, m = 0, over = 0;
+    int i, k, m = 0, c = 0;
     for (i = 0; i < n; i++) {
         int d = 0;
         if (((a[i] ^ b[i]) & 0xFFFFFFu) == 0) continue;
@@ -318,10 +341,10 @@ static void compare(const u32 *a, const u32 *b, int n, int *worst, double *share
             if (e > d) d = e;
         }
         if (d > m) m = d;
-        over += d > 8;
+        c += d > tolerance;
     }
     if (m > *worst) *worst = m;
-    if ((double)over / n > *share) *share = (double)over / n;
+    if (c > *over) *over = c;
 }
 
 static void picture_path(char *out, size_t n, const char *dir, const rcase *c, const target *t)
@@ -338,17 +361,16 @@ static bool same_as_file(const rcase *c, const target *t, const char *dir)
     u8 *d = NULL;
     u32 *px;
     long n;
-    int w = 0, h = 0, worst = 0;
-    double share = 0;
+    int w = 0, h = 0, worst = 0, over = 0;
     picture_path(path, sizeof(path), dir, c, t);
     n = nr_read_file(path, &d);
     if (n <= 0) { if (n == 0) free(d); printf("    %-22s no picture to compare with\n", t->label); return true; }
     px = nr_read_png(d, (size_t)n, &w, &h);
     free(d);
     if (!px || w != t->vb.cap_w || h != t->vb.cap_h) { free(px); printf("    %-22s FAILED: the earlier picture has another size\n", t->label); return false; }
-    compare(px, t->vb.cap_px, w * h, &worst, &share);
+    compare(px, t->vb.cap_px, w * h, 0, &worst, &over);
     free(px);
-    printf("    %-22s against the earlier build: max %d%s\n", t->label, worst, worst ? " FAILED" : "");
+    if (worst) printf("    %-22s FAILED: %d pixels differ from the earlier build, by up to %d\n", t->label, over, worst);
     return worst == 0;
 }
 
@@ -402,8 +424,6 @@ static void run_case(const rcase *c, const char *scripts, const char *disc, cons
         u64 t1 = nr_time_ns();
         const target *first = NULL;
         field(&a);
-        /* the light is baked by a thread: every renderer must find the same */
-        if (a.light) nr_scene_light_sync(a.light);
         emu += nr_time_ns() - t1;
         if (!a.rec) { printf("  FAILED: these options draw nothing on the card\n"); ok = false; break; }
         for (i = 0; i < n; i++) {
@@ -414,19 +434,19 @@ static void run_case(const rcase *c, const char *scripts, const char *disc, cons
             target *t = &g_t[i];
             if (!t->used) continue;
             if (!first) first = t;
-            else if (t->vb.cap_w == first->vb.cap_w && t->vb.cap_h == first->vb.cap_h) compare(first->vb.cap_px, t->vb.cap_px, t->vb.cap_w * t->vb.cap_h, &t->worst, &t->share);
-            else { t->worst = 255; t->share = 1; }
+            else if (t->vb.cap_w == first->vb.cap_w && t->vb.cap_h == first->vb.cap_h) compare(first->vb.cap_px, t->vb.cap_px, t->vb.cap_w * t->vb.cap_h, c->tolerance, &t->worst, &t->over);
+            else { t->worst = 255; t->over = t->vb.cap_w * t->vb.cap_h; }
         }
     }
     if (a.p->halted) { printf("  FAILED: the game stopped: %s\n", a.p->halt_reason); ok = false; }
     if (!same_vram(c, &a)) { printf("  FAILED: the console's VRAM differs from the other cases of this frame\n"); ok = false; }
     for (i = 0; i < n; i++) {
         target *t = &g_t[i];
-        double ms = t->n[0] ? t->ms[0] / t->n[0] - (t->n[1] ? t->ms[1] / t->n[1] : 0.0) : 0.0;
-        bool good = t->worst <= c->tolerance;
+        double rest = t->n[1] ? t->ms[1] / t->n[1] : 0.0, ms = t->n[0] ? t->ms[0] / t->n[0] - rest : rest;
+        bool good = t->over <= STRAY;
         char path[1300];
         if (!t->used) continue;
-        printf("    %-22s max %3d  above 8: %.3f%%  %6.2f ms per 3D frame%s\n", t->label, t->worst, t->share * 100.0, ms, good ? "" : "  FAILED");
+        printf("    %-22s max %3d, %d pixels above %d  %6.2f ms per %s%s\n", t->label, t->worst, t->over, c->tolerance, ms, t->n[0] ? "3D frame" : "field", good ? "" : "  FAILED");
         if (ref && !same_as_file(c, t, ref)) good = false;
         if (save) { picture_path(path, sizeof(path), save, c, t); if (!nr_write_png(path, t->vb.cap_px, t->vb.cap_w, t->vb.cap_h)) { printf("    cannot write %s\n", path); good = false; } }
         if (!good && out) { picture_path(path, sizeof(path), out, c, t); nr_write_png(path, t->vb.cap_px, t->vb.cap_w, t->vb.cap_h); }

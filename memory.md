@@ -125,7 +125,7 @@ seems to need one, stop and ask the user.
 - **Game tests:** set `NR_DISC` to the user's `.cue`; the `[game data]` group
   must reproduce the golden VRAM CRCs in `tests/golden_slus01068.txt`
   (`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
-  `race2p_late5600=B35925F2`). It takes about 16 minutes. With
+  `race2p_late5600=B35925F2`). It takes about 8 minutes within the load limit below. With
   `NR_TEST_GEOMETRY=1` it also enforces the native progress ceilings in
   `tests/test_main.c`; lower them when a validated conversion improves them.
 - **CI:** `.github/workflows/security.yml` — unit (Linux/Windows), windows-gui
@@ -137,7 +137,11 @@ seems to need one, stop and ask the user.
   for everything running at once. `scripts/limit.py` runs any command within
   it; `nrtests` and `nr_render_check` keep to it by themselves
   (docs/TESTS.md). While the user works, tests must not open windows: compare
-  the renderers with `nr_render_check`.
+  the renderers with `nr_render_check`. Both ran for the first time on
+  2026-12-28: peaks of 25% (processor) and 21% (graphics card), times in
+  docs/TESTS.md, "Measured".
+- **Pictures in the repository:** after changing one, review it and update its
+  SHA-256 in `scripts/check_package.py`, then run that script.
 - **Line endings:** sources are CRLF in the working copy on Windows; keep
   the existing style of each file.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
@@ -294,3 +298,5 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-23 — Claude (claude-features-v2) — MSAA on the five GPU renderers and FXAA (own implementation) on every renderer; the other anti-aliasing methods assessed in docs/GRAPHICS.md.
 - 2026-12-27 — Claude (claude-features-v3) — scene effects on the GPU renderers (docs/GRAPHICS.md, "Scene effects"), anisotropic filtering, dynamic resolution; after a change to scenefx.fx run scripts/gen_scenefx.py. The 3D built again from RAM (src/app/scene_geom.c; layout in docs/FORMATS.md, "In memory"), probe, ray tracing in pixel shaders, models in asset packs; race objects are found through the list at 800B5B08, never at a fixed address.
 - 2026-12-28 — Claude (claude-features-v3) — DXR on Direct3D 12 (`rt_dxr`); after a change to scenefx.fx run scripts/gen_scenefx.py, build, then scripts/gen_dxr.py. Load limit of 25% for builds and tests added to the working facts.
+- 2026-12-28 — Claude (claude-features-v3) — full test run after DXR (3,139 ok with the disc, renderers compared in 15 scenes); measured times and loads recorded, every document refreshed.
+- 2026-12-28 — Claude (claude-features-v3) — merged into main at the user's request; Claude's next branch is claude-features-v4.

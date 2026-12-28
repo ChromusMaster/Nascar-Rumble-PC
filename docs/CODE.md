@@ -673,3 +673,13 @@ shadows, probe and rays.
 textures for the rays and `nr_rtgeo_trace` walks them like the shader;
 `nr_user_model_parse` reads an OBJ, `nr_user_model_find` gives the one that
 replaces a model.
+
+## common/thread.h, platform/present.h, app/scene_light.h (tests)
+
+`nr_cpu_limit` keeps the program to a share of the processors (the last ones
+it may use) and below normal priority; `nr_cpu_count` counts those left.
+`nrtests` and `nr_render_check` call it. `nr_present_fill` and
+`nr_video_fit_settings` are what the window and `nr_render_check` share, so
+the check shows what the window would. `nr_scene_light_sync` waits for the
+baked light: with it a picture depends on the game alone, without it on how
+fast the thread was.

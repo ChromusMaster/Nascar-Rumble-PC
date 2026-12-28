@@ -112,6 +112,8 @@ rt_shadows = 0
 rt_light = 0
 ; low | medium | high
 rt_quality = medium
+; Direct3D 12: use the ray tracing units of the card where it has them (DXR)
+rt_dxr = 1
 ; 1 = lower the internal resolution while the drawing cannot keep up
 dynamic_resolution = 0
 

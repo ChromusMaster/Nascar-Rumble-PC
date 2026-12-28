@@ -114,6 +114,21 @@ float4 picture(int i, float2 uv) {
   else c = vr(x + u, y);
   return float4(c.rgb, dot(c, V4(1.0)) > 0.0 ? 1.0 : 0.0); }
 float2 uv_of(int i, float2 b) { float3 w = float3(tx(i * 6).w, tx(i * 6 + 1).w, tx(i * 6 + 2).w), v = floor(w / 256.0), u = w - v * 256.0; float3 k = float3(1.0 - b.x - b.y, b.x, b.y); return float2(dot(u, k), dot(v, k)); }
+// nearest thing on the ray (any: the first one found is enough); rt_i < 0: none
+#ifdef DXR
+// by the card itself (Direct3D 12, Shader Model 6.5): AS holds the track (mask
+// 1, instance 0) and the instances of K[40...] (mask 2, from 1). The number of
+// an instance is the first of its triangles. K[38].w 0: nothing there.
+RaytracingAccelerationStructure AS : register(t8);
+void ask(float3 o, float3 d, float tmin, uint mask, bool any) {
+  RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tmin; r.TMax = rt_t; RayQuery<RAY_FLAG_NONE> q;
+  q.TraceRayInline(AS, any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, mask, r);
+  while (q.Proceed()) { int i = int(q.CandidateInstanceID() + q.CandidatePrimitiveIndex()); if (picture(i, uv_of(i, q.CandidateTriangleBarycentrics())).a > 0.5) q.CommitNonOpaqueTriangleHit(); }
+  if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { int k = int(q.CommittedInstanceIndex());
+    rt_t = q.CommittedRayT(); rt_i = int(q.CommittedInstanceID() + q.CommittedPrimitiveIndex()); rt_b = q.CommittedTriangleBarycentrics(); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }
+void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
+  rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }
+#else
 void walk(float3 o, float3 d, float tmin, int root, int end, float light) {
   float3 inv = 1.0 / float3(abs(d.x) < 0.0000001 ? 0.0000001 : d.x, abs(d.y) < 0.0000001 ? 0.0000001 : d.y, abs(d.z) < 0.0000001 ? 0.0000001 : d.z); int i = root;
   LOOP for (int n = 0; n < RT_STEPS; n++) { if (i >= end) break;
@@ -126,7 +141,6 @@ void walk(float3 o, float3 d, float tmin, int root, int end, float light) {
               int fl = int(tx(k * 6 + 5).w) >> 2; bool solid = true; if ((fl & 1) != 0) solid = picture(k, uv_of(k, float2(u, w))).a > 0.5;
               if (solid) { rt_t = r; rt_i = k; rt_b = float2(u, w); rt_light = light; } } } }
         i = int(a.w); } else i = i + 1; } } }
-// nearest thing on the ray (any: the first one found is enough); rt_i < 0: none
 void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
   rt_t = tmax; rt_i = -1;
   LOOP for (int k = 0; k < 22; k++) { if (float(k) >= K[38].z || (any && rt_i >= 0)) break;
@@ -135,8 +149,16 @@ void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
     float b = dot(lo, ld), c = dot(lo, lo) - m.z * m.z;
     if (c < 0.0 || (b < 0.0 && b * b > c)) walk(lo, ld, tself, int(m.x), int(m.y), m.w); }
   if (!(any && rt_i >= 0)) walk(o, d, tmin, 0, int(K[38].w), 1.0); }
+#endif
 // colour of what was hit, linear
 float3 hit_colour() { float4 m = tx(rt_i * 6 + 5); return s2l(saturate(picture(rt_i, uv_of(rt_i, rt_b)).rgb * m.rgb * rt_light)); }
+
+//@ dxrvs
+// corners of a pass, for the programs with DXR: a pipeline cannot mix shaders
+// of the old and the new compiler. Same places as vs_main of d3d_shaders.h
+cbuffer CB : register(b0) { float4 g_target; };
+float4 vs_fx(float2 pos : POSITION, float4 fl : TEXCOORD2) : SV_Position {
+  float w = fl.z > 0.0 ? fl.z : 1.0; return float4((pos.x / g_target.x * 2.0 - 1.0) * w, (1.0 - pos.y / g_target.y * 2.0) * w, fl.w, w); }
 
 //@ rtsun
 // the sun seen from each surface, through the game's geometry: x = share of

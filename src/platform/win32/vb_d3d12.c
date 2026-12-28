@@ -6,8 +6,9 @@
  * buffer, one SRV each for t0 and t1, and the constants, textures and
  * sampler of the scene effects), one pipeline state object per blend mode/shader,
  * an upload ring for vertices and texture data, and explicit resource
- * barriers. Every submission is followed by a fence wait, which keeps the
- * resource lifetime rules trivial at a small cost in CPU/GPU overlap. AMD
+ * barriers. A few command lists are in flight at once (SLOTS); before a
+ * resource goes away the card finishes them all. Rays of the scene effects
+ * are traced by the card itself where it has DXR 1.1 (rt_dxr). AMD
  * FSR 1.0 or CAS run around the present pass when the build includes them
  * (render/ffx.h). Requires Windows 10 and a feature level 11_0 GPU. */
 #define COBJMACROS
@@ -27,6 +28,7 @@
 #include "../../render/texrep.h"
 #include "d3d_common.h"
 #include "d3d_shaders.h"
+#include "d3d12_dxil.h"
 
 typedef HRESULT(WINAPI *pfn_D3D12CreateDevice)(IUnknown *, D3D_FEATURE_LEVEL, REFIID, void **);
 typedef HRESULT(WINAPI *pfn_D3D12SerializeRootSignature)(const D3D12_ROOT_SIGNATURE_DESC *, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob **, ID3DBlob **);
@@ -48,6 +50,7 @@ enum { PSO_PRIM_OPAQUE = 0, PSO_PRIM_SEMI0, PSO_PRIM_SEMI1, PSO_PRIM_SEMI2, PSO_
                       * prepared while the card still works on the last */
 #define SET (NR_FX_INPUTS - 2)
 #define RING_SIZE (64u << 20)
+#define MARKS 64     /* measured stretches per command list (NR_GPU_TIME) */
 
 typedef struct {
     ID3D12Resource *res;
@@ -104,6 +107,18 @@ typedef struct {
     ID3D12DescriptorHeap *dsv_heap;
     UINT dsv_inc;
     int fxz_now;
+    /* rays by the card (DXR 1.1): one tree per mesh, one over the instances */
+    ID3D12Device5 *dev5;               /* NULL: not on this card */
+    ID3D12GraphicsCommandList4 *cl4;
+    struct { ID3D12Resource *res; u32 serial; } blas[NR_RTG_MESHES];
+    ID3D12Resource *tlas, *tlas_tmp;
+    /* NR_GPU_TIME: how long the card worked, by kind (mark) */
+    ID3D12QueryHeap *tq;
+    ID3D12Resource *tq_out;
+    int nmark[SLOTS];
+    u8 mark[SLOTS][MARKS];
+    double gpu_ms[3];
+    u64 gpu_frames;
 } d12;
 
 static const DXGI_FORMAT k_formats[3] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT };
@@ -182,12 +197,53 @@ static void begin(d12 *d)
     d->cur_pso = NULL;
 }
 
+/* NR_GPU_TIME: 0 a frame of the 3D, 1 a pass with rays, 2 the trees for them */
+static int mark_begin(d12 *d, int kind)
+{
+    int i = d->nmark[d->slot_now];
+    if (!d->tq || i == MARKS || !d->recording) return -1;
+    d->mark[d->slot_now][i] = (u8)kind;
+    ID3D12GraphicsCommandList_EndQuery(d->cl, d->tq, D3D12_QUERY_TYPE_TIMESTAMP, (UINT)((d->slot_now * MARKS + i) * 2));
+    ID3D12GraphicsCommandList_EndQuery(d->cl, d->tq, D3D12_QUERY_TYPE_TIMESTAMP, (UINT)((d->slot_now * MARKS + i) * 2 + 1));
+    d->nmark[d->slot_now]++;
+    return d->slot_now * MARKS + i;
+}
+
+static void mark_end(d12 *d, int m)
+{
+    if (m >= 0 && d->recording && m / MARKS == d->slot_now) ID3D12GraphicsCommandList_EndQuery(d->cl, d->tq, D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(m * 2 + 1));
+}
+
+/* the slot in use was drawn: adds up what was measured in it */
+static void marks_read(d12 *d)
+{
+    int s = d->slot_now, i;
+    UINT64 *t = NULL, hz = 0;
+    D3D12_RANGE r;
+    if (!d->tq || !d->nmark[s]) return;
+    r.Begin = (SIZE_T)s * MARKS * 16; r.End = r.Begin + (SIZE_T)d->nmark[s] * 16;
+    if (SUCCEEDED(ID3D12CommandQueue_GetTimestampFrequency(d->queue, &hz)) && hz && SUCCEEDED(ID3D12Resource_Map(d->tq_out, 0, &r, (void **)&t))) {
+        for (i = 0; i < d->nmark[s]; i++) {
+            const UINT64 *q = t + (s * MARKS + i) * 2;
+            if (q[1] <= q[0]) continue;
+            d->gpu_ms[d->mark[s][i]] += (double)(q[1] - q[0]) * 1e3 / (double)hz;
+            if (d->mark[s][i] == 0) d->gpu_frames++;
+        }
+        r.Begin = r.End = 0;
+        ID3D12Resource_Unmap(d->tq_out, 0, &r);
+    }
+    d->nmark[s] = 0;
+}
+
 /* sends what was recorded and goes on with the other slot, once the card is
  * done with what that one holds */
 static void kick(d12 *d)
 {
     ID3D12CommandList *lists[1];
     if (!d->recording) return;
+    if (d->tq && d->nmark[d->slot_now])
+        ID3D12GraphicsCommandList_ResolveQueryData(d->cl, d->tq, D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(d->slot_now * MARKS * 2), (UINT)(d->nmark[d->slot_now] * 2), d->tq_out,
+                                                   (UINT64)d->slot_now * MARKS * 16);
     ID3D12GraphicsCommandList_Close(d->cl);
     lists[0] = (ID3D12CommandList *)d->cl;
     ID3D12CommandQueue_ExecuteCommandLists(d->queue, 1, lists);
@@ -196,6 +252,7 @@ static void kick(d12 *d)
     d->recording = false;
     d->slot_now = (d->slot_now + 1) % SLOTS;
     wait_for(d, d->slot[d->slot_now].fence);
+    marks_read(d);
     d->alloc = d->slot[d->slot_now].alloc;
     d->ring = d->slot[d->slot_now].ring;
     d->ring_map = d->slot[d->slot_now].ring_map;
@@ -440,7 +497,7 @@ static void op_refresh(void *ctx, int x0, int y0, int x1, int y1)
 /* ------------------------------------------------------------ setup */
 
 /* depth: 0 none, 1 tested and written, 2 only tested */
-static bool make_pso_blob(d12 *d, int idx, void *vs, void *ps, const char *entry, int blend_kind, int fmt, int samples, int depth, char *err, size_t n)
+static bool make_pso_code(d12 *d, int idx, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps, const char *entry, int blend_kind, int fmt, int samples, int depth, char *err, size_t n)
 {
     static const D3D12_INPUT_ELEMENT_DESC il[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
@@ -456,8 +513,7 @@ static bool make_pso_blob(d12 *d, int idx, void *vs, void *ps, const char *entry
     HRESULT hr;
     memset(&pd, 0, sizeof(pd));
     pd.pRootSignature = d->rs;
-    pd.VS.pShaderBytecode = nr_d3d_blob_ptr(vs); pd.VS.BytecodeLength = nr_d3d_blob_size(vs);
-    pd.PS.pShaderBytecode = nr_d3d_blob_ptr(ps); pd.PS.BytecodeLength = nr_d3d_blob_size(ps);
+    pd.VS = vs; pd.PS = ps;
     bt = &pd.BlendState.RenderTarget[0];
     bt->RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     bt->LogicOp = D3D12_LOGIC_OP_NOOP;
@@ -492,6 +548,14 @@ static bool make_pso_blob(d12 *d, int idx, void *vs, void *ps, const char *entry
     hr = ID3D12Device_CreateGraphicsPipelineState(d->dev, &pd, &IID_ID3D12PipelineState, (void **)&d->pso[idx]);
     if (FAILED(hr)) { snprintf(err, n, "CreateGraphicsPipelineState(%s) failed (0x%08lX)", entry, (unsigned long)hr); return false; }
     return true;
+}
+
+static bool make_pso_blob(d12 *d, int idx, void *vs, void *ps, const char *entry, int blend_kind, int fmt, int samples, int depth, char *err, size_t n)
+{
+    D3D12_SHADER_BYTECODE v, p;
+    v.pShaderBytecode = nr_d3d_blob_ptr(vs); v.BytecodeLength = nr_d3d_blob_size(vs);
+    p.pShaderBytecode = nr_d3d_blob_ptr(ps); p.BytecodeLength = nr_d3d_blob_size(ps);
+    return make_pso_code(d, idx, v, p, entry, blend_kind, fmt, samples, depth, err, n);
 }
 
 static bool make_pso_to(d12 *d, int idx, void *vs, const char *src, const char *entry, int blend_kind, int fmt, int samples, char *err, size_t n)
@@ -658,7 +722,7 @@ static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const 
     d12 *d = (d12 *)ctx;
     target_info t;
     UINT64 at;
-    int i, set;
+    int i, set, m;
     if (d->sets >= (SRV_COUNT - SRV_SETS) / SLOTS / SET) { kick(d); begin(d); }
     at = ring_alloc(d, NR_FX_CONSTS * 16 + 4096, 256);
     if (at == (UINT64)-1) return;
@@ -680,10 +744,13 @@ static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const 
     }
     ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(d->cl, 3, ID3D12Resource_GetGPUVirtualAddress(d->ring) + at);
     ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(d->cl, 4, gpu_handle(d->srv_heap, d->srv_inc, set));
+    ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(d->cl, 5, d->tlas ? ID3D12Resource_GetGPUVirtualAddress(d->tlas) : 0);
     if (nin > 1) ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(d->cl, 2, gpu_handle(d->srv_heap, d->srv_inc, SRV_FX + in[1]));
     t.rtv = RTV_FX + out; t.w = d->fxt[out].w; t.h = d->fxt[out].h; t.dsv = 0;
     set_target(d, t.rtv, t.w, t.h);
+    m = nin > 3 && in[3] == NR_FXT_RTTRI ? mark_begin(d, 1) : -1;
     quad(d, PSO_FX + prog, SRV_FX + in[0], r[0], r[1], r[2], r[3], 0, 0, &t);
+    mark_end(d, m);
     ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(d->cl, 2, gpu_handle(d->srv_heap, d->srv_inc, SRV_ATLAS));
     barrier(d, &d->fxt[out], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 }
@@ -752,6 +819,232 @@ static bool fx_depth(void *ctx, int id, int w, int h)
     return true;
 }
 
+/* ------------------------------------------------------------ rays by the card (DXR 1.1) */
+
+static bool fx_program_dxr(void *ctx, int id, const char *src, char *err, size_t n)
+{
+    d12 *d = (d12 *)ctx;
+    u32 crc = nr_crc32(0, src, strlen(src));
+    int i;
+    for (i = 1; i < NR_DXIL_COUNT; i++) {
+        D3D12_SHADER_BYTECODE v, p;
+        if (k_dxil[i].crc != crc) continue;
+        v.pShaderBytecode = k_dxil[0].code; v.BytecodeLength = k_dxil[0].size;
+        p.pShaderBytecode = k_dxil[i].code; p.BytecodeLength = k_dxil[i].size;
+        return make_pso_code(d, PSO_FX + id, v, p, "ps_fx (DXR)", 0, fx_format(id), 1, 0, err, n);
+    }
+    snprintf(err, n, "not among the compiled ones (scripts/gen_dxr.py)");
+    return false;
+}
+
+static ID3D12Resource *gpu_buffer(d12 *d, UINT64 size, D3D12_RESOURCE_STATES state)
+{
+    D3D12_HEAP_PROPERTIES hp;
+    D3D12_RESOURCE_DESC rd;
+    ID3D12Resource *r = NULL;
+    memset(&hp, 0, sizeof(hp));
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    memset(&rd, 0, sizeof(rd));
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = size; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (FAILED(ID3D12Device_CreateCommittedResource(d->dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, state, NULL, &IID_ID3D12Resource, (void **)&r))) return NULL;
+    return r;
+}
+
+static void uav_barrier(d12 *d, ID3D12Resource *r)
+{
+    D3D12_RESOURCE_BARRIER b;
+    memset(&b, 0, sizeof(b));
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    b.UAV.pResource = r;
+    ID3D12GraphicsCommandList_ResourceBarrier(d->cl, 1, &b);
+}
+
+/* The tree of one mesh. Its triangles go in twice, in the same order and with
+ * the same numbers: first the solid ones, which the card accepts by itself,
+ * then those with holes in their picture, which the shader looks at. The
+ * others are not a number in each (the card skips them). */
+static bool build_mesh(d12 *d, const nr_rtgeo *g, int m, ID3D12Resource **tmp)
+{
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd;
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO pi;
+    D3D12_RAYTRACING_GEOMETRY_DESC gd[2];
+    const u32 n = g->mesh[m].count, none = 0x7FC00000u;
+    const UINT64 bytes = (UINT64)n * 36;
+    const float (*t)[4] = (const float (*)[4])g->tri + (size_t)g->mesh[m].first * NR_RTG_TRI;
+    bool holes = false;
+    UINT64 at = ring_alloc(d, bytes * 2, 16);
+    float *v;
+    u32 i;
+    int j, k;
+    if (at == (UINT64)-1) return false;
+    v = (float *)(void *)(d->ring_map + at);
+    for (i = 0; i < n; i++, t += NR_RTG_TRI) {
+        const bool cut = ((int)t[5][3] & 4) != 0;
+        float p[9];
+        for (k = 0; k < 3; k++) { p[k] = t[0][k]; p[3 + k] = t[0][k] + t[1][k]; p[6 + k] = t[0][k] + t[2][k]; }
+        holes = holes || cut;
+        memcpy(v + (size_t)(cut ? n + i : i) * 9, p, sizeof(p));
+        for (j = 0; j < 9; j++) memcpy(v + (size_t)(cut ? i : n + i) * 9 + j, &none, 4);
+    }
+    memset(gd, 0, sizeof(gd));
+    for (j = 0; j < 2; j++) {
+        gd[j].Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        gd[j].Flags = j ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        gd[j].Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+        gd[j].Triangles.VertexCount = n * 3;
+        gd[j].Triangles.VertexBuffer.StartAddress = ID3D12Resource_GetGPUVirtualAddress(d->ring) + at + (UINT64)j * bytes;
+        gd[j].Triangles.VertexBuffer.StrideInBytes = 12;
+    }
+    memset(&bd, 0, sizeof(bd));
+    bd.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+    bd.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    bd.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    bd.Inputs.NumDescs = holes ? 2 : 1;
+    bd.Inputs.pGeometryDescs = gd;
+    memset(&pi, 0, sizeof(pi));
+    ID3D12Device5_GetRaytracingAccelerationStructurePrebuildInfo(d->dev5, &bd.Inputs, &pi);
+    if (!pi.ResultDataMaxSizeInBytes) return false;
+    d->blas[m].res = gpu_buffer(d, pi.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+    *tmp = gpu_buffer(d, pi.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!d->blas[m].res || !*tmp) return false;
+    bd.DestAccelerationStructureData = ID3D12Resource_GetGPUVirtualAddress(d->blas[m].res);
+    bd.ScratchAccelerationStructureData = ID3D12Resource_GetGPUVirtualAddress(*tmp);
+    ID3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure(d->cl4, &bd, 0, NULL);
+    uav_barrier(d, d->blas[m].res);
+    d->blas[m].serial = g->mesh[m].serial;
+    return true;
+}
+
+/* The way back of a turn and a move. The game's turns are a little longer than
+ * 1 and the track is kilometres wide: the transposed one would be metres off. */
+static bool inverse(const float (*m)[4], float o[3][4])
+{
+    double c[3][3], det;
+    int i, j;
+    for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
+        const int a = (j + 1) % 3, b = (j + 2) % 3, x = (i + 1) % 3, y = (i + 2) % 3;
+        c[i][j] = (double)m[a][x] * (double)m[b][y] - (double)m[a][y] * (double)m[b][x];
+    }
+    det = (double)m[0][0] * c[0][0] + (double)m[0][1] * c[1][0] + (double)m[0][2] * c[2][0];
+    if (det > -1e-6 && det < 1e-6) return false;
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) o[i][j] = (float)(c[i][j] / det);
+        o[i][3] = (float)(-(c[i][0] * (double)m[0][3] + c[i][1] * (double)m[1][3] + c[i][2] * (double)m[2][3]) / det);
+    }
+    return true;
+}
+
+static bool fx_rays(void *ctx, const nr_rtgeo *g, const float (*k)[4], int n)
+{
+    d12 *d = (d12 *)ctx;
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd;
+    D3D12_RAYTRACING_INSTANCE_DESC in[NR_FX_INSTANCES + 1];
+    UINT64 at;
+    int i, m, mk;
+    bool fresh = false, ok = true;
+    if (!d->dev5 || n > NR_FX_INSTANCES) return false;
+    begin(d);
+    for (i = 0; i < g->meshes; i++) {
+        if (d->blas[i].res && d->blas[i].serial == g->mesh[i].serial) continue;
+        if (d->blas[i].res) { submit(d); begin(d); }     /* another track: nothing may use the old ones */
+        fresh = true;
+        break;
+    }
+    if (fresh) {
+        ID3D12Resource *tmp[NR_RTG_MESHES] = { NULL };
+        for (i = 0; i < g->meshes && ok; i++) {
+            if (d->blas[i].res && d->blas[i].serial == g->mesh[i].serial) continue;
+            if (d->blas[i].res) { ID3D12Resource_Release(d->blas[i].res); d->blas[i].res = NULL; }
+            ok = build_mesh(d, g, i, &tmp[i]);
+            if (!ok && d->blas[i].res) { ID3D12Resource_Release(d->blas[i].res); d->blas[i].res = NULL; }
+        }
+        submit(d);
+        for (i = 0; i < NR_RTG_MESHES; i++) if (tmp[i]) ID3D12Resource_Release(tmp[i]);
+        begin(d);
+        if (!ok) return false;
+    }
+    memset(in, 0, sizeof(in));
+    for (i = 0; i <= n; i++) {
+        const float (*r)[4] = k + 40 + (i - 1) * 4;
+        m = 0;
+        if (i) while (m < g->meshes && (float)g->mesh[m].root != r[3][0]) m++;
+        if (m == g->meshes) return false;
+        if (i) { if (!inverse(r, in[i].Transform)) return false; }      /* model -> world: k holds the way back */
+        else in[i].Transform[0][0] = in[i].Transform[1][1] = in[i].Transform[2][2] = 1.0f;
+        in[i].InstanceID = g->mesh[m].first;
+        in[i].InstanceMask = i ? 2 : 1;
+        in[i].AccelerationStructure = ID3D12Resource_GetGPUVirtualAddress(d->blas[m].res);
+    }
+    at = ring_alloc(d, sizeof(in), 16);
+    if (at == (UINT64)-1) return false;
+    memcpy(d->ring_map + at, in, sizeof(in));
+    memset(&bd, 0, sizeof(bd));
+    bd.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+    bd.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    bd.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    if (!d->tlas) {
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO pi;
+        memset(&pi, 0, sizeof(pi));
+        bd.Inputs.NumDescs = NR_FX_INSTANCES + 1;
+        ID3D12Device5_GetRaytracingAccelerationStructurePrebuildInfo(d->dev5, &bd.Inputs, &pi);
+        if (!pi.ResultDataMaxSizeInBytes) return false;
+        if (!d->tlas_tmp) d->tlas_tmp = gpu_buffer(d, pi.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if (d->tlas_tmp) d->tlas = gpu_buffer(d, pi.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        if (!d->tlas) return false;
+    }
+    bd.Inputs.NumDescs = (UINT)n + 1;
+    bd.Inputs.InstanceDescs = ID3D12Resource_GetGPUVirtualAddress(d->ring) + at;
+    bd.DestAccelerationStructureData = ID3D12Resource_GetGPUVirtualAddress(d->tlas);
+    bd.ScratchAccelerationStructureData = ID3D12Resource_GetGPUVirtualAddress(d->tlas_tmp);
+    /* after the rays of the frame before, before those of this one */
+    uav_barrier(d, d->tlas); uav_barrier(d, d->tlas_tmp);
+    mk = mark_begin(d, 2);
+    ID3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure(d->cl4, &bd, 0, NULL);
+    uav_barrier(d, d->tlas);
+    mark_end(d, mk);
+    return true;
+}
+
+/* the card traces rays from pixel shaders, and Windows takes the shaders */
+static bool dxr_open(d12 *d)
+{
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5;
+    D3D12_FEATURE_DATA_SHADER_MODEL sm;
+    memset(&o5, 0, sizeof(o5));
+    sm.HighestShaderModel = (D3D_SHADER_MODEL)0x65;
+    if (FAILED(ID3D12Device_CheckFeatureSupport(d->dev, D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5))) || (int)o5.RaytracingTier < 11 ||
+        FAILED(ID3D12Device_CheckFeatureSupport(d->dev, D3D12_FEATURE_SHADER_MODEL, &sm, sizeof(sm))) || (int)sm.HighestShaderModel < 0x65) return false;
+    if (FAILED(ID3D12Device_QueryInterface(d->dev, &IID_ID3D12Device5, (void **)&d->dev5))) { d->dev5 = NULL; return false; }
+    if (FAILED(ID3D12GraphicsCommandList_QueryInterface(d->cl, &IID_ID3D12GraphicsCommandList4, (void **)&d->cl4))) {
+        ID3D12Device5_Release(d->dev5);
+        d->dev5 = NULL; d->cl4 = NULL;
+        return false;
+    }
+    return true;
+}
+
+static void marks_open(d12 *d)
+{
+    D3D12_QUERY_HEAP_DESC qh;
+    D3D12_HEAP_PROPERTIES hp;
+    D3D12_RESOURCE_DESC rd;
+    if (!getenv("NR_GPU_TIME")) return;
+    memset(&qh, 0, sizeof(qh));
+    qh.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    qh.Count = SLOTS * MARKS * 2;
+    memset(&hp, 0, sizeof(hp));
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    memset(&rd, 0, sizeof(rd));
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = SLOTS * MARKS * 16; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(ID3D12Device_CreateCommittedResource(d->dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void **)&d->tq_out))) return;
+    if (FAILED(ID3D12Device_CreateQueryHeap(d->dev, &qh, &IID_ID3D12QueryHeap, (void **)&d->tq))) d->tq = NULL;
+}
+
 static void fx_start(d12 *d)
 {
     nr_fx_ops o;
@@ -759,6 +1052,8 @@ static void fx_start(d12 *d)
     o.ctx = d; o.language = NR_FXL_SM4;
     o.program = fx_program; o.texture = fx_texture; o.upload = fx_upload; o.clear = fx_clear; o.pass = fx_pass; o.grab = fx_grab;
     o.resume = fx_resume; o.prims = fx_prims; o.depth = fx_depth;
+    if (dxr_open(d)) { o.program_dxr = fx_program_dxr; o.rays = fx_rays; }
+    marks_open(d);
     d->fx = nr_fx_new(&o);
 }
 
@@ -777,7 +1072,7 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     DXGI_SWAP_CHAIN_DESC1 sd;
     D3D12_COMMAND_QUEUE_DESC qd;
     D3D12_DESCRIPTOR_HEAP_DESC hd;
-    D3D12_ROOT_PARAMETER rp[5];
+    D3D12_ROOT_PARAMETER rp[6];
     D3D12_DESCRIPTOR_RANGE range, range1, range2;
     D3D12_STATIC_SAMPLER_DESC ss;
     D3D12_ROOT_SIGNATURE_DESC rsd;
@@ -875,6 +1170,10 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     rp[4].DescriptorTable.NumDescriptorRanges = 1;
     rp[4].DescriptorTable.pDescriptorRanges = &range2;
     rp[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    /* t8: the tree of the rays */
+    rp[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    rp[5].Descriptor.ShaderRegister = 8;
+    rp[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     memset(&ss, 0, sizeof(ss));
     ss.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     ss.AddressU = ss.AddressV = ss.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -883,7 +1182,7 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     memset(&rsd, 0, sizeof(rsd));
     rsd.NumStaticSamplers = 1;
     rsd.pStaticSamplers = &ss;
-    rsd.NumParameters = 5;
+    rsd.NumParameters = 6;
     rsd.pParameters = rp;
     rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     hr = serialize(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &sig_err);
@@ -1037,10 +1336,13 @@ static void atlas_update(d12 *d)
 static void d12_execute(nr_vbackend *b, const nr_rlist *l)
 {
     d12 *d = (d12 *)b->impl;
+    int m;
     atlas_update(d);
     begin(d);
+    m = l->nview ? mark_begin(d, 0) : -1;
     if (nr_fx_active(d->fx)) nr_fx_execute(d->fx, l, &d->rp, d->sx, d->sy, &d->ops);
     else nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
+    mark_end(d, m);
     kick(d);
 }
 
@@ -1257,7 +1559,10 @@ static void d12_shutdown(nr_vbackend *b)
     d12 *d = (d12 *)b->impl;
     int i;
     if (!d) return;
-    if (d->queue && d->fence) { submit(d); wait_idle(d); }
+    if (d->queue && d->fence) submit(d);
+    if (d->gpu_frames)
+        NR_INFO("video", "time of the card: %.2f ms per 3D frame, %.2f of them passes with rays, %.3f trees (%llu frames)", d->gpu_ms[0] / (double)d->gpu_frames,
+                d->gpu_ms[1] / (double)d->gpu_frames, d->gpu_ms[2] / (double)d->gpu_frames, (unsigned long long)d->gpu_frames);
     t_free(&d->vram); t_free(&d->vread); t_free(&d->internal); t_free(&d->upload); t_free(&d->picture); t_free(&d->overlay);
     t_free(&d->ffx_a); t_free(&d->ffx_b); t_free(&d->aa); t_free(&d->atlas);
     nr_fx_free(d->fx);
@@ -1275,6 +1580,10 @@ static void d12_shutdown(nr_vbackend *b)
         REL(d->slot[i].ring, ID3D12Resource); REL(d->slot[i].alloc, ID3D12CommandAllocator);
     }
     REL(d->readback, ID3D12Resource);
+    for (i = 0; i < NR_RTG_MESHES; i++) REL(d->blas[i].res, ID3D12Resource);
+    REL(d->tlas, ID3D12Resource); REL(d->tlas_tmp, ID3D12Resource);
+    REL(d->tq, ID3D12QueryHeap); REL(d->tq_out, ID3D12Resource);
+    REL(d->cl4, ID3D12GraphicsCommandList4); REL(d->dev5, ID3D12Device5);
     REL(d->rs, ID3D12RootSignature); REL(d->srv_heap, ID3D12DescriptorHeap); REL(d->rtv_heap, ID3D12DescriptorHeap);
     REL(d->cl1, ID3D12GraphicsCommandList1);
     REL(d->cl, ID3D12GraphicsCommandList); REL(d->fence, ID3D12Fence);

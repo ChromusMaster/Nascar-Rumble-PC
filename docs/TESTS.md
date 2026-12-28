@@ -11,14 +11,44 @@ or directly `build/nrtests` (with the `NR_DISC` variable for the data tests),
 or `ctest --test-dir build` (passes `NR_DISC` if it was set when `cmake` ran).
 Development builds use `-DNR_WERROR=ON`; a warning is a failure.
 
+### Within a quarter of the computer
+
+Builds and tests must not take more than 25% of the processor, nor tests more
+than 25% of the graphics card ([memory.md](../memory.md), "Load limit"), and
+they do not need more:
+
+| Tool | How it keeps to it | Why it is not slower |
+|---|---|---|
+| `nrtests` with `NR_DISC` | limits itself to a quarter of the processors, below normal priority (not on a CI machine; `NR_NO_LIMIT=1` turns it off) | the checks with the game's data are seven runs that do not depend on each other: they run side by side, each in a program of its own (`--serial`: one after another in one program). They used one processor before |
+| `nr_render_check` | the same; the card rests four times as long as it worked after every frame (`--gpu N`) | the game runs once and every renderer draws the same frames, only those that lead to the picture, from a snapshot |
+| Direct3D renderers | — | compiled shaders are kept in `shaders/` in the settings folder, so only the first start compiles them |
+| `python scripts/limit.py COMMAND` | for everything else: builds (`limit.py ninja -j 4 -C build`), `ctest`, and with `--gpu 25` programs that draw | — |
+
+### Renderers against each other (`nr_render_check`)
+
+```sh
+NR_DISC=game.cue NR_TEST_CACHE=/private/folder nr_render_check tests/render_cases.txt [case...]
+```
+
+No window is shown. Each line of `tests/render_cases.txt` is a scene: input
+script, frame, how many fields are drawn before it, renderers and the options
+of `nrengine`. All of them draw the same fields; the check fails when a pixel
+differs from the first renderer by more than the line allows, when the
+console's VRAM depends on what is drawn, or, with `--ref DIR`, when a picture
+differs at all from the one another build wrote with `--save DIR`. The times
+it prints are measured at the same clock of the card for all of them, so they
+can be compared with each other. The first run makes the snapshots in
+`NR_TEST_CACHE`: they hold the game's memory, keep them private.
+
 | Test program (CTest name) | What it covers |
 |---|---|
 | `nrtests` (`unit`) | the groups below; the game group with `NR_DISC` |
 | `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, MSAA, anisotropic filtering); FSR 1.0 and CAS rules, embedded AMD sources (present only in builds with `NR_FSR`/`NR_CAS`), the choice of passes per frame and when the grading pass is neutral (`test_ffx`); MSAA allowed on the GPU renderers only; FXAA smooths a staircase edge and leaves flat areas and the console's dither alone (`test_fxaa`) |
 | `nr_chd_tests` (`chd`) | CHD reader with `tests/data/chd_synth.chd` (synthetic: LZMA, FLAC, Mode 1 ECC, padding, stored pregap), deflate vectors (stored, fixed, dynamic, zlib), CRC-16, ECC, damaged and wrong-version files |
 | `nr_audio3d_tests` (`audio3d`) | panning laws (stereo, 5.1, 7.1), the head model (ITD, head shadow), ray queries on a box and a wall (with the material of the triangle hit), surface materials from colours, the `TTEX` records and a region's mean colour, the `TSEG` decoder (synthetic chunk, bad index, truncated), the `[audio]` settings, the processing chain (a voice to the right is louder and earlier in the right ear; to the left on speakers it comes out of the left speaker) |
-| `nr_scene_tests` (`scene`) | scene effects without a GPU: settings and quality levels written and read back, damaged `.hdr` and `.cube` files, the shader sources of every API, batching of semi-transparent primitives (the same result as one by one), scenery told from the backdrop, baked light, weather sound, dynamic resolution |
+| `nr_scene_tests` (`scene`) | scene effects without a GPU: settings and quality levels written and read back, damaged `.hdr` and `.cube` files, the shader sources of every API, the programs compiled for DXR against their sources, batching of semi-transparent primitives (the same result as one by one), scenery told from the backdrop, baked light, weather sound, dynamic resolution |
 | `nr_geometry_tests` (`geometry`) | the 3D built again, on a made-up track and model in RAM: the reader (damaged memory included), curved patches without cracks, the tree for the rays against every triangle, OBJ files (damaged ones included), pictures of the worn road, whole frames that leave RAM and VRAM untouched |
+| `nr_render_check` (not in CTest: needs the disc and a graphics card) | the renderers against each other and against an earlier build ([below](#renderers-against-each-other-nr_render_check)) |
 | `nr_asset_tests` (`assets`) | PNG write/read, WAV reading, SPU-ADPCM encoding, re-encoding of the streams of a synthetic `.AV`, sample hash, texture identification, dump and replacement (palette, any palette, GPU-drawn areas), named cheat values |
 | `nr_config_security` | configuration fault injection and atomic replacement |
 | `nr_font_security` | font bitmap sizes and allocation failures |
@@ -87,7 +117,7 @@ The native progress ceilings were measured on 2026-12-21 (unchanged on
 raises either count fails. When a validated conversion lowers them, lower the
 ceilings in the same change.
 
-Typical time: about 2 s without data; about 16 minutes with data (four
+Typical time: about 2 s without data; about 16 minutes with data when the runs came one after another (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) on the 2026-12-18 Windows build machine, a little longer with
 `NR_TEST_GEOMETRY=1`. Last result on the branch `claude-features-v2`
@@ -161,7 +191,7 @@ done locally.
 | Compare the GPU renderers with the software one on the mask bit | `NR_TEST_MASK=1` turns both mask settings on for everything drawn; window captures (`--screenshot-at`) at `video.scale = 1`, `internal_resolution = 1`, `scaling = nearest`, one run per `--renderer` (keep them local) |
 | Isolate the GPU model / natives | `--gpu-instant`, `--no-native` |
 | Compare physics settings | `--save-state-at N:FILE` once, then several `--load-state FILE` runs with different `--overclock` / `--physics-step` and `--screenshot-at` (snapshots hold game memory: keep them local) |
-| Look inside the scene effects | `NR_SCENE_DEBUG=N` shows a buffer instead of the picture (1 depth, 2 normal, 3 class, 5 occlusion, 6 motion, 8 probe, 9 ray-traced sun, 11 the view by rays with `rt_light`; list in `scenefx.fx`); `NR_GPU_TIME=1` with OpenGL logs the drawing time including the graphics card |
+| Look inside the scene effects | `NR_SCENE_DEBUG=N` shows a buffer instead of the picture (1 depth, 2 normal, 3 class, 5 occlusion, 6 motion, 8 probe, 9 ray-traced sun, 11 the view by rays with `rt_light`; list in `scenefx.fx`); `NR_GPU_TIME=1` logs the drawing time including the graphics card (OpenGL) or the time the card itself worked, with the passes with rays apart (Direct3D 12) |
 | Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB`, `NRLAUNCHER_LANG` and `NRLAUNCHER_SHOW_PREPARED=1` (rows of features this build cannot run) work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
 | Engine log of a launcher session | `nrengine.log` in the settings folder (the previous one is `nrengine.log.1`) |
 | After a crash | `<program>-crash-<date>.txt` in the settings folder: version, commit, cause, last log lines and where to report |

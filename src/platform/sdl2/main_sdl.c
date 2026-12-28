@@ -15,10 +15,9 @@
 #include "../../common/crash.h"
 #include "../../input/input.h"
 #include "../../ui/ui.h"
+#include "../present.h"
 #include "../video.h"
 #include "../../render/upscale.h"
-#include "../../render/fsr1.h"
-#include "../../render/cas.h"
 #include "../../render/scenefx.h"
 #include "../../render/dynres.h"
 #include "../../audio/ambience.h"
@@ -47,19 +46,6 @@ static void *window_handle(SDL_Window *w, const nr_vbackend *b)
 {
     if (strcmp(b->name, "software") == 0 || b->needs_gl_window) return w;
     return nr_sdl_native_window(w);
-}
-
-static bool create_backend(const char *name, nr_vbackend *b)
-{
-    if (strcmp(name, "software") == 0) return nr_vb_software_create(b);
-    if (strcmp(name, "opengl") == 0) return nr_vb_opengl_create(b);
-#ifdef _WIN32
-    if (strcmp(name, "d3d9") == 0) return nr_vb_d3d9_create(b);
-    if (strcmp(name, "d3d10") == 0) return nr_vb_d3d10_create(b);
-    if (strcmp(name, "d3d11") == 0) return nr_vb_d3d11_create(b);
-    if (strcmp(name, "d3d12") == 0) return nr_vb_d3d12_create(b);
-#endif
-    return false;
 }
 
 static SDL_Window *make_window(const nr_options *o, bool gl)
@@ -95,7 +81,7 @@ static bool open_backend(SDL_Window **win, const nr_options *o, nr_vbackend *b, 
         bool is_gl;
         for (k = 0; k + 1 < sizeof(lname) && order[i][k]; k++) lname[k] = (char)SDL_tolower(order[i][k]);
         lname[k] = 0;
-        if (!create_backend(lname, b)) { NR_WARN("video", "renderer '%s' is not available on this platform", lname); continue; }
+        if (!nr_video_create(lname, b)) { NR_WARN("video", "renderer '%s' is not available on this platform", lname); continue; }
         is_gl = b->needs_gl_window;
         if (*win && ((SDL_GetWindowFlags(*win) & SDL_WINDOW_OPENGL) != 0) != is_gl) { SDL_DestroyWindow(*win); *win = NULL; }
         if (!*win) {
@@ -196,25 +182,9 @@ static int start_launcher(void)
 static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui, u32 now, bool allow_hires_24)
 {
     nr_vpresent pr;
-    int nh;
-    memset(&pr, 0, sizeof(pr));
-    SDL_GetWindowSize(win, &pr.win_w, &pr.win_h);
-    if (vb->gpu_hires && a->rec && (allow_hires_24 || !a->rec->display.rgb24)) {
-        pr.use_hires = true;
-        pr.display = &a->rec->display;
-        pr.native_w = a->rec->display.width;
-        pr.native_h = a->rec->display.height;
-        if (a->rec->display.rgb24) {
-            /* 24-bit pictures (movies) come from the console framebuffer */
-            pr.picture = nr_app_picture(a, &pr.pic_w, &pr.pic_h, &nh);
-        }
-    } else {
-        pr.picture = nr_app_picture(a, &pr.pic_w, &pr.pic_h, &nh);
-        pr.native_h = nh;
-        pr.native_w = a->swr_active && a->rec ? a->rec->display.width : pr.pic_w;
-    }
-    pr.frame = (u32)a->frame;
-    pr.pillarbox = a->opt.gfx.widescreen && a->rec && a->rec->display.pillarbox;
+    int w, h;
+    SDL_GetWindowSize(win, &w, &h);
+    nr_present_fill(a, vb, w, h, allow_hires_24, &pr);
     if (ui->show_telemetry) {
         int k;
         for (k = 0; k < 2; k++) {
@@ -330,16 +300,7 @@ int main(int argc, char **argv)
         /* keep the optional features within what the GPU, renderer and build support */
         if (nr_upscale_sanitize(&a.opt.gfx, &gc, a.opt.renderer, why, sizeof(why)))
             NR_WARN("video", "upscaler setting not used: %s", why);
-        if (nr_gfx_msaa_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
-            NR_WARN("video", "MSAA setting not used: %s", why);
-        if (nr_gfx_aniso_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
-            NR_WARN("video", "anisotropic filtering not used: %s", why);
-        if (nr_cas_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))   /* before FSR 1.0: it depends on it */
-            NR_WARN("video", "CAS not used: %s", why);
-        if (nr_fsr1_sanitize(&a.opt.gfx, a.opt.renderer, nr_fsr1_backend_available(), why, sizeof(why)))
-            NR_WARN("video", "FSR 1.0 not used (the scaling filter is used instead): %s", why);
-        if (nr_fx_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
-            NR_WARN("video", "scene effects not used: %s", why);
+        nr_video_fit_settings(&a.opt.gfx, a.opt.renderer);
     }
     vb_ok = open_backend(&win, &a.opt, &vb, &si);
     if (!vb_ok) {

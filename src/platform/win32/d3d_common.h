@@ -6,7 +6,10 @@
 
 #include "../../render/gpu_replay.h"
 
-/* Shader compiler. Returns a blob pointer (ID3DBlob*) or NULL with a message. */
+/* Shader compiler. Returns the code or NULL with a message. What was compiled
+ * is kept in the folder "shaders" of the user folder: compiling takes most of
+ * the start with the scene effects on. The folder may be deleted at any time;
+ * the environment variable NR_NO_SHADER_CACHE turns it off. */
 void *nr_d3d_compile(const char *src, const char *entry, const char *target, char *err, size_t errlen);
 const void *nr_d3d_blob_ptr(void *blob);
 size_t nr_d3d_blob_size(void *blob);

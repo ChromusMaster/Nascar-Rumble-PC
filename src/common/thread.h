@@ -8,7 +8,13 @@
 typedef void (*nr_job_fn)(void *ctx, int index);
 typedef struct nr_pool nr_pool;
 
+/* logical processors this program may use */
 int nr_cpu_count(void);
+/* keeps this program and those it starts to this share of the computer's
+ * processors, below the priority of what the user is doing; returns how many
+ * it may use now. For tests and tools. */
+int nr_cpu_limit(int percent);
+void nr_sleep_ms(int ms);
 /* threads = 0 -> one per logical CPU (at most 16) */
 nr_pool *nr_pool_new(int threads);
 void nr_pool_free(nr_pool *p);

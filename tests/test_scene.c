@@ -8,6 +8,7 @@
 #include "render/gpu_replay.h"
 #include "app/scene_light.h"
 #include "audio/ambience.h"
+#include "platform/win32/d3d12_dxil.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -307,12 +308,43 @@ static void test_dynres(void)
     CHECK(d.now == 3);
 }
 
-int main(void)
+/* The programs with DXR are compiled beforehand (scripts/gen_dxr.py): the
+ * compiled ones must be of the sources as they are now. */
+static void test_dxr(const char *dir)
 {
+    int k;
+    for (k = 0; k < NR_DXIL_COUNT; k++) {
+        nr_scene_settings s;
+        char *t = NULL;
+        const char *src;
+        nr_scene_defaults(&s);
+        CHECK(s.rt_dxr);
+        s.rt_reflections = s.rt_shadows = s.rt_light = true;
+        s.probes = k == 4;
+        s.rt_quality = k % NR_SC_RT_COUNT;     /* not part of the source */
+        if (k) t = nr_fx_source(NR_FXL_SM6, k == 1 ? NR_FXP_RTSUN : k == 2 ? NR_FXP_RTLIGHT : NR_FXP_SSR, &s);
+        src = k ? t : nr_fx_dxr_vs();
+        CHECK(src != NULL);
+        if (src && dir) {
+            char p[600];
+            FILE *f;
+            snprintf(p, sizeof(p), "%s/%d.hlsl", dir, k);
+            f = fopen(p, "wb");
+            if (f) { fputs(src, f); fclose(f); }
+            printf("%d %08x\n", k, (unsigned)nr_crc32(0, src, strlen(src)));
+        } else if (src) CHECK(nr_crc32(0, src, strlen(src)) == k_dxil[k].crc && k_dxil[k].size > 100 && memcmp(k_dxil[k].code, "DXBC", 4) == 0);
+        free(t);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && strcmp(argv[1], "--dump-dxr") == 0) { test_dxr(argv[2]); return 0; }
     nr_log_set_level(NR_LOG_ERROR);
     test_settings();
     test_files();
     test_sources();
+    test_dxr(NULL);
     test_batching();
     test_places();
     test_light();

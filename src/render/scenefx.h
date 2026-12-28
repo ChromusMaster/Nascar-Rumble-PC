@@ -22,6 +22,7 @@
 
 #include "gfx.h"
 #include "gpu_replay.h"
+#include "rtgeo.h"
 
 /* textures (the renderer keeps an array of NR_FXT_COUNT) */
 enum {
@@ -62,7 +63,7 @@ enum {
     NR_FXD_DEPTH = 4,  /* with the depth buffer: tested and written... */
     NR_FXD_TEST = 8    /* ...or only tested */
 };
-enum { NR_FXL_GLSL = 0, NR_FXL_SM4, NR_FXL_SM3 };
+enum { NR_FXL_GLSL = 0, NR_FXL_SM4, NR_FXL_SM3, NR_FXL_SM6 /* the programs with rays, by the card itself (DXR) */ };
 
 #define NR_FX_CONSTS 128     /* K[40..127]: instances for the rays */
 #define NR_FX_INSTANCES 22
@@ -90,6 +91,11 @@ typedef struct {
      * and uses it for the draws that ask for one */
     bool (*depth)(void *ctx, int id, int w, int h);
     void (*prims)(void *ctx, int what, int out, const nr_gvtx *v, int n, int pass, int semi_mode, const int scissor[4]);
+    /* only where the card traces rays itself (Direct3D 12 with DXR 1.1), else
+     * NULL: program `id` from its NR_FXL_SM6 source, and what its rays meet:
+     * mesh 0 of g and the n instances of k[40...] */
+    bool (*program_dxr)(void *ctx, int id, const char *src, char *err, size_t n);
+    bool (*rays)(void *ctx, const nr_rtgeo *g, const float (*k)[4], int n);
 } nr_fx_ops;
 
 typedef struct nr_fx nr_fx;
@@ -105,6 +111,9 @@ bool nr_fx_active(const nr_fx *fx);
 void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx, int sy, const nr_gpu_ops *ops);
 /* the VRAM was replaced (nr_gpu_sync): the pictures kept are out of date */
 void nr_fx_reset(nr_fx *fx);
+/* every renderer forgets, at its next nr_fx_reset, all it knows of the frames
+ * before, as if it had just been started (tests that go on to another scene) */
+void nr_fx_restart(void);
 /* texture with the finished picture for this display state and its size, or
  * -1: show the VRAM as usual */
 int nr_fx_picture(nr_fx *fx, const nr_rdisplay *d, int *w, int *h);
@@ -118,5 +127,7 @@ void nr_fx_set_probe(nr_fx_probe fn, void *user);
 
 /* complete source of a program for tests and tools; malloc'd */
 char *nr_fx_source(int language, int prog, const nr_scene_settings *s);
+/* vertex shader of the NR_FXL_SM6 programs */
+const char *nr_fx_dxr_vs(void);
 
 #endif

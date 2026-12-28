@@ -436,10 +436,23 @@ is written to the RAM or the VRAM, and nothing is stored on disk.
 - **Reflection probe** (`reflection_probes`): six 128-pixel pictures around
   the player's car, two redrawn per frame, plus a blurred copy.
 - **Ray tracing** (`rt_*`; `src/render/rtgeo.c`): the pixel shaders walk a tree
-  of boxes kept in textures, so no RTX card, DXR or extra library is needed.
-  Shader Model 3 has no integers: not on Direct3D 9. Sun shadows (1, 2 or 4
+  of boxes kept in textures, so no RTX card or extra library is needed.
+  Shader Model 3 has no integers: not on Direct3D 9. On Direct3D 12 the ray
+  tracing units of the card do that work where it has them (`rt_dxr`, on by
+  default; below). Sun shadows (1, 2 or 4
   rays), ambient light with one bounce (1, 2 or 5), reflections where the
   screen has nothing to show (1). The rays see the uncurved meshes.
+
+**DXR** (`rt_dxr`; "rays by the card" in `src/platform/win32/vb_d3d12.c`): one
+tree per mesh, built once, and one over the cars and objects, built every
+frame. The same pixel shaders then ask them with ray queries (DXR 1.1, Shader
+Model 6.5) in place of the walk of their own; everything around it is shared,
+so the picture is the same. It needs Windows 10 2004 or later and a card with
+DXR 1.1 (made for GeForce RTX, Radeon RX 6000 and later, Arc; tried on an RTX
+3060). Without them the log says `rays traced by shaders` and nothing else
+changes. Windows has no compiler for Shader Model 6, so these programs come
+compiled in `d3d12_dxil.h` (after a change to `scenefx.fx`:
+`scripts/gen_dxr.py`; the test `scene` fails when they are out of date).
 
 About 16,000 triangles per frame with everything on; the detail is lowered
 above 26,000. The work is spread over up to 8 threads.
@@ -466,7 +479,7 @@ of the drawing. Frames late because of the emulation leave it alone.
 | Anisotropic filtering, dynamic resolution, draw batching, culling of what is off screen | done |
 | Synthesised sound | done: rain and wind |
 | DLSS, FSR 2/3/4, XeSS | not done: their SDKs are needed |
-| Ray-traced reflections, shadows and global illumination | done: `rt_*`, in pixel shaders; not with DXR |
+| Ray-traced reflections, shadows and global illumination | done: `rt_*`, in pixel shaders or with DXR (Direct3D 12) |
 | Reflection probes | done: `reflection_probes`, one around the player's car |
 | Tessellation, displacement, terrain, levels of detail | done on the processor: `models`, `terrain`, `draw_distance` |
 | Vegetation, decals | done: `grass`, `decals` |
@@ -485,12 +498,14 @@ night, hills, beach):
 | Effects off against the build before them | identical pixels: 24 frames (race, results; Direct3D 9/11/12, OpenGL; mask bit test) |
 | `high` with every option of the 3D and the probe, against Direct3D 11 | Direct3D 10 identical, Direct3D 12 within 1/255, OpenGL and Direct3D 9 within 8/255 |
 | The same with the three kinds of rays | Direct3D 10 identical, Direct3D 12 within 1/255, OpenGL within 6/255 |
+| Rays by the card (DXR) against the shaders, Direct3D 12 | within 1/255 on Copper Canyon, 4/255 on the hills; the shaders give the same pixels as before DXR on Direct3D 11, 12 and OpenGL |
+| Cost of the passes with rays, both ways in the same frames, 960×720 | with DXR 2.0 (`low`), 2.2 (`medium`) and 2.5 (`high`) times less, the tree of each frame included. Measured with the card held under 25% of its time, so only the ratio counts |
 | The view traced by rays against the drawn one (`NR_SCENE_DEBUG=11`) | the same scene, cars, wheels and textures included |
 | Console VRAM | the golden checksums are unchanged |
 | Processor time per frame the game draws, 960×720 | `high` 0.9 ms geometry + 2.6 ms effects; `ultra` 3.7 + 3.9 ms |
 | Drawing with the wait for the graphics card, `high` with relief and distance, 960×720 | 10.5 ms; with the three kinds of rays 11.7 (`low`) to 14.9 ms (`high`) |
 | Pace | the console's with `ultra` and the three kinds of rays on Direct3D 11 and 12 (Ryzen 7 5700X, nothing else running; with test programs running beside it, 0.7 of it); the rays add about 2 s of start on Direct3D (shaders) |
-| Direct3D 12 under Microsoft's debug layer | no messages: one and two players, `ultra` with rays, MSAA 8x with dynamic resolution, FSR 1.0 |
+| Direct3D 12 under Microsoft's debug layer | no messages: one and two players, `ultra` with rays, MSAA 8x with dynamic resolution, FSR 1.0; DXR with one and two players, rain, and its trees thrown away and rebuilt every 7 frames |
 | Draw calls without effects | 674 to 390 per frame in the race, 941 to 354 in the last part of another |
 
 ## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4 (prepared, not active yet)

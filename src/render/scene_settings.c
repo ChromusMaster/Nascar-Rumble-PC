@@ -35,6 +35,7 @@ static const field k_f[] = {
     { "rt_shadows", K_BOOL, AT(rt_shadows), { NULL } },
     { "rt_light", K_BOOL, AT(rt_light), { NULL } },
     { "rt_quality", K_ENUM, AT(rt_quality), { "low", "medium", "high" } },
+    { "rt_dxr", K_BOOL, AT(rt_dxr), { NULL } },
     { "fog", K_UNIT, AT(fog), { NULL } },
     { "light_shafts", K_BOOL, AT(light_shafts), { NULL } },
     { "god_rays", K_BOOL, AT(god_rays), { NULL } },
@@ -67,7 +68,7 @@ static const field k_f[] = {
 const char *const nr_scene_keys[] = {
     "depth_buffer", "models", "terrain", "draw_distance", "grass", "decals",
     "ao", "ao_strength", "shadows", "shadow_strength", "contact_shadows", "baked_light", "materials", "reflections", "reflection_probes",
-    "rt_reflections", "rt_shadows", "rt_light", "rt_quality", "fog",
+    "rt_reflections", "rt_shadows", "rt_light", "rt_quality", "rt_dxr", "fog",
     "light_shafts", "god_rays", "clouds", "weather", "weather_amount", "weather_sound", "sky", "sun_azimuth", "sun_elevation", "bloom", "lens_flare",
     "lens_dirt", "motion_blur", "depth_of_field", "chromatic_aberration", "vignette", "grain", "heat_haze", "camera_shake",
     "auto_exposure", "lut", "lut_strength", "taa", "smaa", "dynamic_resolution", NULL
@@ -77,6 +78,7 @@ void nr_scene_defaults(nr_scene_settings *s)
 {
     memset(s, 0, sizeof(*s));
     s->rt_quality = NR_SC_RT_MEDIUM;
+    s->rt_dxr = true;
     s->ao_strength = 0.7f;
     s->shadow_strength = 0.7f;
     s->weather_amount = 0.7f;
@@ -183,6 +185,7 @@ void nr_scene_preset(nr_scene_settings *s, int p)
     d.lut_strength = s->lut_strength;
     d.dynamic_resolution = s->dynamic_resolution;
     d.rt_quality = s->rt_quality;
+    d.rt_dxr = s->rt_dxr;
     memcpy(d.sky, s->sky, sizeof(d.sky));
     memcpy(d.lut, s->lut, sizeof(d.lut));
     *s = d;

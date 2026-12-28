@@ -286,6 +286,7 @@ static void test_rays(void)
         m[n].v = (const float (*)[3])v[n]; m[n].f = f[n]; m[n].nv = 3000; m[n].nf = 1000; m[n].serial = 10u + (u32)n;
     }
     CHECK(nr_rtgeo_add(&g, &m[0]) == 0 && nr_rtgeo_add(&g, &m[1]) == 1 && nr_rtgeo_add(&g, &m[0]) == 0 && g.tris == 2000 && g.changed);
+    CHECK(g.mesh[0].first == 0 && g.mesh[0].count == 1000 && g.mesh[1].first == 1000 && g.mesh[1].count == 1000);
     for (i = 0; i < 4000; i++) {
         float o[3], d[3], l, a, b;
         n = i & 1;

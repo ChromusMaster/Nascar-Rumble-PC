@@ -23,8 +23,8 @@ typedef struct {
     float (*node)[4], (*tri)[4]; /* whole rows of NR_RTG_WIDTH texels */
     int node_rows, tri_rows;     /* rows allocated: the size of the textures */
     u32 nodes, tris;             /* in use */
-    struct { u32 serial, root, end; } mesh[NR_RTG_MESHES];
-    int meshes;
+    struct { u32 serial, root, end, first, count; } mesh[NR_RTG_MESHES];
+    int meshes;                  /* first, count: its triangles */
     bool changed;                /* to be uploaded again */
 } nr_rtgeo;
 

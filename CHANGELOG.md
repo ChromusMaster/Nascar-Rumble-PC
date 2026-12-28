@@ -27,6 +27,9 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - Reflections of what is not on screen: a probe around the car, or rays.
   Ray-traced reflections, sun shadows and ambient light on any card with
   OpenGL or Direct3D 10 to 12, with options in the launcher.
+- DXR on Direct3D 12 (`scene.rt_dxr`, on by default): the ray tracing units of
+  the card trace those rays, for the same picture at 2.0 to 2.5 times less
+  work. Cards without them keep using the shaders.
 - Models of the user's own in asset packs (`models/<id>.obj`), and a dump of
   the game's as a starting point.
 - The layout of the models and of the track in memory is documented
@@ -34,6 +37,11 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - Fixed: the cars were only found on Copper Canyon (their records lie elsewhere
   on other tracks), so the 3D sound and the motion of the cars in the scene
   effects were wrong on the other tracks.
+- Direct3D keeps its compiled shaders (`shaders/` in the settings folder): only
+  the first start with a set of effects compiles them.
+- Tests: the checks with the game's data run side by side, and
+  `nr_render_check` compares the renderers without a window, both within a
+  quarter of the computer; `scripts/limit.py` keeps any other command to it.
 - Direct3D 12 prepares a picture while the graphics card still draws the last
   one (it waited for every one before): with `ultra` and rays the race went
   from 0.77 of the console's pace to all of it.

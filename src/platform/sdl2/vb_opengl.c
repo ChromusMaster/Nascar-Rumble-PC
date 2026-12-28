@@ -123,6 +123,8 @@ typedef struct {
     int sx, sy, S, ax, ay;
     int ms;                       /* MSAA samples of the VRAM target (1 = off) */
     int win_w, win_h;
+    bool offscreen;               /* a hidden window has no pixels of its own: the picture goes to `screen` */
+    gtex screen;
     int max_tex;
     bool glsl420;                 /* the context accepts #version 420 */
     bool cas_tried, fsr_tried;    /* AMD programs built once, when first enabled */
@@ -231,7 +233,7 @@ static void set_target(glb *d, const gtex *t)
         GL.Viewport(0, 0, t->w, t->h);
         d->cbd.target[0] = (float)t->w; d->cbd.target[1] = (float)t->h; d->cbd.target[3] = 0;
     } else {
-        GL.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        GL.BindFramebuffer(GL_FRAMEBUFFER, d->offscreen ? d->screen.fbo : 0);
         GL.Viewport(0, 0, d->win_w, d->win_h);
         d->cbd.target[0] = (float)d->win_w; d->cbd.target[1] = (float)d->win_h; d->cbd.target[3] = 1;
     }
@@ -716,6 +718,7 @@ static bool gl_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char
     d->ops.ctx = d;
     d->ops.draw = op_draw; d->ops.upload = op_upload; d->ops.fill = op_fill; d->ops.copy = op_copy; d->ops.refresh = op_refresh;
     nr_sdl_gl_size(d->win, &d->win_w, &d->win_h);
+    d->offscreen = b->offscreen;
     if (!gl_configure(b, nr_gfx_fit(s, b->max_vram_scale, &fit))) { snprintf(err, n, "initial settings not supported (texture size limit %d)", d->max_tex); return false; }
     return true;
 }
@@ -812,7 +815,7 @@ static void capture(nr_vbackend *b, glb *d)
     u32 *px = (u32 *)realloc(b->cap_px, (size_t)w * h * 4), *row;
     if (!px) return;
     b->cap_px = px;
-    GL.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    GL.BindFramebuffer(GL_READ_FRAMEBUFFER, d->offscreen ? d->screen.fbo : 0);
     GL.PixelStorei(GL_PACK_ALIGNMENT, 4);
     GL.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
     row = (u32 *)malloc((size_t)w * 4);
@@ -853,6 +856,7 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
     GLuint src = 0;
     int sw = 0, sh = 0, x, y, w, h;
     nr_sdl_gl_size(d->win, &d->win_w, &d->win_h);
+    if (d->offscreen && !t_make(d, &d->screen, d->win_w, d->win_h, true)) return;
     if (p->use_hires && p->display && !p->display->rgb24) {
         int ow = (p->display->width > 0 ? p->display->width : 320) * d->S, oh = (p->display->height > 0 ? p->display->height : 240) * d->S;
         int id = nr_fx_picture(d->fx, p->display, &sw, &sh);   /* with the scene effects */
@@ -942,7 +946,8 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
         blend(d, -1);
     }
     if (b->capture_next) { b->capture_next = false; capture(b, d); }
-    SDL_GL_SwapWindow(d->win);
+    if (d->offscreen) GL.Finish();
+    else SDL_GL_SwapWindow(d->win);
 }
 
 static void gl_shutdown(nr_vbackend *b)
@@ -959,7 +964,7 @@ static void gl_shutdown(nr_vbackend *b)
             for (i = 0; i < NR_FXP_COUNT; i++) if (d->fxp[i]) GL.DeleteProgram(d->fxp[i]);
             t_free(d, &d->vram); t_free(d, &d->vread); t_free(d, &d->internal);
             t_free(d, &d->upload); t_free(d, &d->picture); t_free(d, &d->overlay);
-            t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->aa); t_free(d, &d->atlas);
+            t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->aa); t_free(d, &d->atlas); t_free(d, &d->screen);
             for (i = 0; i < GP_COUNT; i++) if (d->prog[i]) GL.DeleteProgram(d->prog[i]);
             if (d->vbo) GL.DeleteBuffers(1, &d->vbo);
             if (d->vao) GL.DeleteVertexArrays(1, &d->vao);

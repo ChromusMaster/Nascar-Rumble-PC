@@ -494,12 +494,18 @@ exit). None of these was triggered by the game in the tests.
    exist; the renderer integration (the SDKs) is open; the depth, motion and
    jitter they need exist since the scene effects (MSAA was done on 2026-12-23), see
    [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
+0d. Tests within a quarter of the computer (2026-12-28): the parallel checks
+   with the game's data, `nr_render_check`, the kept shaders and
+   `scripts/limit.py` are compiled (GCC and MSVC, warnings as errors) but have
+   not been run yet; nor have the checks with the game's data after DXR.
+   Open: run them, compare `nr_render_check --fresh 1 --save` with a normal
+   `--ref`, and write down the times.
 0c. Scene effects and the 3D built again (branch `claude-features-v3`,
    2026-12-27): checked on four tracks in short runs (Copper Canyon also with
    two players, menus, pause, results). Open: the other tracks (tunnels,
    water), whole races, other graphics cards, Linux, and the values of each
-   effect by eye while driving. Ray tracing with DXR is not done: it needs
-   the DXC compiler, and the shaders used now run on any card.
+   effect by eye while driving. DXR (2026-12-28) was tried on a GeForce RTX
+   3060 only; Radeon and Arc are open.
 0d. Anisotropic filtering: done on 2026-12-27
    ([GRAPHICS.md](GRAPHICS.md#anisotropic-filtering)). (AMD FSR 1.0 and CAS, formerly 0c and part of 0d, work since 2026-12-22:
    see "Validated on the branch `claude-features`".)

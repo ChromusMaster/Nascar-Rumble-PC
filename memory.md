@@ -131,6 +131,13 @@ seems to need one, stop and ask the user.
 - **CI:** `.github/workflows/security.yml` — unit (Linux/Windows), windows-gui
   (MSYS2 SDL3 + D3D), sanitizers (ASan/UBSan), CodeQL `security-and-quality`
   (not uploaded: the repository's CodeQL default setup owns the Security tab).
+- **Load limit (the user, 2026-12-28):** on the user's computer no build and no
+  test may take more than 25% of the CPU, and no test more than 25% of the
+  graphics card, also in debug mode: heat can damage the hardware. It counts
+  for everything running at once. `scripts/limit.py` runs any command within
+  it; `nrtests` and `nr_render_check` keep to it by themselves
+  (docs/TESTS.md). While the user works, tests must not open windows: compare
+  the renderers with `nr_render_check`.
 - **Line endings:** sources are CRLF in the working copy on Windows; keep
   the existing style of each file.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
@@ -286,3 +293,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-23 — Claude (claude-features-v2) — AMD FSR 1.0 / CAS audit: passes in AMD's order (colour before, screen effects after), RCAS noise detection and a noise floor for the console's dither; A/B numbers in docs/GRAPHICS.md; every Markdown file refreshed.
 - 2026-12-23 — Claude (claude-features-v2) — MSAA on the five GPU renderers and FXAA (own implementation) on every renderer; the other anti-aliasing methods assessed in docs/GRAPHICS.md.
 - 2026-12-27 — Claude (claude-features-v3) — scene effects on the GPU renderers (docs/GRAPHICS.md, "Scene effects"), anisotropic filtering, dynamic resolution; after a change to scenefx.fx run scripts/gen_scenefx.py. The 3D built again from RAM (src/app/scene_geom.c; layout in docs/FORMATS.md, "In memory"), probe, ray tracing in pixel shaders, models in asset packs; race objects are found through the list at 800B5B08, never at a fixed address.
+- 2026-12-28 — Claude (claude-features-v3) — DXR on Direct3D 12 (`rt_dxr`); after a change to scenefx.fx run scripts/gen_scenefx.py, build, then scripts/gen_dxr.py. Load limit of 25% for builds and tests added to the working facts.

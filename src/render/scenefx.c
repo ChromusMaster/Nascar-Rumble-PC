@@ -3,7 +3,6 @@
 #include "scene_files.h"
 #include "scenefx_src.h"
 #include "ffx.h"
-#include "rtgeo.h"
 #include "../common/thread.h"
 
 #include <math.h>
@@ -85,10 +84,11 @@ struct nr_fx {
     double probe_at[6][3], probe_mid[3];
     int probe_next, probe_done, probe_player;
     nr_rtgeo rt;                  /* geometry for the rays */
-    bool rt_told;
+    bool rt_told, dxr;            /* dxr: some program uses the ray tracing of the card */
     float (*tv)[3];               /* vertices of the track in a cascade */
     u32 tv_cap;
     u64 ns, ns_shadows, drawn;    /* CPU time spent here */
+    u32 epoch;                    /* of nr_fx_restart */
 };
 
 static nr_fx_probe g_probe;
@@ -189,6 +189,9 @@ static bool has_air(const nr_scene_settings *s)
     return has_fog(s) || s->god_rays || s->clouds > 0.0f || s->sky[0] || s->weather != NR_SC_WX_CLEAR;
 }
 
+/* does this program trace rays? */
+static bool traces(const nr_scene_settings *s, int p) { return p == NR_FXP_RTSUN || p == NR_FXP_RTLIGHT || (p == NR_FXP_SSR && s->rt_reflections); }
+
 /* does this setting need the program? */
 static bool wants(const nr_scene_settings *s, int p)
 {
@@ -229,7 +232,8 @@ char *nr_fx_source(int language, int prog, const nr_scene_settings *s)
     text t;
     memset(&t, 0, sizeof(t));
     if (prog < 0 || prog >= NR_FXP_COUNT) return NULL;
-    add(&t, language == NR_FXL_GLSL ? k_pro_glsl : language == NR_FXL_SM4 ? k_pro_sm4 : k_pro_sm3);
+    add(&t, language == NR_FXL_GLSL ? k_pro_glsl : language == NR_FXL_SM3 ? k_pro_sm3 : k_pro_sm4);
+    if (language == NR_FXL_SM6) add(&t, "#define DXR 1\n");
 #define DEF(c, d) if (c) add(&t, "#define " d " 1\n")
     if (prog == NR_FXP_AO) DEF(s->ao == NR_SC_AO_SSGI, "F_GI");
     if (prog == NR_FXP_LIGHT) {
@@ -239,7 +243,7 @@ char *nr_fx_source(int language, int prog, const nr_scene_settings *s)
         add(&t, s->probes || s->rt_reflections ? "#define REFL_CAR 0.06\n#define REFL_GLASS 0.09\n#define REFL_RIM 0.42\n" : "#define REFL_CAR 0.05\n#define REFL_GLASS 0.0\n#define REFL_RIM 0.55\n");
     }
     if (prog == NR_FXP_SSR) { DEF(s->probes, "F_PROBE"); DEF(s->rt_reflections, "F_RT"); }
-    if (prog == NR_FXP_RTSUN || prog == NR_FXP_RTLIGHT || (prog == NR_FXP_SSR && s->rt_reflections)) add(&t, s->rt_quality == NR_SC_RT_LOW ? "#define RT_STEPS 160\n" : "#define RT_STEPS 420\n");
+    if (traces(s, prog) && language != NR_FXL_SM6) add(&t, s->rt_quality == NR_SC_RT_LOW ? "#define RT_STEPS 160\n" : "#define RT_STEPS 420\n");
     if (prog == NR_FXP_FOG) { DEF(s->light_shafts && has_shadows(s), "F_SHAFTS"); DEF(s->light_shafts, "F_NOISE"); }
     if (prog == NR_FXP_AIR) { DEF(s->sky[0], "F_SKY"); DEF(s->clouds > 0.0f, "F_CLOUDS"); DEF(has_fog(s), "F_FOG"); DEF(s->god_rays, "F_RAYS"); DEF(s->weather != NR_SC_WX_CLEAR && !s->sky[0], "F_GREY"); }
     if (prog == NR_FXP_LIGHT || prog == NR_FXP_AIR) { DEF(s->weather == NR_SC_WX_RAIN, "F_RAIN"); DEF(s->weather == NR_SC_WX_SNOW, "F_SNOW"); }
@@ -252,15 +256,46 @@ char *nr_fx_source(int language, int prog, const nr_scene_settings *s)
     if (prog == NR_FXP_LIGHT || prog == NR_FXP_SSR || prog == NR_FXP_FOG || prog == NR_FXP_AIR || prog == NR_FXP_FINAL) add(&t, k_fx_noise);
     if (prog == NR_FXP_SSR || prog == NR_FXP_AIR || prog == NR_FXP_PROBESKY) add(&t, k_fx_env);
     if (prog == NR_FXP_SSR && s->probes) add(&t, k_fx_probelib);
-    if (prog == NR_FXP_RTSUN || prog == NR_FXP_RTLIGHT || (prog == NR_FXP_SSR && s->rt_reflections)) add(&t, k_fx_rtlib);
+    if (traces(s, prog)) add(&t, k_fx_rtlib);
     if (prog == NR_FXP_LIGHT || prog == NR_FXP_FOG) add(&t, k_fx_shadowlib);
     add(&t, body[prog]);
-    add(&t, language == NR_FXL_GLSL ? k_end_glsl : language == NR_FXL_SM4 ? k_end_sm4 : k_end_sm3);
+    add(&t, language == NR_FXL_GLSL ? k_end_glsl : language == NR_FXL_SM3 ? k_end_sm3 : k_end_sm4);
     if (t.bad) { free(t.p); return NULL; }
     return t.p;
 }
 
+const char *nr_fx_dxr_vs(void) { return k_fx_dxrvs; }
+
 /* ------------------------------------------------------------- setup */
+
+static u32 g_epoch;
+void nr_fx_restart(void) { g_epoch++; }
+
+/* what is known of the frames before: as in a new one */
+static void forget(nr_fx *fx)
+{
+    memset(fx->sl, 0, sizeof(fx->sl));
+    fx->count = 0;
+    fx->frame = 0;
+    memset(fx->last, 0, sizeof(fx->last));
+    memset(fx->hist, 0, sizeof(fx->hist));
+    memset(fx->expo, 0, sizeof(fx->expo));
+    fx->expo_ok[0] = fx->expo_ok[1] = false;
+    fx->last_w = fx->last_h = 0;
+    fx->jx = fx->jy = 0.0f;
+    fx->zenith[0] = 0.10f; fx->zenith[1] = 0.22f; fx->zenith[2] = 0.50f;
+    fx->horizon[0] = 0.42f; fx->horizon[1] = 0.50f; fx->horizon[2] = 0.62f;
+    fx->shake_v = fx->shake_hit = fx->last_speed = 0.0f;
+    fx->t = 0.0;
+    memset(fx->cs, 0, sizeof(fx->cs));
+    fx->cs_player = 0;
+    memset(fx->org, 0, sizeof(fx->org));
+    memset(fx->probe_at, 0, sizeof(fx->probe_at));
+    memset(fx->probe_mid, 0, sizeof(fx->probe_mid));
+    fx->probe_next = fx->probe_done = fx->probe_player = 0;
+    nr_rtgeo_clear(&fx->rt);
+    fx->epoch = g_epoch;
+}
 
 nr_fx *nr_fx_new(const nr_fx_ops *ops)
 {
@@ -271,8 +306,7 @@ nr_fx *nr_fx_new(const nr_fx_ops *ops)
     if (!fx->vn) { free(fx); return NULL; }
     fx->o = *ops;
     fx->debug = e ? atoi(e) : 0;
-    fx->zenith[0] = 0.10f; fx->zenith[1] = 0.22f; fx->zenith[2] = 0.50f;
-    fx->horizon[0] = 0.42f; fx->horizon[1] = 0.50f; fx->horizon[2] = 0.62f;
+    forget(fx);
     return fx;
 }
 
@@ -468,17 +502,26 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
         s = &fx->s;
     }
     if (!nr_scene_active(&s->scene)) { fx->ready = false; return; }
-    if (fx->built_once && same_build(&fx->built, &s->scene)) return;
+    if (fx->built_once && same_build(&fx->built, &s->scene) && (!has_rays(&s->scene) || fx->built.rt_dxr == s->scene.rt_dxr)) return;
     fx->built = s->scene;
     fx->built_once = true;
     fx->ready = true;
+    fx->dxr = false;
     for (p = 0; p < NR_FXP_COUNT; p++) {
         char *src;
         bool ok;
         fx->prog[p] = false;
         if (!wants(&s->scene, p) && !(p == NR_FXP_DEBUG && fx->debug)) continue;
-        src = nr_fx_source(fx->o.language, p, &s->scene);
         err[0] = 0;
+        if (fx->o.program_dxr && s->scene.rt_dxr && traces(&s->scene, p)) {
+            src = nr_fx_source(NR_FXL_SM6, p, &s->scene);
+            ok = src && fx->o.program_dxr(fx->o.ctx, p, src, err, sizeof(err));
+            free(src);
+            if (ok) { fx->prog[p] = fx->dxr = true; n++; continue; }
+            NR_WARN("video", "scene effects: program '%s' without the ray tracing of the card: %s", k_prog_name[p], err[0] ? err : "out of memory");
+            err[0] = 0;
+        }
+        src = nr_fx_source(fx->o.language, p, &s->scene);
         ok = src && fx->o.program(fx->o.ctx, p, src, err, sizeof(err));
         free(src);
         if (!ok) {
@@ -493,7 +536,7 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
     if (fx->ready && !fx->noise_ok) fx->ready = false;
     fx->env_ok = fx->ready && s->scene.sky[0] && load_sky(fx, s->scene.sky);
     fx->lut_ok = fx->ready && s->scene.lut[0] && fx->prog[NR_FXP_LUT] && load_lut(fx, s->scene.lut);
-    if (fx->ready) NR_INFO("video", "scene effects ready: %d programs", n);
+    if (fx->ready) NR_INFO("video", "scene effects ready: %d programs%s", n, !has_rays(&s->scene) ? "" : fx->dxr ? ", rays traced by the card (DXR)" : ", rays traced by shaders");
     else NR_WARN("video", "scene effects not used");
 }
 
@@ -502,6 +545,7 @@ bool nr_fx_active(const nr_fx *fx) { return fx && fx->ready; }
 void nr_fx_reset(nr_fx *fx)
 {
     if (!fx) return;
+    if (fx->epoch != g_epoch) forget(fx);
     fx->sl[0].valid = fx->sl[1].valid = false;
     fx->hist_ok[0] = fx->hist_ok[1] = false;
     fx->last_ok[0] = fx->last_ok[1] = false;
@@ -1377,6 +1421,12 @@ static bool setup_rays(nr_fx *fx, const nr_rlist *l, const nr_scene_view *v, int
     }
     set4(c[38], (float)sx, (float)sy, (float)n, (float)fx->rt.mesh[0].end);
     set4(c[39], (float)v->cam[0], (float)v->cam[1], (float)v->cam[2], 0.0f);
+    if (fx->dxr && !fx->o.rays(fx->o.ctx, &fx->rt, (const float (*)[4])c, n)) {
+        if (!fx->rt_told) NR_WARN("video", "the card could not take the geometry for the rays: none are traced");
+        fx->rt_told = true;
+        set4(c[38], 0, 0, 0, 0);
+        return false;
+    }
     return true;
 }
 

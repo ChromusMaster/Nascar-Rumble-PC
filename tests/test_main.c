@@ -22,6 +22,7 @@
 #include "../src/input/hidparse.h"
 #include "../src/common/proc.h"
 #include "../src/common/paths.h"
+#include "../src/common/thread.h"
 #include "step_check.h"
 #include "../src/launcher/ltext.h"
 #include "../src/launcher/l10n.h"
@@ -951,6 +952,7 @@ static const char *k_race_script =
 static const nr_gfx_settings *g_test_gfx;   /* enhanced rendering for the next run (NULL = console) */
 static const char *g_test_memcard;          /* memory card for the next run (NULL = none) */
 static bool g_test_pad2;                    /* controller in port 2 for the next run */
+static int g_test_threads;                  /* of the software renderer (0 = as many as there are processors) */
 
 /* Two-player scripts: "2 Players" in the menu, then both controllers drive
  * through split screen. They differ only in when the input starts. */
@@ -1367,6 +1369,7 @@ static bool start_game(nr_app *a, const char *path, const char *script, bool ver
     a->opt.verify_natives = verify;
     if (script) nr_strlcpy(a->opt.input_script, script, sizeof(a->opt.input_script));
     if (g_test_gfx) a->opt.gfx = *g_test_gfx;
+    a->opt.threads = g_test_threads;
     if (!nr_app_start(a)) return false;
     if (!verify && a->report.exe_sha1_match && getenv("NR_TEST_GEOMETRY")) {
         int before = a->p->novr;
@@ -1402,17 +1405,40 @@ static u32 golden_get(const char *key)
     return v;
 }
 
-static void test_data(bool update_golden)
-{
-    const char *path = getenv("NR_DISC");
-    nr_app a;
-    u32 boot1, boot2, race, race2p[2];
-    int i, ok = 0, total = 0;
-    fprintf(stderr, "[game data]\n");
-    if (!path || !*path) { fprintf(stderr, "  SKIPPED (set NR_DISC to the path of your disc image to run)\n"); g_skip++; return; }
+/* The checks with the game's data are seven runs of the game that do not
+ * depend on each other. Each one is a program of its own ("--data-part"), as
+ * many at once as the processors this program may use (nr_cpu_limit); the
+ * one that started them adds up what they report. "--serial" runs them one
+ * after another in this program, for a debugger. */
+enum { PART_ENHANCED, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
+static const struct { const char *name; int threads; } k_part[PART_COUNT] = {     /* the longest ones first */
+    { "enhanced", 2 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
+};
+static bool g_serial;
 
+/* every part writes its own input script: they run at the same time */
+static const char *script_file(const char *name, const char *text)
+{
+    static char path[64];
+    snprintf(path, sizeof(path), "nrtest_%s.txt", name);
+    if (!nr_write_file(path, text, strlen(text))) fprintf(stderr, "  cannot write %s\n", path);
+    return path;
+}
+
+static void remove_script(const char *name)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "nrtest_%s.txt", name);
+    remove(path);
+}
+
+static u32 data_boot(const char *path)
+{
+    nr_app a;
+    u32 crc, again;
+    int i, ok = 0, total = 0;
     /* identification + every LSC decodes natively */
-    boot1 = run_to(path, NULL, 400, false, &a);
+    crc = run_to(path, NULL, 400, false, &a);
     CHECK_EQ(a.report.status, NR_GAME_OK);
     CHECK(a.p->cd.sectors_read > 0);
     for (i = 0; i < nr_iso_count(a.disc); i++) {
@@ -1433,179 +1459,291 @@ static void test_data(bool update_golden)
     nr_app_shutdown(&a);
 
     /* determinism */
-    boot2 = run_to(path, NULL, 400, false, NULL);
-    CHECK_EQ(boot1, boot2);
+    again = run_to(path, NULL, 400, false, NULL);
+    CHECK_EQ(crc, again);
+    return crc;
+}
 
-    /* native routines are bit-exact against the original code */
-    {
-        u32 crc;
-        int k;
-        nr_app v;
-        crc = run_to(path, NULL, 1500, true, &v);
-        (void)crc;
-        for (k = 0; k < v.p->novr; k++) {
-            CHECK_EQ(v.p->ovr[k].verified_bad, 0);
-            if (!v.p->ovr[k].observe_only) CHECK(v.p->ovr[k].verified_ok > 0);
-        }
-        nr_app_shutdown(&v);
+/* native routines are bit-exact against the original code */
+static u32 data_verify(const char *path)
+{
+    int k;
+    nr_app v;
+    run_to(path, NULL, 1500, true, &v);
+    for (k = 0; k < v.p->novr; k++) {
+        CHECK_EQ(v.p->ovr[k].verified_bad, 0);
+        if (!v.p->ovr[k].observe_only) CHECK(v.p->ovr[k].verified_ok > 0);
     }
+    nr_app_shutdown(&v);
+    return 0;
+}
 
-    /* memory card: Game Options > Load and Save > Save on a new card, then
-     * check the directory entry written to the card image (the game first
-     * reports "Save Not Found", saves, and the file holds the EA save). */
-    {
-        static const char k_save_script[] =
-            "3610 cross\n3618 none\n3660 triangle\n3668 none\n3700 down\n3706 none\n3720 down\n3726 none\n"
-            "3740 down\n3746 none\n3760 down\n3766 none\n3780 down\n3786 none\n3810 cross\n3818 none\n"
-            "3840 down\n3846 none\n3860 down\n3866 none\n3890 cross\n3898 none\n3955 up\n3961 none\n"
-            "3975 cross\n3983 none\n";
-        u8 *mc = NULL;
-        long n;
-        char card[1024];
-        /* the engine keeps relative card names in its data folder, which is
-         * not the working directory when the tests run from elsewhere */
-        nr_data_path(card, sizeof(card), "nrtest_card.mcd");
-        remove(card);
-        nr_write_file("nrtest_save.txt", k_save_script, strlen(k_save_script));
-        g_test_memcard = "nrtest_card.mcd";
-        run_to(path, "nrtest_save.txt", 4300, false, NULL);
-        g_test_memcard = NULL;
-        n = nr_read_file(card, &mc);
-        CHECK_EQ(n, 128 * 1024);
-        if (n == 128 * 1024) {
-            CHECK(mc[0] == 'M' && mc[1] == 'C');
-            CHECK_EQ(mc[128], 0x51);                                   /* first block in use */
-            CHECK(memcmp(mc + 128 + 10, "BASLUS-01068", 12) == 0);     /* the game's save file */
-        }
-        free(mc);
-        remove(card);
-        remove("nrtest_save.txt");
+/* memory card: Game Options > Load and Save > Save on a new card, then
+ * check the directory entry written to the card image (the game first
+ * reports "Save Not Found", saves, and the file holds the EA save). */
+static u32 data_card(const char *path)
+{
+    static const char k_save_script[] =
+        "3610 cross\n3618 none\n3660 triangle\n3668 none\n3700 down\n3706 none\n3720 down\n3726 none\n"
+        "3740 down\n3746 none\n3760 down\n3766 none\n3780 down\n3786 none\n3810 cross\n3818 none\n"
+        "3840 down\n3846 none\n3860 down\n3866 none\n3890 cross\n3898 none\n3955 up\n3961 none\n"
+        "3975 cross\n3983 none\n";
+    u8 *mc = NULL;
+    long n;
+    char card[1024];
+    /* the engine keeps relative card names in its data folder, which is
+     * not the working directory when the tests run from elsewhere */
+    nr_data_path(card, sizeof(card), "nrtest_card.mcd");
+    remove(card);
+    g_test_memcard = "nrtest_card.mcd";
+    run_to(path, script_file("card", k_save_script), 4300, false, NULL);
+    g_test_memcard = NULL;
+    n = nr_read_file(card, &mc);
+    CHECK_EQ(n, 128 * 1024);
+    if (n == 128 * 1024) {
+        CHECK(mc[0] == 'M' && mc[1] == 'C');
+        CHECK_EQ(mc[128], 0x51);                                   /* first block in use */
+        CHECK(memcmp(mc + 128 + 10, "BASLUS-01068", 12) == 0);     /* the game's save file */
     }
+    free(mc);
+    remove(card);
+    remove_script("card");
+    return 0;
+}
 
-    /* scripted race (menus, loading, 3D race) */
-    nr_write_file("nrtest_race.txt", k_race_script, strlen(k_race_script));
+/* scripted race (menus, loading, 3D race) */
+static u32 data_race(const char *path)
+{
+    nr_app ra;
+    u32 k, nz = 0, crc;
+    crc = run_to(path, script_file("race", k_race_script), 5600, false, &ra);
+    /* the race was actually reached: many 3D primitives in the last frames */
+    fprintf(stderr, "  primitives: %llu\n", (unsigned long long)ra.p->gpu.prims); CHECK(ra.p->gpu.prims > 100000);
+    /* RAM map (app/gamestate.h): the player's car is found, on its first
+     * lap; player 2 does not exist in a one-player race. Without a memory
+     * card the car is at 800C0B54 and has just hit the wall: the
+     * speedometer of frame 5,599 shows 38 mph and the RAM holds 39 at
+     * frame 5,600 (the HUD is drawn one frame later) */
     {
-        nr_app ra;
-        u32 k, nz = 0;
-        race = run_to(path, "nrtest_race.txt", 5600, false, &ra);
-        /* the race was actually reached: many 3D primitives in the last frames */
-        fprintf(stderr, "  primitives: %llu\n", (unsigned long long)ra.p->gpu.prims); CHECK(ra.p->gpu.prims > 100000);
-        /* RAM map (app/gamestate.h): the player's car is found, on its first
-         * lap; player 2 does not exist in a one-player race. Without a memory
-         * card the car is at 800C0B54 and has just hit the wall: the
-         * speedometer of frame 5,599 shows 38 mph and the RAM holds 39 at
-         * frame 5,600 (the HUD is drawn one frame later) */
+        nr_gamestate gs, g2;
+        CHECK(nr_gamestate_read(ra.p, 0, &gs) && gs.in_race);
+        fprintf(stderr, "  player car %08X: %u mph, lap %u\n", gs.car, gs.speed_mph, gs.lap + 1u);
+        CHECK_EQ(gs.car, 0x800C0B54u);
+        CHECK_EQ(gs.speed_mph, 39);
+        CHECK_EQ(gs.lap, 0);
+        CHECK_EQ(gs.position, 4);   /* the screen shows 4/6 */
+        /* the six cars, the camera (from the game's view record) and the
+         * voices the game places in the world (docs/RAM_MAP.md) */
         {
-            nr_gamestate gs, g2;
-            CHECK(nr_gamestate_read(ra.p, 0, &gs) && gs.in_race);
-            fprintf(stderr, "  player car %08X: %u mph, lap %u\n", gs.car, gs.speed_mph, gs.lap + 1u);
-            CHECK_EQ(gs.car, 0x800C0B54u);
-            CHECK_EQ(gs.speed_mph, 39);
-            CHECK_EQ(gs.lap, 0);
-            CHECK_EQ(gs.position, 4);   /* the screen shows 4/6 */
-            /* the six cars, the camera (from the game's view record) and the
-             * voices the game places in the world (docs/RAM_MAP.md) */
-            {
-                nr_gs_car cars[NR_GS_CARS_MAX];
-                nr_gs_camera cam;
-                nr_gs_voice vs[24];
-                int nc = nr_gamestate_cars(ra.p, cars, NR_GS_CARS_MAX), np = 0, k, humans = 0;
-                for (k = 0; k < nc; k++) humans += cars[k].control == 0x01;
-                CHECK_EQ(nc, 6);
-                CHECK_EQ(humans, 1);
-                CHECK(nr_gamestate_camera(ra.p, 0, &cam) && cam.from_view);
-                fprintf(stderr, "  camera %d %d %d forward %.3f %.3f %.3f\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.fwd[0], cam.fwd[1], cam.fwd[2]);
-                CHECK_EQ((u32)cam.pos[0], 169886u);
-                CHECK_EQ((u32)cam.pos[1], 35393u);
-                CHECK_EQ((u32)cam.pos[2], 683449u);
-                CHECK(nr_gamestate_voices(ra.p, &cam, vs));
-                for (k = 0; k < 24; k++) np += vs[k].placed;
-                fprintf(stderr, "  placed voices: %d\n", np);
-                CHECK(np >= 1);
-            }
-            CHECK(!nr_gamestate_read(ra.p, 1, &g2));
+            nr_gs_car cars[NR_GS_CARS_MAX];
+            nr_gs_camera cam;
+            nr_gs_voice vs[24];
+            int nc = nr_gamestate_cars(ra.p, cars, NR_GS_CARS_MAX), np = 0, k, humans = 0;
+            for (k = 0; k < nc; k++) humans += cars[k].control == 0x01;
+            CHECK_EQ(nc, 6);
+            CHECK_EQ(humans, 1);
+            CHECK(nr_gamestate_camera(ra.p, 0, &cam) && cam.from_view);
+            fprintf(stderr, "  camera %d %d %d forward %.3f %.3f %.3f\n", cam.pos[0], cam.pos[1], cam.pos[2], cam.fwd[0], cam.fwd[1], cam.fwd[2]);
+            CHECK_EQ((u32)cam.pos[0], 169886u);
+            CHECK_EQ((u32)cam.pos[1], 35393u);
+            CHECK_EQ((u32)cam.pos[2], 683449u);
+            CHECK(nr_gamestate_voices(ra.p, &cam, vs));
+            for (k = 0; k < 24; k++) np += vs[k].placed;
+            fprintf(stderr, "  placed voices: %d\n", np);
+            CHECK(np >= 1);
         }
-        /* kernel RAM reserved for translated texts (0x6000-0xBFFF) is never
-         * touched by the game or by the HLE kernel */
-        for (k = 0x6000; k < 0xC000; k++) if (ra.p->ram[k]) nz++;
-        CHECK_EQ(nz, 0);
-        /* every instruction-level model matches the interpreter on this code */
-        CHECK_EQ(nr_step_check(ra.p->ram, 32, stderr), 0);
-        if (getenv("NR_TEST_GEOMETRY")) {
-            int j;
-            check_native_progress(ra.p, &k_progress_race);   /* before the direct path tests run more code */
-            for (j = ra.p->novr >= GEOMETRY_TRIAL_COUNT ? ra.p->novr - GEOMETRY_TRIAL_COUNT : 0; j < ra.p->novr; ++j) {
-                const psx_override *o = &ra.p->ovr[j];
-                if (o->addr == 0x800103e4u) test_cross_wide(o);
-                if (o->addr == 0x80016140u || o->addr == 0x80048604u)
-                    test_transform_depth(o);
-                bool local = o->addr == 0x80038374u || o->addr == 0x80039844u ||
-                             o->addr == 0x8003bac0u;
-                if (local || o->addr == 0x800a4958u) test_geometry_block(o);
-                bool object = o->addr == 0x80048490u || o->addr == 0x8004852cu ||
-                              o->addr == 0x800485d4u || o->addr == 0x80048654u;
-                int index = j - (ra.p->novr - GEOMETRY_TRIAL_COUNT);
-                if (hot_case(o->addr) || o->addr == 0x8001a3a8u || o->addr == 0x800a0b30u || o->addr == 0x80062888u) {
-                    unsigned variant;
-                    CHECK(o->calls > o->declined);
-                    unsigned count = o->addr == 0x8001a3a8u ? 14 : o->addr == 0x800a0b30u ? 33 :
-                                     o->addr == 0x800a0990u ? 9 :
-                                     o->addr == 0x8001a1c8u ? 6 : 4;
-                    for (variant = 0; variant < count; ++variant)
-                        compare_geometry_variant(ra.p, o, variant);
-                }
-                if ((index >= 36 && index < 65) || geometry_case(o->addr))
-                    compare_geometry_case(ra.p, o);
-                /* These paths have direct tests outside the scripted race. */
-                CHECK(o->declined <= o->calls);
-                /* Continuations may arrive only when the next event is too close. */
-                if ((o->calls ||
-                    ((index < 65 || geometry_case(o->addr)) && !local && !object &&
-                     o->addr != 0x800103e4u && o->addr != 0x80048604u &&
-                    o->addr != 0x80018f2cu /* inside Ribbon, which now runs through it */))) {
-                    CHECK(o->calls > o->declined);
-                }
-                CHECK(o->resumed <= o->calls - o->declined);
-                fprintf(stderr, "  %s calls=%llu declined=%llu resumed=%llu\n", o->name,
-                        (unsigned long long)o->calls, (unsigned long long)o->declined,
-                        (unsigned long long)o->resumed);
+        CHECK(!nr_gamestate_read(ra.p, 1, &g2));
+    }
+    /* kernel RAM reserved for translated texts (0x6000-0xBFFF) is never
+     * touched by the game or by the HLE kernel */
+    for (k = 0x6000; k < 0xC000; k++) if (ra.p->ram[k]) nz++;
+    CHECK_EQ(nz, 0);
+    /* every instruction-level model matches the interpreter on this code */
+    CHECK_EQ(nr_step_check(ra.p->ram, 32, stderr), 0);
+    if (getenv("NR_TEST_GEOMETRY")) {
+        int j;
+        check_native_progress(ra.p, &k_progress_race);   /* before the direct path tests run more code */
+        for (j = ra.p->novr >= GEOMETRY_TRIAL_COUNT ? ra.p->novr - GEOMETRY_TRIAL_COUNT : 0; j < ra.p->novr; ++j) {
+            const psx_override *o = &ra.p->ovr[j];
+            if (o->addr == 0x800103e4u) test_cross_wide(o);
+            if (o->addr == 0x80016140u || o->addr == 0x80048604u)
+                test_transform_depth(o);
+            bool local = o->addr == 0x80038374u || o->addr == 0x80039844u ||
+                         o->addr == 0x8003bac0u;
+            if (local || o->addr == 0x800a4958u) test_geometry_block(o);
+            bool object = o->addr == 0x80048490u || o->addr == 0x8004852cu ||
+                          o->addr == 0x800485d4u || o->addr == 0x80048654u;
+            int index = j - (ra.p->novr - GEOMETRY_TRIAL_COUNT);
+            if (hot_case(o->addr) || o->addr == 0x8001a3a8u || o->addr == 0x800a0b30u || o->addr == 0x80062888u) {
+                unsigned variant;
+                CHECK(o->calls > o->declined);
+                unsigned count = o->addr == 0x8001a3a8u ? 14 : o->addr == 0x800a0b30u ? 33 :
+                                 o->addr == 0x800a0990u ? 9 :
+                                 o->addr == 0x8001a1c8u ? 6 : 4;
+                for (variant = 0; variant < count; ++variant)
+                    compare_geometry_variant(ra.p, o, variant);
             }
+            if ((index >= 36 && index < 65) || geometry_case(o->addr))
+                compare_geometry_case(ra.p, o);
+            /* These paths have direct tests outside the scripted race. */
+            CHECK(o->declined <= o->calls);
+            /* Continuations may arrive only when the next event is too close. */
+            if ((o->calls ||
+                ((index < 65 || geometry_case(o->addr)) && !local && !object &&
+                 o->addr != 0x800103e4u && o->addr != 0x80048604u &&
+                o->addr != 0x80018f2cu /* inside Ribbon, which now runs through it */))) {
+                CHECK(o->calls > o->declined);
+            }
+            CHECK(o->resumed <= o->calls - o->declined);
+            fprintf(stderr, "  %s calls=%llu declined=%llu resumed=%llu\n", o->name,
+                    (unsigned long long)o->calls, (unsigned long long)o->declined,
+                    (unsigned long long)o->resumed);
         }
-        nr_app_shutdown(&ra);
     }
-    /* enhanced rendering (4x, 16x SSAA, 24-bit, bilinear, PGXP) leaves the
-     * console VRAM - what the game sees - bit-identical */
-    {
-        nr_gfx_settings gs;
-        u32 enh;
-        nr_gfx_defaults(&gs);
-        gs.internal_scale = 2; gs.antialias = 16; gs.true_color = true; gs.texture_filter = 2; gs.pgxp = true;
-        gs.post_fx = GFX_FX_CRT; gs.tonemap = GFX_TM_ACES;
-        g_test_gfx = &gs;
-        enh = run_to(path, "nrtest_race.txt", 5600, false, NULL);
-        g_test_gfx = NULL;
-        CHECK_EQ(enh, race);
-    }
-    remove("nrtest_race.txt");
+    nr_app_shutdown(&ra);
+    remove_script("race");
+    return crc;
+}
 
-    /* two players: split screen reached with both vehicles driven. With
-     * NR_TEST_GEOMETRY the trials run too and must give the same picture. */
-    {
-        int r;
-        for (r = 0; r < 2; ++r) {
-            const char *script = r ? k_race2p_late_script : k_race2p_early_script;
-            const native_progress *limit = r ? &k_progress_2p_late : &k_progress_2p_early;
-            nr_app pa;
-            nr_write_file("nrtest_race2p.txt", script, strlen(script));
-            g_test_pad2 = true;
-            race2p[r] = run_to(path, "nrtest_race2p.txt", 5600, false, &pa);
-            g_test_pad2 = false;
-            CHECK(pa.p->gpu.prims > 100000);
-            if (getenv("NR_TEST_GEOMETRY")) check_native_progress(pa.p, limit);
-            nr_app_shutdown(&pa);
-        }
-        remove("nrtest_race2p.txt");
+/* enhanced rendering (4x, 16x SSAA, 24-bit, bilinear, PGXP) leaves the
+ * console VRAM - what the game sees - bit-identical */
+static u32 data_enhanced(const char *path)
+{
+    nr_gfx_settings gs;
+    u32 crc;
+    nr_gfx_defaults(&gs);
+    gs.internal_scale = 2; gs.antialias = 16; gs.true_color = true; gs.texture_filter = 2; gs.pgxp = true;
+    gs.post_fx = GFX_FX_CRT; gs.tonemap = GFX_TM_ACES;
+    g_test_gfx = &gs;
+    crc = run_to(path, script_file("enhanced", k_race_script), 5600, false, NULL);
+    g_test_gfx = NULL;
+    remove_script("enhanced");
+    return crc;
+}
+
+/* two players: split screen reached with both vehicles driven. With
+ * NR_TEST_GEOMETRY the trials run too and must give the same picture. */
+static u32 data_2p(const char *path, bool late)
+{
+    const char *name = late ? "race2p_late" : "race2p_early";
+    nr_app pa;
+    u32 crc;
+    g_test_pad2 = true;
+    crc = run_to(path, script_file(name, late ? k_race2p_late_script : k_race2p_early_script), 5600, false, &pa);
+    g_test_pad2 = false;
+    CHECK(pa.p->gpu.prims > 100000);
+    if (getenv("NR_TEST_GEOMETRY")) check_native_progress(pa.p, late ? &k_progress_2p_late : &k_progress_2p_early);
+    nr_app_shutdown(&pa);
+    remove_script(name);
+    return crc;
+}
+
+static u32 run_part(int k, const char *path)
+{
+    switch (k) {
+    case PART_ENHANCED: return data_enhanced(path);
+    case PART_RACE: return data_race(path);
+    case PART_2P_EARLY: return data_2p(path, false);
+    case PART_2P_LATE: return data_2p(path, true);
+    case PART_CARD: return data_card(path);
+    case PART_VERIFY: return data_verify(path);
+    default: return data_boot(path);
     }
+}
+
+/* child: what it prints goes to nrtest_part_<name>.log, the result to .res */
+static int part_main(const char *name)
+{
+    const char *path = getenv("NR_DISC");
+    char file[96], text[80];
+    u32 crc;
+    int k = 0;
+    while (k < PART_COUNT && strcmp(k_part[k].name, name) != 0) k++;
+    if (k == PART_COUNT || !path) return 2;
+    snprintf(file, sizeof(file), "nrtest_part_%s.log", name);
+    if (!freopen(file, "w", stderr)) return 2;
+    g_test_threads = k_part[k].threads;
+    crc = run_part(k, path);
+    snprintf(text, sizeof(text), "%08X %d %d\n", (unsigned)crc, g_pass, g_fail);
+    snprintf(file, sizeof(file), "nrtest_part_%s.res", name);
+    return nr_write_file(file, text, strlen(text)) && !g_fail ? 0 : 1;
+}
+
+/* one part ended: its log and its counts become this program's */
+static void part_collect(int k, int code, double seconds, u32 *crc)
+{
+    char file[96];
+    u8 *d = NULL;
+    unsigned c = 0;
+    int pass = 0, fail = 0;
+    long n;
+    fprintf(stderr, " %s (%.0f s)\n", k_part[k].name, seconds);
+    snprintf(file, sizeof(file), "nrtest_part_%s.log", k_part[k].name);
+    n = nr_read_file(file, &d);
+    if (n > 0) fwrite(d, 1, (size_t)n, stderr);
+    if (n >= 0) free(d);
+    remove(file);
+    snprintf(file, sizeof(file), "nrtest_part_%s.res", k_part[k].name);
+    d = NULL;
+    n = nr_read_file(file, &d);
+    if (n <= 0 || sscanf((const char *)d, "%X %d %d", &c, &pass, &fail) != 3) {
+        fprintf(stderr, "  FAILED: the part ended with code %d and without a result\n", code);
+        fail = 1;
+    }
+    if (n >= 0) free(d);
+    remove(file);
+    g_pass += pass;
+    g_fail += fail;
+    *crc = c;
+}
+
+static void run_parts(u32 crc[PART_COUNT])
+{
+    nr_proc *proc[PART_COUNT] = { NULL };
+    u64 since[PART_COUNT] = { 0 };
+    char exe[1100], err[256];
+    int k, code, budget = nr_cpu_count(), used = 0, left = PART_COUNT, next = 0;
+    nr_sibling_exe(exe, sizeof(exe), "nrtests");
+    fprintf(stderr, "  %d runs of the game on %d processors\n", left, budget);
+    while (left) {
+        while (next < PART_COUNT && (used == 0 || used + k_part[next].threads <= budget)) {
+            const char *argv[4];
+            char old[96];
+            argv[0] = exe; argv[1] = "--data-part"; argv[2] = k_part[next].name; argv[3] = NULL;
+            snprintf(old, sizeof(old), "nrtest_part_%s.res", k_part[next].name);
+            remove(old);     /* of a run that was stopped */
+            since[next] = nr_time_ns();
+            proc[next] = nr_proc_spawn(argv, NULL, NULL, err, sizeof(err));
+            if (proc[next]) used += k_part[next].threads;
+            else { fprintf(stderr, "  FAILED: %s\n", err); g_fail++; left--; }
+            next++;
+        }
+        nr_sleep_ms(50);
+        for (k = 0; k < next; k++) {
+            if (!proc[k] || !nr_proc_done(proc[k], &code)) continue;
+            nr_proc_free(proc[k]);
+            proc[k] = NULL;
+            used -= k_part[k].threads;
+            left--;
+            part_collect(k, code, (double)(nr_time_ns() - since[k]) / 1e9, &crc[k]);
+        }
+    }
+}
+
+static void test_data(bool update_golden)
+{
+    const char *path = getenv("NR_DISC");
+    u32 crc[PART_COUNT] = { 0 }, boot1, race, race2p[2];
+    int k;
+    fprintf(stderr, "[game data]\n");
+    if (!path || !*path) { fprintf(stderr, "  SKIPPED (set NR_DISC to the path of your disc image to run)\n"); g_skip++; return; }
+    if (g_serial) for (k = 0; k < PART_COUNT; k++) crc[k] = run_part(k, path);
+    else run_parts(crc);
+    boot1 = crc[PART_BOOT];
+    race = crc[PART_RACE];
+    race2p[0] = crc[PART_2P_EARLY];
+    race2p[1] = crc[PART_2P_LATE];
+    CHECK_EQ(crc[PART_ENHANCED], race);
 
     fprintf(stderr, "  VRAM CRC: boot400=%08X race5600=%08X race2p_early5600=%08X race2p_late5600=%08X\n",
             boot1, race, race2p[0], race2p[1]);
@@ -1910,8 +2048,16 @@ static void test_color(void)
 
 int main(int argc, char **argv)
 {
-    bool update = argc > 1 && strcmp(argv[1], "--update-golden") == 0;
+    bool update = false;
+    int i;
     nr_log_set_level(NR_LOG_ERROR);
+    /* a quarter of the computer, unless the computer is there for the tests */
+    if (!getenv("CI") && !getenv("NR_NO_LIMIT")) nr_cpu_limit(25);
+    if (argc == 3 && strcmp(argv[1], "--data-part") == 0) return part_main(argv[2]);
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--update-golden") == 0) update = true;
+        else if (strcmp(argv[i], "--serial") == 0) g_serial = true;
+    }
     test_cpu();
     test_native_geometry();
     test_native_lighting();

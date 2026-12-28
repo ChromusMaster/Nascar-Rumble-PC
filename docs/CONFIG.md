@@ -261,6 +261,7 @@ accelerates):
 | File (settings folder) | Contents |
 |---|---|
 | `nrengine.log` | log of the last game session; when errors were logged it ends with where to report them |
+| `shaders/` | shaders already compiled for Direct3D, to start faster; may be deleted at any time |
 | `nrengine.log.1` | log of the session before (the launcher keeps one) |
 | `<program>-crash-<date>.txt` | written when a program crashes: version, commit, system, cause, last log lines, and the issues page to report to |
 
@@ -281,6 +282,7 @@ change one effect each. Values marked 0..1 are strengths.
 | `reflection_probes` | 0/1: what surrounds the car, in its paint and glass |
 | `rt_reflections`, `rt_shadows`, `rt_light` | 0/1: rays traced by the graphics card (OpenGL, Direct3D 10–12) |
 | `rt_quality` | `low`, `medium`, `high` |
+| `rt_dxr` | 0/1 (default 1): on Direct3D 12, rays by the ray tracing units of the card where it has them (DXR 1.1); same picture, less work |
 | `depth_buffer` | 0/1: the 3D drawn with a depth per pixel; the next five turn it on by themselves |
 | `models` | `original`, `smooth`: curved cars and objects |
 | `terrain` | `original`, `smooth`, `relief`: curved track; with bumps on rock, soil and grass |

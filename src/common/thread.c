@@ -1,3 +1,6 @@
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE     /* sched_setaffinity */
+#endif
 #include "thread.h"
 
 #include <stdlib.h>
@@ -18,6 +21,8 @@ typedef CONDITION_VARIABLE nr_cnd;
 #define CND_BCAST(c) WakeAllConditionVariable(c)
 #else
 #include <pthread.h>
+#include <sched.h>
+#include <time.h>
 #include <unistd.h>
 typedef pthread_t nr_thr;
 typedef pthread_mutex_t nr_mtx;
@@ -45,15 +50,72 @@ struct nr_pool {
     bool quit;
 };
 
+/* the processors this program may run on, not those of the computer */
 int nr_cpu_count(void)
 {
 #ifdef _WIN32
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    return (int)si.dwNumberOfProcessors;
+    DWORD_PTR mine = 0, all = 0;
+    int n = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &mine, &all)) for (; mine; mine &= mine - 1) n++;
+    if (!n) {
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        n = (int)si.dwNumberOfProcessors;
+    }
+    return n;
 #else
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    long n;
+#ifdef __linux__
+    cpu_set_t set;
+    if (sched_getaffinity(0, sizeof(set), &set) == 0 && CPU_COUNT(&set) > 0) return CPU_COUNT(&set);
+#endif
+    n = sysconf(_SC_NPROCESSORS_ONLN);
     return n > 0 ? (int)n : 1;
+#endif
+}
+
+int nr_cpu_limit(int percent)
+{
+#ifdef _WIN32
+    DWORD_PTR mine = 0, all = 0, bit;
+    int n = 0, want;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &mine, &all)) {
+        for (bit = all; bit; bit &= bit - 1) n++;
+        want = n * percent / 100;
+        if (want < 1) want = 1;
+        /* the last ones: neighbours share a core, which heats fewer of them */
+        for (n = 0, bit = mine; bit; bit &= bit - 1) n++;
+        for (; n > want; n--) mine &= mine - 1;
+        SetProcessAffinityMask(GetCurrentProcess(), mine);
+    }
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+#else
+#ifdef __linux__
+    cpu_set_t set;
+    long all = sysconf(_SC_NPROCESSORS_ONLN);
+    if (sched_getaffinity(0, sizeof(set), &set) == 0) {
+        int want = (int)(all * percent / 100), n = CPU_COUNT(&set), i;
+        if (want < 1) want = 1;
+        for (i = 0; i < CPU_SETSIZE && n > want; i++) if (CPU_ISSET(i, &set)) { CPU_CLR(i, &set); n--; }
+        sched_setaffinity(0, sizeof(set), &set);
+    }
+#else
+    (void)percent;
+#endif
+    if (nice(5) == -1) { /* no matter */ }
+#endif
+    return nr_cpu_count();
+}
+
+void nr_sleep_ms(int ms)
+{
+#ifdef _WIN32
+    Sleep(ms > 0 ? (DWORD)ms : 0);
+#else
+    struct timespec t;
+    t.tv_sec = ms / 1000;
+    t.tv_nsec = (long)(ms % 1000) * 1000000L;
+    nanosleep(&t, NULL);
 #endif
 }
 

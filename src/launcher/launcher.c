@@ -975,6 +975,7 @@ static void tab_scene(launcher *L)
             s->rt_light = toggle_row(L, COL2, 3, T(S_SC_RT_LIGHT), T(S_H_SC_RT), s->rt_light);
             items[0] = T(S_SC_LOW); items[1] = T(S_SC_MEDIUM); items[2] = T(S_SC_HIGH);
             s->rt_quality = combo_row(L, COL2, 4, T(S_SC_RT_QUALITY), T(S_H_SC_RT_QUALITY), items, NR_SC_RT_COUNT, s->rt_quality);
+            if (nr_strcasecmp(L->st.o.renderer, "d3d12") == 0) s->rt_dxr = toggle_row(L, COL2, 5, T(S_SC_RT_DXR), T(S_H_SC_RT_DXR), s->rt_dxr);
         }
         if (lui_button(&L->u, ctrl(L, COL1, 9), T(S_SC_BACK), false)) { L->scene_page = 0; L->u.focus = 0; }
         if (lui_button(&L->u, ctrl(L, COL2, 9), T(S_SC_MORE), false)) { L->scene_page = 2; L->u.focus = 0; }

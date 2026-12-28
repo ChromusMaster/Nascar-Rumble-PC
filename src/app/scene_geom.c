@@ -94,6 +94,10 @@ typedef struct {
     struct { bool on; spot at[2]; float p[3], dark; } wheel[WHEELS];
 } tyre;
 
+/* meshes are told apart by a number: never the same one twice, also not after
+ * the game was started again */
+static u32 g_serial;
+
 struct nr_scene_geom {
     psx *p;
     nr_pool *pool;
@@ -101,7 +105,7 @@ struct nr_scene_geom {
     int jobs;
     nr_game_track t;
     bool have, tried;
-    u32 key, serial;
+    u32 key;
     tface *tf;
     u32 *vw;                      /* vertex -> vertex without doubles */
     float (*wp)[3], (*wn)[3];     /* those: place, mean normal */
@@ -600,7 +604,7 @@ static bool build_track(nr_scene_geom *g)
         }
     }
     g->mesh.v = (const float (*)[3])g->mv; g->mesh.n = (const float (*)[3])g->mn; g->mesh.f = g->mf;
-    g->mesh.nv = t->nv; g->mesh.nf = t->ntri; g->mesh.serial = ++g->serial;
+    g->mesh.nv = t->nv; g->mesh.nf = t->ntri; g->mesh.serial = ++g_serial;
     NR_INFO("render", "track geometry read from the game: %u stretches, %u vertices, %u triangles, %u textures, %u curved edges",
             t->nseg, t->nv, t->ntri, t->nregions, bent);
     ok = true;
@@ -773,7 +777,7 @@ static bool build_model(nr_scene_geom *g, gmodel *o, u32 model, int lod, u32 sig
     o->mesh.v = (const float (*)[3])o->mv; o->mesh.n = (const float (*)[3])o->mn; o->mesh.f = o->mf;
     if (!o->user) o->mesh.nv = (u32)o->m.nv;
     o->mesh.nf = o->user ? o->user->nf : (u32)o->nf;
-    o->mesh.serial = ++g->serial;
+    o->mesh.serial = ++g_serial;
     nr_user_model_dump(&o->m, g->p->gpu.vram);
     free(et);
     return true;

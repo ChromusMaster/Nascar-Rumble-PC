@@ -163,6 +163,8 @@ int nr_rtgeo_add(nr_rtgeo *g, const nr_scene_mesh *m)
     g->mesh[g->meshes].serial = m->serial;
     g->mesh[g->meshes].root = nodes;
     g->mesh[g->meshes].end = g->nodes;
+    g->mesh[g->meshes].first = tris;
+    g->mesh[g->meshes].count = g->tris - tris;
     g->changed = true;
     return g->meshes++;
 }

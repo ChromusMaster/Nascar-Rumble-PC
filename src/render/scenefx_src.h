@@ -86,6 +86,17 @@ static const char k_fx_rtlib[] =
 "else c = vr(x + u, y);\n"
 "return float4(c.rgb, dot(c, V4(1.0)) > 0.0 ? 1.0 : 0.0); }\n"
 "float2 uv_of(int i, float2 b) { float3 w = float3(tx(i * 6).w, tx(i * 6 + 1).w, tx(i * 6 + 2).w), v = floor(w / 256.0), u = w - v * 256.0; float3 k = float3(1.0 - b.x - b.y, b.x, b.y); return float2(dot(u, k), dot(v, k)); }\n"
+"#ifdef DXR\n"
+"RaytracingAccelerationStructure AS : register(t8);\n"
+"void ask(float3 o, float3 d, float tmin, uint mask, bool any) {\n"
+"RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tmin; r.TMax = rt_t; RayQuery<RAY_FLAG_NONE> q;\n"
+"q.TraceRayInline(AS, any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, mask, r);\n"
+"while (q.Proceed()) { int i = int(q.CandidateInstanceID() + q.CandidatePrimitiveIndex()); if (picture(i, uv_of(i, q.CandidateTriangleBarycentrics())).a > 0.5) q.CommitNonOpaqueTriangleHit(); }\n"
+"if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { int k = int(q.CommittedInstanceIndex());\n"
+"rt_t = q.CommittedRayT(); rt_i = int(q.CommittedInstanceID() + q.CommittedPrimitiveIndex()); rt_b = q.CommittedTriangleBarycentrics(); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }\n"
+"void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {\n"
+"rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }\n"
+"#else\n"
 "void walk(float3 o, float3 d, float tmin, int root, int end, float light) {\n"
 "float3 inv = 1.0 / float3(abs(d.x) < 0.0000001 ? 0.0000001 : d.x, abs(d.y) < 0.0000001 ? 0.0000001 : d.y, abs(d.z) < 0.0000001 ? 0.0000001 : d.z); int i = root;\n"
 "LOOP for (int n = 0; n < RT_STEPS; n++) { if (i >= end) break;\n"
@@ -106,7 +117,13 @@ static const char k_fx_rtlib[] =
 "float b = dot(lo, ld), c = dot(lo, lo) - m.z * m.z;\n"
 "if (c < 0.0 || (b < 0.0 && b * b > c)) walk(lo, ld, tself, int(m.x), int(m.y), m.w); }\n"
 "if (!(any && rt_i >= 0)) walk(o, d, tmin, 0, int(K[38].w), 1.0); }\n"
+"#endif\n"
 "float3 hit_colour() { float4 m = tx(rt_i * 6 + 5); return s2l(saturate(picture(rt_i, uv_of(rt_i, rt_b)).rgb * m.rgb * rt_light)); }\n";
+
+static const char k_fx_dxrvs[] =
+"cbuffer CB : register(b0) { float4 g_target; };\n"
+"float4 vs_fx(float2 pos : POSITION, float4 fl : TEXCOORD2) : SV_Position {\n"
+"float w = fl.z > 0.0 ? fl.z : 1.0; return float4((pos.x / g_target.x * 2.0 - 1.0) * w, (1.0 - pos.y / g_target.y * 2.0) * w, fl.w, w); }\n";
 
 static const char k_fx_rtsun[] =
 "float4 fx_main(float2 px) {\n"

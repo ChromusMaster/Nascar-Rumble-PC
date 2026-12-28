@@ -175,7 +175,8 @@ nr_proc *nr_proc_spawn(const char *const *argv, const char *env_name, const char
     }
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
-    ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, env ? CREATE_UNICODE_ENVIRONMENT : 0, env, NULL, &si, &pi);
+    /* a console program gets no window of its own; the others ignore the flag */
+    ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, (env ? CREATE_UNICODE_ENVIRONMENT : 0) | CREATE_NO_WINDOW, env, NULL, &si, &pi);
     if (!ok) snprintf(err, n, "cannot start %s (error %lu)", argv[0], (unsigned long)GetLastError());
     free(cmd); free(exe); free(env);
     if (!ok) return NULL;

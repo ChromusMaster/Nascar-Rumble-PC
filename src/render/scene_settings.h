@@ -38,6 +38,7 @@ typedef struct {
     bool rt_shadows;
     bool rt_light;           /* occlusion and one bounce, instead of the screen-space ones */
     int rt_quality;          /* rays per pixel and their reach */
+    bool rt_dxr;             /* rays by the card's own units where it has them (Direct3D 12) */
     /* air and weather */
     float fog;               /* 0..1: height fog with aerial perspective */
     bool light_shafts;       /* the fog is lit through the shadow maps */

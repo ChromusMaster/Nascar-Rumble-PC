@@ -655,6 +655,10 @@ track loaded last; `nr_scene_light_at` returns the baked light of a point, or
 emulation and of the drawing; `nr_ambience_mix` adds rain and wind to the
 finished sound.
 
+`nr_fx_ops.program_dxr` and `rays` are set by a renderer whose card traces
+rays itself: it finds the compiled program by the CRC32 of its
+`NR_FXL_SM6` source and builds the trees from `nr_rtgeo` and the instances.
+
 ## app/gamescene.h, app/scene_geom.h
 
 `nr_game_track_read`, `nr_game_model_read` and `nr_game_instance_get` decode

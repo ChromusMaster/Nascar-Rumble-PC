@@ -448,7 +448,7 @@ static unsigned pgxp_candidates(psx_gpu *g, const vtx *v, nr_pgxp_vtx out[NR_PGX
         float px = c[i].x + (float)g->off_x, py = c[i].y + (float)g->off_y;
         if (px > (float)v->x - NR_PGXP_TOLERANCE && px < (float)v->x + NR_PGXP_TOLERANCE &&
             py > (float)v->y - NR_PGXP_TOLERANCE && py < (float)v->y + NR_PGXP_TOLERANCE) {
-            out[k].x = px; out[k].y = py; out[k].w = c[i].w;
+            out[k].x = px; out[k].y = py; out[k].w = c[i].w; out[k].at = c[i].at; out[k].old = c[i].old;
             k++;
         }
     }
@@ -505,6 +505,106 @@ static void ws_narrow(nr_rvtx *v, unsigned n, float centre)
     }
 }
 
+/* the drawing area most triangles of a camera have */
+static bool scene_area(const nr_rlist *l, u32 from, u32 end3d, u8 view, s16 area[4])
+{
+    u32 i, lead = 0;
+    for (i = from; i < end3d; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        s16 a[4];
+        if (r->type != R_TRI || !(r->flags & RF_PROJECTED) || l->sc[i].view != view) continue;
+        a[0] = r->clip_x1; a[1] = r->clip_y1; a[2] = r->clip_x2; a[3] = r->clip_y2;
+        if (!lead) { memcpy(area, a, sizeof(a)); lead = 1; }
+        else if (memcmp(area, a, sizeof(a)) == 0) lead++;
+        else lead--;
+    }
+    return lead > 0;
+}
+
+/* Scene effects: the cameras of the frame (one, or one per player) and the
+ * range of commands that draws the 3D. The cameras the triangles were
+ * projected with are used, not the current one: the console draws a frame
+ * while the game already works on the next. */
+static void scene_sort_frame(nr_pgxp *c, nr_rlist *l, u32 from, u32 end3d, u32 n3d)
+{
+    u32 use[NR_SCENE_VIEWS], i, seen = 0;
+    u8 map[NR_SCENE_VIEWS];
+    int k, n = 0;
+    l->nview = 0;
+    l->scene_from = l->scene_end = 0;
+    if (n3d < NR_WS_MIN_3D || !l->sc) return;
+    memset(use, 0, sizeof(use));
+    for (i = from; i < end3d; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        if (r->type == R_TRI && (r->flags & RF_PROJECTED) && l->sc[i].view < NR_SCENE_VIEWS) use[l->sc[i].view]++;
+    }
+    memset(map, NR_SOBJ_NONE, sizeof(map));
+    while (n < 2) {
+        int best = -1, m;
+        for (k = 0; k < NR_SCENE_VIEWS; k++)
+            if (map[k] == NR_SOBJ_NONE && c->view[k].serial && use[k] >= NR_WS_MIN_3D && (best < 0 || use[k] > use[best])) best = k;
+        if (best < 0) break;
+        /* a second camera only for the other player */
+        for (m = 0; m < n && l->view[m].player != c->view[best].player; m++) { }
+        map[best] = (u8)m;
+        if (m == n) {
+            l->nmodel[n] = c->nmodel[best];
+            memcpy(l->model[n], c->model[best], sizeof(l->model[n]));
+            l->view[n++] = c->view[best];
+        }
+    }
+    if (!n) return;
+    /* the backdrop is drawn before everything else: triangles without a known
+     * place up to the first one with it, for each camera (one vertex alone may
+     * share its pixel with scenery) */
+    for (k = 0; k < NR_SCENE_VIEWS; k++) {
+        u32 first = end3d;
+        if (map[k] == NR_SOBJ_NONE) continue;
+        for (i = from; i < end3d; i++)
+            if (l->cmd[i].type == R_TRI && l->sc[i].view == k && l->sc[i].obj == NR_SOBJ_WORLD && l->sc[i].fixed >= 2) { first = i; break; }
+        for (i = from; i < end3d; i++)
+            if (l->cmd[i].type == R_TRI && l->sc[i].view == k && (l->sc[i].obj == NR_SOBJ_FRESH || l->sc[i].obj == NR_SOBJ_WORLD))
+                l->sc[i].obj = i < first && first < end3d ? NR_SOBJ_SKY : NR_SOBJ_WORLD;
+    }
+    if (n == 2) {
+        /* two players have a drawing area each. A second camera in the area
+         * of the first is a handful of vertices taken for others that fell
+         * on the same pixels (the two cars are at the same place on screen) */
+        s16 a[2][4];
+        u8 of[2] = { 0, 0 };
+        for (k = 0; k < NR_SCENE_VIEWS; k++) if (map[k] < 2) of[map[k]] = (u8)k;
+        if (!scene_area(l, from, end3d, of[0], a[0]) || !scene_area(l, from, end3d, of[1], a[1]) || memcmp(a[0], a[1], sizeof(a[0])) == 0) {
+            for (i = from; i < end3d; i++) {
+                nr_rscene *s = &l->sc[i];
+                if (l->cmd[i].type != R_TRI || s->view != of[1]) continue;
+                s->view = of[0];
+                if (!s->model) continue;
+                /* the same model in the first camera, or one of them */
+                for (k = 0; k < l->nmodel[0]; k++) if (s->model <= l->nmodel[1] && l->model[0][k].at == l->model[1][s->model - 1].at) break;
+                s->model = k < l->nmodel[0] ? (u8)(k + 1) : NR_SCENE_SOME_MODEL;
+            }
+            map[of[1]] = NR_SOBJ_NONE;
+            n = 1;
+        }
+    }
+    for (i = from; i < end3d; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        nr_rscene *s = &l->sc[i];
+        if (r->type != R_TRI) continue;
+        s->view = (r->flags & RF_PROJECTED) && s->view < NR_SCENE_VIEWS ? map[s->view] : (u8)NR_SOBJ_NONE;
+        if (s->view < n && !(seen & (1u << s->view))) {
+            /* where this camera draws */
+            nr_scene_view *v = &l->view[s->view];
+            seen |= 1u << s->view;
+            v->centre[0] += (float)s->off_x; v->centre[1] += (float)s->off_y;
+            v->clip[0] = r->clip_x1; v->clip[1] = r->clip_y1; v->clip[2] = r->clip_x2; v->clip[3] = r->clip_y2;
+        }
+    }
+    l->nview = n;
+    l->scene_from = from;
+    l->scene_end = end3d;
+}
+
 /* Called when the display state of a frame is recorded. */
 static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
 {
@@ -533,6 +633,7 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
         r->flags &= ~(RF_PROJECTED | RF_PROJECTED_ALL | RF_PRECISE | RF_BILLBOARD);
     }
     l->sorted = l->n;
+    if (c->scene) scene_sort_frame(c, l, from, end3d, n3d);
     if (!c->widescreen) return;
     memset(grid, 0, sizeof(grid));
     for (i = from; i < l->n; i++) {
@@ -618,12 +719,33 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
     }
 }
 
+/* Scene effects: what a triangle belongs to, from its vertices; one vertex
+ * known to be scenery is enough (scene_sort_frame settles the others). */
+static void scene_tag(nr_rscene *r, u16 a, u16 b, u16 c)
+{
+    const u16 v[3] = {a, b, c};
+    int i, k = -1;
+    for (i = 0; i < 3; i++) {
+        if (v[i] == NR_SCENE_TAG_NONE) continue;
+        if (k < 0 || (v[k] & 0xFF) == NR_SOBJ_FRESH) k = i;
+    }
+    if (k < 0) return;
+    r->obj = (u8)(v[k] & 0xFF);
+    r->view = (u8)(v[k] >> 8 & (NR_SCENE_VIEWS - 1));
+    r->model = (u8)(v[k] >> 11);
+    r->fixed = 0;
+    for (i = 0; i < 3; i++) if (v[i] != NR_SCENE_TAG_NONE && (v[i] & 0xFF) == NR_SOBJ_WORLD) r->fixed++;
+}
+
 /* Sub-pixel positions and depths for a triangle. Each vertex keeps its own
  * precise position (shared vertices stay identical between neighbouring
  * polygons: no cracks); the depth is used only when all three are known
  * (fw = 0 marks the triangle as affine). */
-static unsigned pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
+static unsigned pgxp_triangle(psx_gpu *g, nr_rcmd *r, const vtx *const v[3])
 {
+    nr_rvtx *o = r->v;
+    nr_rscene *s = g->pgxp->scene && g->pgxp->vp && g->pgxp->tags ? nr_rlist_scene(g->rec, r) : NULL;
+    const u16 *tags = g->pgxp->tags;
     nr_pgxp_vtx c[3][NR_PGXP_CAND];
     unsigned n[3], pick[3] = {0, 0, 0}, i, known = 0;
     for (i = 0; i < 3; i++) {
@@ -635,6 +757,10 @@ static unsigned pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
         if (n[0] > 1 || n[1] > 1 || n[2] > 1) g->pgxp->ambiguous_resolved++;
         for (i = 0; i < 3; i++) { o[i].fx = c[i][pick[i]].x; o[i].fy = c[i][pick[i]].y; o[i].fw = c[i][pick[i]].w; }
         g->pgxp->tri_full++;
+        if (s) {
+            scene_tag(s, tags[c[0][pick[0]].at], tags[c[1][pick[1]].at], tags[c[2][pick[2]].at]);
+            for (i = 0; i < 3; i++) memcpy(s->vp[i], g->pgxp->vp[c[i][pick[i]].at], sizeof(s->vp[i]));
+        }
         return known;
     }
     /* Partial: only positions within a pixel (a 2D polygon may share a pixel
@@ -655,6 +781,8 @@ static unsigned pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
         }
         if (!known) { g->pgxp->tri_none++; return 0; }
         g->pgxp->tri_partial++;
+        if (s)
+            scene_tag(s, n[0] ? tags[c[0][0].at] : NR_SCENE_TAG_NONE, n[1] ? tags[c[1][0].at] : NR_SCENE_TAG_NONE, n[2] ? tags[c[2][0].at] : NR_SCENE_TAG_NONE);
         /* The vertices the CPU made in a way not followed (tiny objects) get
          * the depth of the known ones, when those agree: perspective stays
          * right for a small polygon, and a 2D polygon that shares a pixel with
@@ -662,6 +790,15 @@ static unsigned pgxp_triangle(psx_gpu *g, nr_rvtx o[3], const vtx *const v[3])
         if (lo > 0.0f && hi <= lo * 1.2f) {
             float wk = sum / (float)known;
             for (i = 0; i < 3; i++) o[i].fw = n[i] ? c[i][0].w : wk;
+            if (s && s->view < NR_SCENE_VIEWS) {
+                const nr_scene_view *sv = &g->pgxp->view[s->view];
+                for (i = 0; i < 3; i++) {
+                    if (n[i]) { memcpy(s->vp[i], g->pgxp->vp[c[i][0].at], sizeof(s->vp[i])); continue; }
+                    s->vp[i][0] = (o[i].fx - (float)g->off_x - sv->centre[0]) * o[i].fw / (sv->focal[0] > 0.0f ? sv->focal[0] : 1.0f);
+                    s->vp[i][1] = (o[i].fy - (float)g->off_y - sv->centre[1]) * o[i].fw / (sv->focal[1] > 0.0f ? sv->focal[1] : 1.0f);
+                    s->vp[i][2] = o[i].fw;
+                }
+            }
             g->pgxp->tri_estimated++;
         }
     }
@@ -692,7 +829,9 @@ static void rec_tri(psx_gpu *g, const vtx *a, const vtx *b, const vtx *c, const 
     if (g->pgxp && !(extra & RF_SPRITE)) {
         const vtx *const in[3] = {a, b, c};
         if (g->pgxp->render) r->flags |= RF_PRECISE;
-        unsigned known = pgxp_triangle(g, r->v, in);
+        unsigned known;
+        if (g->rec->sc) { nr_rscene *s = nr_rlist_scene(g->rec, r); s->off_x = (s16)g->off_x; s->off_y = (s16)g->off_y; }
+        known = pgxp_triangle(g, r, in);
         /* one vertex on a projected pixel may be chance (a 2D polygon); two
          * or more make it 3D, three make it count for the frame */
         if (known >= 2) r->flags |= RF_PROJECTED;

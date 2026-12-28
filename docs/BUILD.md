@@ -14,6 +14,7 @@ compiler. No game file is needed to build or to run the unit tests.
 | `nrengine_headless` | no | the same engine without a window, for tests and diagnostics (PNG captures, WAV output, scripted input) |
 | `nrtool` | no | inspection of your disc image (identification, CRC32, file list, disassembly, translation template) |
 | `nrtests` and `nr_*` | no (`nr_sdl_tests`: yes) | unit and regression tests, plus the game tests when `NR_DISC` points at your disc image |
+| `nr_render_check` | yes | compares the renderers with each other without showing a window; needs your disc image and a graphics card ([TESTS.md](TESTS.md#renderers-against-each-other-nr_render_check)) |
 
 ## Development rules
 
@@ -23,6 +24,10 @@ compiler. No game file is needed to build or to run the unit tests.
 - **User and package builds** keep the default `NR_WERROR=OFF`, so a newer
   compiler cannot stop them; problems reach the developers through the crash
   and error reports (see [ARCHITECTURE.md](ARCHITECTURE.md#crash-and-error-reports)).
+- **A quarter of the computer.** `python scripts/limit.py COMMAND` keeps a
+  build (or anything else) within 25% of the processors and prints the peak:
+  `python scripts/limit.py cmake --build build`. It is a rule on the owner's
+  computer ([memory.md](../memory.md), "Load limit"), optional elsewhere.
 - The issue address shown in those reports comes from the `origin` remote of
   the checkout at configure time (`Problem reports go to: ...` in the CMake
   output). A fork reports to itself. Override it with
@@ -35,7 +40,7 @@ compiler. No game file is needed to build or to run the unit tests.
 | Item | Version | Notes |
 |---|---|---|
 | CMake | 3.16 or newer | validated with 4.x (MSYS2) and 3.28 |
-| C compiler | any C99 compiler: GCC, Clang, MinGW-w64, MSVC 2019+ | validated 2026-12-15: GCC 16.2 (MSYS2 UCRT64, Windows x86_64) with `-Werror`; GCC 13.3 (Linux) in earlier releases. MSVC was **not** tested |
+| C compiler | any C99 compiler: GCC, Clang, MinGW-w64, MSVC 2019+ | validated 2026-12-28 with warnings as errors: GCC 16.2 (MSYS2 UCRT64, Windows x86_64) and MSVC 19.52 (Visual Studio 2026; without the SDL programs), the latter also with AddressSanitizer; GCC on Linux in the CI |
 | SDL3 | 3.2 or newer (validated 3.4.22 on Windows) | preferred; only for `nrlauncher` and `nrengine` |
 | SDL2 | 2.0.18 or newer | still supported (`-DNR_SDL_VERSION=2`) |
 | OpenGL headers | none | OpenGL functions are loaded at run time through SDL; no GLEW/GLAD/libGL development package is needed |
@@ -125,6 +130,7 @@ Useful variables:
 | `NR_SANITIZE` | `ON` | AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) |
 | `NR_TEST_HOOKS` | `ON` | compile the environment-variable test hooks of `nrengine`/`nrlauncher` (never in release builds) |
 | `NR_DEB_MAINTAINER` | `"Name <you@example.org>"` | Maintainer field of the `.deb` (the default is a placeholder) |
+| `NR_DROP_UNUSED` | `ON` | leave unused functions and data out of the programs (linker garbage collection) |
 | `NR_DLSS` + `NR_DLSS_SDK_DIR` | `ON`, `C:\sdk\DLSS` | check the NVIDIA DLSS SDK kept outside the repository (Windows only); DLSS itself is not integrated yet, see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
 | `NR_CAS` + `NR_CAS_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-CAS` | embed the AMD FidelityFX CAS code kept outside the repository, see [AMD FidelityFX FSR 1.0 and CAS](#amd-fidelityfx-fsr-10-and-cas) |
 | `NR_FFX` + `NR_FFX_SDK_DIR` | `ON`, `C:\\sdk\\FidelityFX-SDK` | check the AMD FidelityFX SDK (FSR 2/3/4) kept outside the repository (Windows only); not integrated yet |
@@ -150,7 +156,7 @@ button.
 cd build
 ctest --output-on-failure                     # every test program, no game data needed
 ./nrtests                                     # the main unit tests alone
-NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also the game tests with your disc (~10 min)
+NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also the game tests with your disc (8 to 10 min)
 ```
 
 ### 3.6 Install system-wide without a package

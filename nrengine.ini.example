@@ -84,9 +84,38 @@ gamma = 1.00
 ; -DNR_CAS=ON; not with fsr1): 1 = on, strength 0..1
 cas = 0
 cas_sharpness = 0.50
+; anisotropic filtering of 3D textures (GPU renderers, texture_filter 1 or 2):
+; 1 (off), 2, 4, 8, 16
+anisotropy = 1
 ; experimental
 pgxp = 0
 widescreen = 0
+
+; --- Scene effects (GPU renderers; docs/CONFIG.md lists every key) ---
+[scene]
+; off | low | medium | high | ultra: sets all the effects; the keys below
+; change one each
+preset = off
+; clear | rain | snow (looks and sound only)
+weather = clear
+weather_amount = 0.70
+; HDR panorama (.hdr) for the sky and colour table (.cube)
+; sky = D:\panoramas\evening.hdr
+; lut = D:\luts\film.cube
+; the 3D built again from the game's data (the levels high and ultra use it):
+; models = original | smooth      terrain = original | smooth | relief
+; draw_distance, grass = 0..1     decals = off | marks | full
+; rays on the graphics card (OpenGL, Direct3D 10-12): 0 | 1; no level turns
+; them on
+rt_reflections = 0
+rt_shadows = 0
+rt_light = 0
+; low | medium | high
+rt_quality = medium
+; Direct3D 12: use the ray tracing units of the card where it has them (DXR)
+rt_dxr = 1
+; 1 = lower the internal resolution while the drawing cannot keep up
+dynamic_resolution = 0
 
 [audio]
 ; 3D sound, ray tracing and output quality (docs/AUDIO.md). With every key

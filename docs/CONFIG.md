@@ -122,7 +122,7 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `video.show_fps` | 0 | 1 = frame-rate counter |
 | `video.internal_resolution` … `video.widescreen` | — | picture enhancements: see [GRAPHICS.md](GRAPHICS.md) |
 | `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (OpenGL, Direct3D 10/11/12; builds with `NR_FSR`): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10) |
-| `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet) |
+| `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 on the GPU renderers, with `video.texture_filter` 1 or 2: see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering) |
 | `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (OpenGL, Direct3D 9/10/11/12; builds with `NR_CAS`): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas) |
 | `video.msaa` | `1` | MSAA 2/4/8 on the GPU renderers: see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
 | `video.fxaa` | `0` | FXAA on the picture (every renderer): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
@@ -212,8 +212,10 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--renderer R` | renderer name (headless always draws with the software renderer) |
 | `--internal-res N`, `--aa N`, `--true-color`, `--no-dither`, `--filter N`, `--scaling M`, `--postfx M`, `--tonemap M`, `--pgxp`, `--widescreen` | picture enhancements |
 | `--cas S`, `--fsr-sharpness S` | AMD CAS strength (0 = off) and FSR 1.0 sharpening, with `--scaling fsr1` (GPU renderers in a window; ignored by the headless runner) |
+| `--scene KEY=VALUE` | a `[scene]` setting, e.g. `preset=high`, `weather=rain` (GPU renderers) |
 | `--msaa N`, `--fxaa` | MSAA (GPU renderers) and FXAA (every renderer); ignored by the headless runner |
-| `--anisotropy N`, `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
+| `--anisotropy N` | anisotropic filtering 2/4/8/16 with `--filter 1` or `2` (GPU renderers); ignored by the headless runner |
+| `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
 | `--overclock N`, `--physics-step S`, `--threads N` | emulated CPU, physics step, renderer threads |
 | `--verify`, `--allow-modified` | disc checks |
@@ -259,9 +261,40 @@ accelerates):
 | File (settings folder) | Contents |
 |---|---|
 | `nrengine.log` | log of the last game session; when errors were logged it ends with where to report them |
+| `shaders/` | shaders already compiled for Direct3D, to start faster; may be deleted at any time |
 | `nrengine.log.1` | log of the session before (the launcher keeps one) |
 | `<program>-crash-<date>.txt` | written when a program crashes: version, commit, system, cause, last log lines, and the issues page to report to |
 
 The issues page is the one of the repository the program was built from (a
 fork reports to itself). Attach the report and the log; never attach game
 files, disc images, memory cards, save states or a BIOS.
+
+## `[scene]`: scene effects (GPU renderers)
+
+`preset = off | low | medium | high | ultra` sets a level; the other keys
+change one effect each. Values marked 0..1 are strengths.
+
+| Key | Values |
+|---|---|
+| `ao`, `ao_strength` | `off`, `ssao`, `ssgi`; 0..1 |
+| `shadows`, `shadow_strength` | `off`, `hard`, `soft`, `pcss`; 0..1 |
+| `contact_shadows`, `baked_light`, `materials`, `reflections` | 0/1 |
+| `reflection_probes` | 0/1: what surrounds the car, in its paint and glass |
+| `rt_reflections`, `rt_shadows`, `rt_light` | 0/1: rays traced by the graphics card (OpenGL, Direct3D 10–12) |
+| `rt_quality` | `low`, `medium`, `high` |
+| `rt_dxr` | 0/1 (default 1): on Direct3D 12, rays by the ray tracing units of the card where it has them (DXR 1.1); the same picture (within 7 of 255 steps, 2026-12-28), less work |
+| `depth_buffer` | 0/1: the 3D drawn with a depth per pixel; the next five turn it on by themselves |
+| `models` | `original`, `smooth`: curved cars and objects |
+| `terrain` | `original`, `smooth`, `relief`: curved track; with bumps on rock, soil and grass |
+| `draw_distance` | 0..1: also what the game leaves out, up to 1,500 m; 0 = the game's own |
+| `grass` | 0..1 |
+| `decals` | `off`, `marks` (tyres), `full` (and a worn road) |
+| `fog`, `clouds` | 0..1 |
+| `light_shafts`, `god_rays`, `auto_exposure` | 0/1 |
+| `weather`, `weather_amount`, `weather_sound` | `clear`, `rain`, `snow`; 0..1; 0/1 |
+| `sky`, `lut`, `lut_strength` | path of an `.hdr` panorama; of a `.cube` table; 0..1 |
+| `sun_azimuth`, `sun_elevation` | `auto` or degrees |
+| `bloom`, `lens_flare`, `lens_dirt`, `motion_blur`, `depth_of_field` | 0..1 |
+| `chromatic_aberration`, `vignette`, `grain`, `heat_haze`, `camera_shake` | 0..1 |
+| `taa`, `smaa` | `off`, `on`, `tsr`; 0/1 |
+| `dynamic_resolution` | 0/1 |

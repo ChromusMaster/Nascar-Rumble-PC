@@ -15,10 +15,12 @@
 #include "../../common/crash.h"
 #include "../../input/input.h"
 #include "../../ui/ui.h"
+#include "../present.h"
 #include "../video.h"
 #include "../../render/upscale.h"
-#include "../../render/fsr1.h"
-#include "../../render/cas.h"
+#include "../../render/scenefx.h"
+#include "../../render/dynres.h"
+#include "../../audio/ambience.h"
 #include "../sysinfo.h"
 
 #include "../nr_sdl.h"
@@ -44,19 +46,6 @@ static void *window_handle(SDL_Window *w, const nr_vbackend *b)
 {
     if (strcmp(b->name, "software") == 0 || b->needs_gl_window) return w;
     return nr_sdl_native_window(w);
-}
-
-static bool create_backend(const char *name, nr_vbackend *b)
-{
-    if (strcmp(name, "software") == 0) return nr_vb_software_create(b);
-    if (strcmp(name, "opengl") == 0) return nr_vb_opengl_create(b);
-#ifdef _WIN32
-    if (strcmp(name, "d3d9") == 0) return nr_vb_d3d9_create(b);
-    if (strcmp(name, "d3d10") == 0) return nr_vb_d3d10_create(b);
-    if (strcmp(name, "d3d11") == 0) return nr_vb_d3d11_create(b);
-    if (strcmp(name, "d3d12") == 0) return nr_vb_d3d12_create(b);
-#endif
-    return false;
 }
 
 static SDL_Window *make_window(const nr_options *o, bool gl)
@@ -92,7 +81,7 @@ static bool open_backend(SDL_Window **win, const nr_options *o, nr_vbackend *b, 
         bool is_gl;
         for (k = 0; k + 1 < sizeof(lname) && order[i][k]; k++) lname[k] = (char)SDL_tolower(order[i][k]);
         lname[k] = 0;
-        if (!create_backend(lname, b)) { NR_WARN("video", "renderer '%s' is not available on this platform", lname); continue; }
+        if (!nr_video_create(lname, b)) { NR_WARN("video", "renderer '%s' is not available on this platform", lname); continue; }
         is_gl = b->needs_gl_window;
         if (*win && ((SDL_GetWindowFlags(*win) & SDL_WINDOW_OPENGL) != 0) != is_gl) { SDL_DestroyWindow(*win); *win = NULL; }
         if (!*win) {
@@ -160,6 +149,18 @@ static nr_ui_key map_button(Uint8 b)
 
 /* ------------------------------------------------------------ main */
 
+/* adds the weather of the scene effects to the sound about to be played */
+static void mix_weather(nr_app *a, nr_ambience *amb, s16 *buf, u32 frames, int ch)
+{
+    const nr_scene_settings *s = &a->opt.gfx.scene;
+    nr_gamestate g;
+    bool race;
+    if (s->weather == NR_SC_WX_CLEAR || !s->weather_sound || !a->gpu_backend || !frames) return;
+    race = a->rec && !a->rec->display.pillarbox && nr_gamestate_read(a->p, 0, &g);
+    nr_ambience_mix(amb, buf, frames, ch, race && s->weather == NR_SC_WX_RAIN ? s->weather_amount : 0.0f,
+                    race && s->weather == NR_SC_WX_SNOW ? s->weather_amount : 0.0f, race ? (float)g.speed_mph * 0.44704f : 0.0f);
+}
+
 static int start_launcher(void)
 {
     char path[1100], err[256];
@@ -181,25 +182,9 @@ static int start_launcher(void)
 static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui, u32 now, bool allow_hires_24)
 {
     nr_vpresent pr;
-    int nh;
-    memset(&pr, 0, sizeof(pr));
-    SDL_GetWindowSize(win, &pr.win_w, &pr.win_h);
-    if (vb->gpu_hires && a->rec && (allow_hires_24 || !a->rec->display.rgb24)) {
-        pr.use_hires = true;
-        pr.display = &a->rec->display;
-        pr.native_w = a->rec->display.width;
-        pr.native_h = a->rec->display.height;
-        if (a->rec->display.rgb24) {
-            /* 24-bit pictures (movies) come from the console framebuffer */
-            pr.picture = nr_app_picture(a, &pr.pic_w, &pr.pic_h, &nh);
-        }
-    } else {
-        pr.picture = nr_app_picture(a, &pr.pic_w, &pr.pic_h, &nh);
-        pr.native_h = nh;
-        pr.native_w = a->swr_active && a->rec ? a->rec->display.width : pr.pic_w;
-    }
-    pr.frame = (u32)a->frame;
-    pr.pillarbox = a->opt.gfx.widescreen && a->rec && a->rec->display.pillarbox;
+    int w, h;
+    SDL_GetWindowSize(win, &w, &h);
+    nr_present_fill(a, vb, w, h, allow_hires_24, &pr);
     if (ui->show_telemetry) {
         int k;
         for (k = 0; k < 2; k++) {
@@ -240,10 +225,12 @@ int main(int argc, char **argv)
     nr_audio_sync as;
     int aout_rate = 44100, aout_ch = 2;
     s16 *abuf = NULL, *rbuf = NULL;
-    u64 perf_freq, next_tick, fps_t0, pace_origin, pace_frames;
+    u64 perf_freq, next_tick, fps_t0, pace_origin, pace_frames, t_emu, t_draw;
     u64 flips0 = 0;
     u32 presents = 0;
     double frame_ticks;
+    nr_dynres dr;
+    nr_ambience amb;
     int rc = 0, shot = 0;
     char shot_dir[1100];
 
@@ -313,14 +300,7 @@ int main(int argc, char **argv)
         /* keep the optional features within what the GPU, renderer and build support */
         if (nr_upscale_sanitize(&a.opt.gfx, &gc, a.opt.renderer, why, sizeof(why)))
             NR_WARN("video", "upscaler setting not used: %s", why);
-        if (nr_gfx_msaa_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
-            NR_WARN("video", "MSAA setting not used: %s", why);
-        if (nr_gfx_aniso_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))
-            NR_WARN("video", "anisotropic filtering not used: %s", why);
-        if (nr_cas_sanitize(&a.opt.gfx, a.opt.renderer, why, sizeof(why)))   /* before FSR 1.0: it depends on it */
-            NR_WARN("video", "CAS not used: %s", why);
-        if (nr_fsr1_sanitize(&a.opt.gfx, a.opt.renderer, nr_fsr1_backend_available(), why, sizeof(why)))
-            NR_WARN("video", "FSR 1.0 not used (the scaling filter is used instead): %s", why);
+        nr_video_fit_settings(&a.opt.gfx, a.opt.renderer);
     }
     vb_ok = open_backend(&win, &a.opt, &vb, &si);
     if (!vb_ok) {
@@ -358,6 +338,8 @@ int main(int argc, char **argv)
         }
     }
     nr_audio_sync_init(&as, 2205);    /* ~50 ms of queued audio */
+    nr_ambience_init(&amb, aout_rate);
+    nr_dynres_init(&dr, a.opt.gfx.internal_scale);
     abuf = (s16 *)SDL_malloc(44100 * 4);
     rbuf = (s16 *)SDL_malloc(44100 * 4 + 64);
     if (!abuf || !rbuf) {
@@ -488,13 +470,17 @@ int main(int argc, char **argv)
             }
         }
 
+        t_emu = SDL_GetPerformanceCounter();
         nr_app_frame(&a);
+        t_draw = SDL_GetPerformanceCounter();
+        t_emu = t_draw - t_emu;
         if (vb.gpu_hires && a.rec) {
             if (!hires_synced) { vb.sync(&vb, a.p->gpu.vram); hires_synced = true; }
             else vb.execute(&vb, a.rec);
         } else {
             hires_synced = false;
         }
+        t_draw = SDL_GetPerformanceCounter() - t_draw;
 
         /* audio: resampled by a tiny ratio to follow the device clock */
         if (audio && a.aout) {
@@ -502,11 +488,13 @@ int main(int argc, char **argv)
             u32 queued = nr_sdl_audio_queued(audio) / (u32)(2 * aout_ch);
             u32 m = nr_audio_out_pull(a.aout, &a, queued, rbuf, (44100 * 4) / (u32)(2 * aout_ch));
             spu_pull_audio(a.p, abuf, 44100);   /* the console's own output is not played */
+            mix_weather(&a, &amb, rbuf, m, aout_ch);
             if (m) nr_sdl_audio_queue(audio, rbuf, m * 2u * (u32)aout_ch);
         } else if (audio) {
             u32 n = spu_pull_audio(a.p, abuf, 44100);
             u32 queued = nr_sdl_audio_queued(audio) / 4;
             u32 m = nr_audio_sync_process(&as, abuf, n, queued, rbuf, 44100);
+            mix_weather(&a, &amb, rbuf, m, 2);
             if (m) nr_sdl_audio_queue(audio, rbuf, m * 4);
         } else {
             spu_pull_audio(a.p, abuf, 44100);
@@ -518,7 +506,11 @@ int main(int argc, char **argv)
             if (show) {
                 for (i = 0; i < a.opt.n_screenshot_at; i++) if ((u64)a.opt.screenshot_at[i] == a.frame) vb.capture_next = true;
                 vb.cap_w = 0;
-                present_frame(&a, &vb, win, &ui, now, true);
+                {
+                    u64 t0 = SDL_GetPerformanceCounter();
+                    present_frame(&a, &vb, win, &ui, now, true);
+                    t_draw += SDL_GetPerformanceCounter() - t0;
+                }
                 if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced)) {
                     vb_ok = false;
                     show_error("The graphics device was lost and no renderer could be started again (see nrengine.log).");
@@ -555,6 +547,21 @@ int main(int argc, char **argv)
         next_tick = pace_origin + (u64)((double)pace_frames * frame_ticks);
         {
             u64 t = SDL_GetPerformanceCounter();
+            if (a.opt.gfx.scene.dynamic_resolution && vb.gpu_hires && a.rec) {
+                int was = dr.now, now_s = nr_dynres_frame(&dr, t > next_tick + perf_freq / 500, (double)t_emu * 1e3 / (double)perf_freq,
+                                                             (double)t_draw * 1e3 / (double)perf_freq, a.opt.gfx.vsync);
+                if (now_s != was) {
+                    nr_gfx_settings g = a.opt.gfx;
+                    g.internal_scale = now_s;
+                    if (vb.configure(&vb, &g)) {
+                        hires_synced = false;      /* the picture is drawn again from the console's */
+                        pace_origin = SDL_GetPerformanceCounter();   /* the delay so far is not the new resolution's */
+                        pace_frames = 0;
+                        next_tick = pace_origin;
+                        NR_INFO("video", "dynamic resolution: %dx (emulation %.1f ms, drawing %.1f ms per frame)", now_s, dr.emu_avg, dr.draw_avg);
+                    } else dr.now = was;
+                }
+            }
             if (t < next_tick) {
                 u64 ms = (next_tick - t) * 1000 / perf_freq;
                 if (ms > 1) SDL_Delay((Uint32)(ms - 1));
@@ -575,6 +582,8 @@ int main(int argc, char **argv)
         if (a.opt.frames && (int)a.frame >= a.opt.frames) running = false;
     }
     if (a.p && a.p->halted) rc = 3;
+    if (a.opt.gfx.scene.dynamic_resolution)
+        NR_INFO("video", "dynamic resolution: %dx of %dx at the end (emulation %.1f ms, drawing %.1f ms per frame)", dr.now, dr.max, dr.emu_avg, dr.draw_avg);
     if (audio && !a.aout) NR_INFO("audio", "audio sync: %llu emulated samples, %llu sent, %llu dropped, final ratio %.4f",
                        (unsigned long long)as.consumed, (unsigned long long)as.produced, (unsigned long long)as.dropped, as.ratio);
     SDL_free(abuf);

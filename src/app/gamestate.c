@@ -82,17 +82,28 @@ static bool matrix_ok(psx *p, u32 a, float m[9])
     return true;
 }
 
+u32 nr_gamestate_object(psx *p, int i)
+{
+    u8 *c = psx_ram_ptr(p, NR_GS_OBJ_COUNT), *e = psx_ram_ptr(p, NR_GS_OBJ_LIST + 4u * (u32)i);
+    u32 n, a;
+    if (i < 0 || i >= NR_GS_OBJ_MAX || !c || !e) return 0;
+    n = nr_rd32(c);
+    if (n > NR_GS_OBJ_MAX || (u32)i >= n) return 0;
+    a = nr_rd32(e);
+    return !(a & 3u) && a >= 0x80000000u && a <= 0x80200000u - NR_GS_OBJ_STRIDE ? a : 0;
+}
+
 int nr_gamestate_cars(psx *p, nr_gs_car *out, int max)
 {
     int i, n = 0;
     nr_gamestate g;
     if (!nr_gamestate_read(p, 0, &g)) return 0;
     for (i = 0; i < NR_GS_OBJ_MAX && n < max; i++) {
-        u32 a = NR_GS_OBJ_POOL + (u32)i * NR_GS_OBJ_STRIDE;
-        u8 *r = psx_ram_ptr(p, a), *e = psx_ram_ptr(p, a + NR_GS_OBJ_STRIDE - 1);
+        u32 a = nr_gamestate_object(p, i);
+        u8 *r = a ? psx_ram_ptr(p, a) : NULL;
         float m[9];
         int k;
-        if (!r || !e) break;
+        if (!r) break;
         if ((r[0x22] != 0x01 && r[0x22] != 0x11) || !matrix_ok(p, a + NR_GS_OBJ_MATRIX, m)) continue;
         out[n].addr = a;
         out[n].id = nr_rd32(r + NR_GS_OBJ_ID);
@@ -162,11 +173,11 @@ bool nr_gamestate_camera(psx *p, int player, nr_gs_camera *c)
 
 bool nr_gamestate_voices(psx *p, const nr_gs_camera *cam, nr_gs_voice out[24])
 {
-    nr_gs_car cars[NR_GS_OBJ_MAX];
+    nr_gs_car cars[NR_GS_CARS_MAX];
     int n, v, i;
     memset(out, 0, sizeof(nr_gs_voice) * 24);
     for (v = 0; v < 24; v++) out[v].owner = 0xFFFFFFFFu;
-    n = nr_gamestate_cars(p, cars, NR_GS_OBJ_MAX);
+    n = nr_gamestate_cars(p, cars, NR_GS_CARS_MAX);
     if (n <= 0) return false;
     for (v = 0; v < 24; v++) {
         u32 rec = NR_GS_VOICES + (u32)v * NR_GS_VOICE_STRIDE, idx, em, owner;

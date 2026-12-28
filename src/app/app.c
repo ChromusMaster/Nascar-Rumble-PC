@@ -4,12 +4,17 @@
 #include "../render/swr.h"
 #include "../render/postfx.h"
 #include "../render/pgxp.h"
+#include "scene_track.h"
+#include "scene_geom.h"
+#include "scene_light.h"
+#include "../render/scenefx.h"
 #include "../render/upscale.h"
 #include "../render/fsr1.h"
 #include "../render/cas.h"
 #include "../mods/mods.h"
 #include "../mods/assets.h"
 #include "../render/texrep.h"
+#include "../mods/models.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -79,8 +84,9 @@ static void usage(void)
         "  --widescreen          16:9 picture (narrows the projection the game computes)\n"
         "  --msaa N              multisampling 1, 2, 4, 8 (GPU renderers)\n"
         "  --fxaa                FXAA on the picture (every renderer)\n"
-        "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (prepared)\n"
+        "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (GPU renderers)\n"
         "  --cas S               AMD CAS sharpening 0..1 (0 = off)\n"
+        "  --scene KEY=VALUE     a [scene] setting (GPU renderers), e.g. preset=high, shadows=pcss, weather=rain\n"
         "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (prepared: no renderer runs them yet)\n"
         "  --upscale-mode M      native, quality, balanced, performance, ultra_performance\n"
         "  --dlss-model M        cnn or transformer; --frame-gen N: off, 2x, 3x, 4x\n"
@@ -228,6 +234,15 @@ static void apply_config(nr_options *o, const nr_config *c)
         snprintf(key, sizeof(key), "video.%s", gfx_keys[k]);
         if ((v = nr_config_get(c, key, NULL))) nr_gfx_parse(&o->gfx, gfx_keys[k], v);
     }
+    /* [scene]: a quality level first, then the settings one by one */
+    if ((v = nr_config_get(c, "scene.preset", NULL)) && *v && !nr_scene_parse(&o->gfx.scene, "preset", v))
+        NR_WARN("config", "scene.preset: unknown value '%s'", v);
+    for (k = 0; nr_scene_keys[k]; k++) {
+        char key[64];
+        snprintf(key, sizeof(key), "scene.%s", nr_scene_keys[k]);
+        if ((v = nr_config_get(c, key, NULL)) && *v && !nr_scene_parse(&o->gfx.scene, nr_scene_keys[k], v))
+            NR_WARN("config", "%s: unknown value '%s' (kept the default)", key, v);
+    }
     /* the widescreen 3D is drawn for 16:9: a 4:3 or stretched picture would
      * squeeze it (and show the edges of the wider view). The window and the
      * renderer are set up from these options, so it is decided here. */
@@ -277,6 +292,13 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
             memcpy(key, v, (size_t)(eq - v));
             key[eq - v] = 0;
             if (!nr_audio_opt_parse(&o->audio, key, eq + 1)) { fprintf(stderr, "--audio %s: unknown setting or value\n", v); return false; }
+        }
+        else if (strcmp(s, "--scene") == 0) {
+            char *v = NEXT(), key[64], *eq;
+            if (!v || !(eq = strchr(v, '=')) || (size_t)(eq - v) >= sizeof(key)) return false;
+            memcpy(key, v, (size_t)(eq - v));
+            key[eq - v] = 0;
+            if (!nr_scene_parse(&o->gfx.scene, key, eq + 1)) { fprintf(stderr, "--scene %s: unknown setting or value\n", v); return false; }
         }
         else if (strcmp(s, "--screenshot-every") == 0) { char *v = NEXT(); if (!v) return false; o->screenshot_every = atoi(v); }
         else if (strcmp(s, "--screenshot-at") == 0) {
@@ -566,10 +588,15 @@ bool nr_app_start(nr_app *a)
         if (a->opt.verify_natives) NR_WARN("mods", "--verify-natives is on: translated texts are disabled for this run");
         else nr_mods_attach(a->mods, a->p);
     }
+    if (nr_user_models_active() && !nr_scene_wants_geometry(&a->opt.gfx.scene) && !a->opt.headless) {
+        a->opt.gfx.scene.depth_buffer = true;
+        NR_INFO("mods", "models of a mod: scene.depth_buffer turned on (they need a GPU renderer)");
+    }
     if (a->opt.headless) {
         if (nr_gfx_needs_hires(&a->opt.gfx) || nr_texrep_active()) nr_app_set_gfx(a, &a->opt.gfx);
         else apply_gte_enhancements(a, &a->opt.gfx);
     }
+    if (a->opt.state_save_at > 0) nr_app_watch_tracks(a);    /* a snapshot says which track it is on */
     if (a->opt.state_load_path[0] && !nr_app_load_state(a, a->opt.state_load_path)) {
         NR_ERR("app", "cannot load the snapshot %s", a->opt.state_load_path);
         return false;
@@ -613,22 +640,50 @@ void nr_app_set_fps_mode(nr_app *a, int mode)
 bool nr_gfx_needs_hires(const nr_gfx_settings *s)
 {
     return s->internal_scale > 1 || s->antialias > 1 || s->true_color || !s->dithering || s->texture_filter > 0 || s->pgxp ||
-           s->widescreen;
+           s->widescreen || nr_scene_active(&s->scene);
+}
+
+void nr_app_watch_tracks(nr_app *a)
+{
+    if (a->tracks) return;
+    a->tracks = nr_trackfiles_open(a->disc);
+    nr_trackfiles_set(a->tracks, a->track_hint - 1);
 }
 
 static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
 {
-    /* the projection cache also tells 3D from 2D for widescreen */
-    bool cache = s->pgxp || s->widescreen;
+    /* the projection cache also tells 3D from 2D for widescreen, and gives
+     * the scene effects (GPU renderers) their depth */
+    bool scene = a->gpu_backend && nr_scene_needs_3d(&s->scene) && a->report.exe_sha1_match;
+    bool pgxp = s->pgxp || scene;
+    bool cache = pgxp || s->widescreen;
     if (cache && !a->pgxp) {
         a->pgxp = (struct nr_pgxp_s *)calloc(1, sizeof(nr_pgxp));
         if (!a->pgxp) NR_ERR("render", "PGXP and widescreen presentation disabled: out of memory");
     }
     if (a->pgxp) {
-        if (s->pgxp && !a->pgxp->render) NR_INFO("render", "PGXP (sub-pixel vertices, perspective-correct textures) enabled");
-        a->pgxp->render = s->pgxp;
+        if (pgxp && !a->pgxp->render) NR_INFO("render", "PGXP (sub-pixel vertices, perspective-correct textures) enabled%s", s->pgxp ? "" : " for the scene effects");
+        a->pgxp->render = pgxp;
         a->pgxp->widescreen = s->widescreen;
     }
+    if (scene && a->pgxp) {
+        if (!a->scene) a->scene = nr_scene_track_new(a->p);
+        if (!a->pgxp->vp) a->pgxp->vp = (float (*)[3])calloc(NR_PGXP_SIZE, sizeof(float[3]));
+        if (!a->pgxp->tags) a->pgxp->tags = (u16 *)calloc(NR_PGXP_SIZE, sizeof(u16));
+        if (!a->scene || !a->pgxp->vp || !a->pgxp->tags) NR_ERR("render", "scene effects disabled: out of memory");
+        else nr_scene_track_attach(a->scene, a->pgxp);
+        if (!a->geom) a->geom = nr_scene_geom_new(a->p);
+        if (!a->geom) NR_WARN("render", "scene geometry disabled: out of memory");
+        if (s->scene.baked_light && !a->tracks) nr_app_watch_tracks(a);
+        if (s->scene.baked_light && !a->light) {
+            a->light = nr_scene_light_new();
+            if (!a->light) NR_WARN("render", "baked light disabled: no thread or memory for it");
+            else nr_fx_set_probe(nr_scene_light_at, a->light);
+        }
+        if (a->light && a->geom) {
+            nr_scene_geom_light(a->geom, nr_scene_light_at, a->light);
+        }
+    } else if (a->pgxp) nr_scene_track_attach(NULL, a->pgxp);
     a->p->gte.pgxp = cache ? a->pgxp : NULL;
     a->p->gpu.pgxp = cache ? a->pgxp : NULL;
     if (a->pgxp && s->widescreen && !a->pgxp->ws_on) {
@@ -663,6 +718,7 @@ void nr_app_set_gfx(nr_app *a, const nr_gfx_settings *s)
     apply_gte_enhancements(a, s);
     if (a->gpu_backend) {
         nr_app_enable_recording(a, want);
+        if (a->rec) a->rec->scene = a->pgxp && a->pgxp->scene;
         a->swr_active = false;
         return;
     }
@@ -740,13 +796,14 @@ static void profile_report(nr_app *a)
 
 /* --gte-log: one line per perspective transform (analysis only) */
 static FILE *g_gte_log;
+static const psx *g_gte_psx;
 static void gte_log_line(const psx_gte *g, const s16 m[3][3], const s16 v[3], const s32 tr[3])
 {
     u32 sxy = g->data.screen[2];
-    fprintf(g_gte_log, "R %d %d %d %d %d %d %d %d %d T %d %d %d H %u V %d %d %d S %d %d %u\n",
+    fprintf(g_gte_log, "R %d %d %d %d %d %d %d %d %d T %d %d %d H %u V %d %d %d S %d %d %u P %08X\n",
             m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
             tr[0], tr[1], tr[2], (unsigned)(g->control.focal & 0xFFFF), v[0], v[1], v[2],
-            (s16)(sxy & 0xFFFF), (s16)(sxy >> 16), (unsigned)(g->data.depth[3] & 0xFFFF));
+            (s16)(sxy & 0xFFFF), (s16)(sxy >> 16), (unsigned)(g->data.depth[3] & 0xFFFF), g_gte_psx->cpu.cur_pc);
 }
 
 void nr_app_frame(nr_app *a)
@@ -769,12 +826,25 @@ void nr_app_frame(nr_app *a)
             snprintf(name, sizeof(name), "gte_%06llu.txt", (unsigned long long)a->frame + 1);
             nr_path_join(path, sizeof(path), a->opt.screenshot_dir, name);
             g_gte_log = fopen(path, "w");
+            g_gte_psx = a->p;
             if (g_gte_log) gte_probe = gte_log_line;
             else NR_ERR("app", "cannot write %s", path);
         }
     }
     psx_run_frame(a->p);
     a->frame++;
+    if (a->scene && a->rec && a->rec->nview) {
+        int seen = nr_trackfiles_seen(a->tracks);
+        nr_scene_track_materials(a->scene, a->rec);
+        if (a->geom) nr_scene_geom_frame(a->geom, a->rec, &a->opt.gfx);
+        if (a->light && seen >= 0 && seen + 1 != a->light_of) {
+            /* the race of another track began */
+            nr_trackmesh m;
+            a->light_of = seen + 1;
+            if (nr_trackfiles_mesh(a->tracks, seen, "render", &m)) nr_scene_light_track(a->light, &m);
+        }
+        if (a->light) nr_scene_light_kick(a->light);
+    }
     if (g_gte_log) { gte_probe = NULL; fclose(g_gte_log); g_gte_log = NULL; }
     if (a->swr_active && a->rec) nr_swr_execute(a->swr, a->rec);
     nr_audio_out_frame(a->aout, a);
@@ -908,6 +978,10 @@ void nr_app_shutdown(nr_app *a)
         fwrite(h, 1, 44, (FILE *)a->wav);
         fclose((FILE *)a->wav);
     }
+    nr_fx_set_probe(NULL, NULL);
+    nr_scene_light_free(a->light);
+    nr_scene_geom_free(a->geom);
+    nr_trackfiles_close(a->tracks);
     if (a->disc) nr_disc_close(a->disc);
     nr_swr_free(a->swr);
     nr_rlist_free(a->rec);
@@ -931,6 +1005,8 @@ void nr_app_shutdown(nr_app *a)
         NR_INFO("render", "PGXP: %llu primitives drawn over the 3D kept as the game placed them",
                 (unsigned long long)a->pgxp->overlay);
     }
+    nr_scene_track_free(a->scene);
+    if (a->pgxp) { free(a->pgxp->vp); free(a->pgxp->tags); }
     free(a->pgxp);
     free(a->post);
     free(a->script);
@@ -949,9 +1025,9 @@ bool nr_app_save_state(nr_app *a, const char *path)
     if (!psx_state_save(a->p, &blob, &n)) return false;
     file = (u8 *)malloc(n + 16);
     if (!file) { free(blob); NR_ERR("app", "cannot save the snapshot: out of memory"); return false; }
-    /* 16-byte header, little-endian: frame number, pad state */
+    /* 16-byte header, little-endian: frame number, pad state, track file */
     nr_wr32(file, (u32)a->frame); nr_wr32(file + 4, (u32)(a->frame >> 32));
-    nr_wr32(file + 8, ((u32)a->pad_pressed[1] << 16) | a->pad_pressed[0]); nr_wr32(file + 12, 0);
+    nr_wr32(file + 8, ((u32)a->pad_pressed[1] << 16) | a->pad_pressed[0]); nr_wr32(file + 12, (u32)(nr_trackfiles_seen(a->tracks) + 1));   /* the track loaded, + 1 */
     memcpy(file + 16, blob, n);
     free(blob);
     /* atomic: a full disk or an error never leaves a truncated snapshot */
@@ -971,6 +1047,8 @@ bool nr_app_load_state(nr_app *a, const char *path)
     if (n < 16) { free(d); return false; }
     frame = nr_rd32(d) | ((u64)nr_rd32(d + 4) << 32);
     pads = nr_rd32(d + 8);
+    a->track_hint = (int)nr_rd32(d + 12);
+    nr_trackfiles_set(a->tracks, a->track_hint - 1);
     ok = psx_state_load(a->p, d + 16, (size_t)n - 16);
     free(d);
     if (!ok) return false;

@@ -11,6 +11,8 @@ void nr_gpu_replay_init(nr_gpu_replay_state *st) { memset(st, 0, sizeof(*st)); }
 void nr_gpu_replay_free(nr_gpu_replay_state *st)
 {
     free(st->v);
+    free(st->s0);
+    free(st->s1);
     free(st->tmp);
     memset(st, 0, sizeof(*st));
 }
@@ -45,8 +47,60 @@ static nr_gvtx *grow(nr_gpu_replay_state *st, int n)
     return st->v + st->n - n;
 }
 
+/* the opaque texels of the batch first, then the blended ones */
+static void flush_semi(nr_gpu_replay_state *st, const nr_gpu_ops *ops)
+{
+    if (st->n0 > 0) { ops->draw(ops->ctx, st->s0, st->n0, 0, st->semi_mode, st->scissor); st->draws++; }
+    if (st->n1 > 0) { ops->draw(ops->ctx, st->s1, st->n1, 1, st->semi_mode, st->scissor); st->draws++; }
+    st->n0 = st->n1 = st->members = 0;
+}
+
+static bool append(nr_gvtx **v, int *n, int *cap, const nr_gvtx *t, int k)
+{
+    if (*n + k > *cap) {
+        int nc = *cap ? *cap * 2 : 1536;
+        nr_gvtx *p = (nr_gvtx *)realloc(*v, (size_t)nc * sizeof(nr_gvtx));
+        if (!p) return false;
+        *v = p;
+        *cap = nc;
+    }
+    memcpy(*v + *n, t, sizeof(nr_gvtx) * (size_t)k);
+    *n += k;
+    return true;
+}
+
+static float side(const float *a, const float *b, float x, float y) { return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]); }
+
+/* May two triangles cover the same pixel? Boxes, except for the two halves
+ * of a quad: they share an edge and lie on its two sides. */
+static bool may_overlap(const float a[6], const float b[6])
+{
+    float ax0 = a[0], ax1 = a[0], ay0 = a[1], ay1 = a[1], bx0 = b[0], bx1 = b[0], by0 = b[1], by1 = b[1];
+    int i, j, sa[2] = { 0, 0 }, sb[2] = { 0, 0 }, n = 0;
+    for (i = 1; i < 3; i++) {
+        if (a[i * 2] < ax0) ax0 = a[i * 2];
+        if (a[i * 2] > ax1) ax1 = a[i * 2];
+        if (a[i * 2 + 1] < ay0) ay0 = a[i * 2 + 1];
+        if (a[i * 2 + 1] > ay1) ay1 = a[i * 2 + 1];
+        if (b[i * 2] < bx0) bx0 = b[i * 2];
+        if (b[i * 2] > bx1) bx1 = b[i * 2];
+        if (b[i * 2 + 1] < by0) by0 = b[i * 2 + 1];
+        if (b[i * 2 + 1] > by1) by1 = b[i * 2 + 1];
+    }
+    if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) return false;
+    for (i = 0; i < 3 && n < 2; i++)
+        for (j = 0; j < 3; j++)
+            if (a[i * 2] == b[j * 2] && a[i * 2 + 1] == b[j * 2 + 1]) { sa[n] = i; sb[n++] = j; break; }
+    if (n == 2 && sa[0] != sa[1] && sb[0] != sb[1]) {
+        const float *p = a + sa[0] * 2, *q = a + sa[1] * 2, *u = a + (3 - sa[0] - sa[1]) * 2, *v = b + (3 - sb[0] - sb[1]) * 2;
+        if (side(p, q, u[0], u[1]) * side(p, q, v[0], v[1]) < 0.0f) return false;
+    }
+    return true;
+}
+
 static void flush(nr_gpu_replay_state *st, const nr_gpu_ops *ops)
 {
+    if (st->members) flush_semi(st, ops);
     if (st->n > 0) {
         ops->draw(ops->ctx, st->v, st->n, 0, 0, st->scissor);
         st->draws++;
@@ -98,6 +152,7 @@ static void fill_common(nr_gvtx *o, const nr_rcmd *c, const nr_gfx_settings *s, 
     o->tpx = c->tp_x; o->tpy = c->tp_y; o->clx = c->clut_x; o->cly = c->clut_y;
     o->mode = c->tp_mode;
     o->flags = (float)fl;
+    o->pad1 = 0.0f;
     o->umin = c->uv_min_u; o->vmin = c->uv_min_v; o->umax = c->uv_max_u; o->vmax = c->uv_max_v;
     /* Above 1x a polygon also covers the fractional area next to its right
      * and bottom edges, which the console never draws; its texture
@@ -124,15 +179,15 @@ static void fill_common(nr_gvtx *o, const nr_rcmd *c, const nr_gfx_settings *s, 
     }
 }
 
-static void set_vtx(nr_gvtx *o, const nr_rvtx *v, const nr_rvtx *flat, bool gouraud, int sx, int sy, const nr_rcmd *c, bool precise)
+static void set_vtx(nr_gvtx *o, const nr_rvtx *v, const nr_rvtx *flat, bool gouraud, int sx, int sy, float jx, float jy, const nr_rcmd *c, bool precise)
 {
     /* The console samples polygons at integer coordinates (pixel n is the
      * point n) while D3D samples at pixel centres: shift polygons by half a
      * console pixel so 1x output matches the console. Sprites are already
      * expressed as pixel-edge rectangles. */
     float off = (c->flags & RF_SPRITE) ? 0.0f : 0.5f;
-    o->x = ((precise ? v->fx : (float)v->x) + off) * (float)sx;
-    o->y = ((precise ? v->fy : (float)v->y) + off) * (float)sy;
+    o->x = ((precise ? v->fx : (float)v->x) + off + jx) * (float)sx;
+    o->y = ((precise ? v->fy : (float)v->y) + off + jy) * (float)sy;
     o->r = (float)(gouraud ? v->r : flat->r);
     o->g = (float)(gouraud ? v->g : flat->g);
     o->b = (float)(gouraud ? v->b : flat->b);
@@ -143,21 +198,41 @@ static void set_vtx(nr_gvtx *o, const nr_rvtx *v, const nr_rvtx *flat, bool gour
     (void)c;
 }
 
-static void emit_prim(nr_gpu_replay_state *st, const nr_rcmd *c, const nr_gfx_settings *s, int sx, int sy, const nr_gpu_ops *ops)
+void nr_gpu_triangle(const nr_rcmd *c, const nr_gfx_settings *s, int sx, int sy, float jx, float jy, nr_gvtx tri[3])
 {
-    int sc[4], i;
-    nr_gvtx tri[6];
-    int nv = 0;
     bool gour = (c->flags & RF_GOURAUD) != 0;
-    sc[0] = c->clip_x1 * sx; sc[1] = c->clip_y1 * sy;
-    sc[2] = (c->clip_x2 + 1) * sx; sc[3] = (c->clip_y2 + 1) * sy;
-    if (sc[0] >= sc[2] || sc[1] >= sc[3]) return;
+    int i;
+    for (i = 0; i < 3; i++) {
+        fill_common(&tri[i], c, s, sx > 1 || sy > 1);
+        set_vtx(&tri[i], &c->v[i], &c->v[0], gour, sx, sy, jx, jy, c, (c->flags & RF_PRECISE) != 0);
+    }
+}
+
+void nr_gpu_xtriangle(const nr_rlist *l, const nr_xtri *x, const nr_gfx_settings *s, int sx, int sy, float jx, float jy, nr_gvtx tri[3])
+{
+    const nr_scene_view *v = &l->view[x->view];
+    int i;
+    fill_common(&tri[0], &l->xt[x->tex], s, true);
+    tri[2] = tri[1] = tri[0];
+    for (i = 0; i < 3; i++) {
+        const nr_xvtx *q = &x->v[i];
+        nr_gvtx *o = &tri[i];
+        o->x = (v->centre[0] + q->p[0] * v->focal[0] / q->p[2] + 0.5f + jx) * (float)sx;
+        o->y = (v->centre[1] + q->p[1] * v->focal[1] / q->p[2] + 0.5f + jy) * (float)sy;
+        o->r = q->c[0]; o->g = q->c[1]; o->b = q->c[2]; o->a = 255.0f;
+        o->u = q->uv[0]; o->v = q->uv[1];
+        o->pad0 = q->p[2];
+        o->pad1 = NR_GV_NEAR / x->pull;
+    }
+}
+
+int nr_gpu_primitive(const nr_rcmd *c, const nr_gfx_settings *s, int sx, int sy, float jx, float jy, nr_gvtx tri[6])
+{
+    int i;
+    bool gour = (c->flags & RF_GOURAUD) != 0;
     if (c->type == R_TRI) {
-        for (i = 0; i < 3; i++) {
-            fill_common(&tri[i], c, s, sx > 1 || sy > 1);
-            set_vtx(&tri[i], &c->v[i], &c->v[0], gour, sx, sy, c, (c->flags & RF_PRECISE) != 0);
-        }
-        nv = 3;
+        nr_gpu_triangle(c, s, sx, sy, jx, jy, tri);
+        return 3;
     } else {
         /* line: a quad one console pixel thick along the minor axis */
         const nr_rvtx *a = &c->v[0], *b = &c->v[1];
@@ -177,30 +252,82 @@ static void emit_prim(nr_gpu_replay_state *st, const nr_rcmd *c, const nr_gfx_se
         for (i = 0; i < 6; i++) {
             int k = idx[i];
             fill_common(&tri[i], c, s, sx > 1 || sy > 1);
-            tri[i].x = px[k] * (float)sx;
-            tri[i].y = py[k] * (float)sy;
+            tri[i].x = (px[k] + jx) * (float)sx;
+            tri[i].y = (py[k] + jy) * (float)sy;
             tri[i].r = (float)(gour ? src[k]->r : a->r);
             tri[i].g = (float)(gour ? src[k]->g : a->g);
             tri[i].b = (float)(gour ? src[k]->b : a->b);
             tri[i].a = 255;
             tri[i].pad0 = 1.0f;
         }
-        nv = 6;
+        return 6;
     }
-    if (st->n > 0 && memcmp(sc, st->scissor, sizeof(sc)) != 0) flush(st, ops);
+}
+
+static void emit_prim(nr_gpu_replay_state *st, const nr_rcmd *c, const nr_gfx_settings *s, int sx, int sy, const nr_gpu_ops *ops)
+{
+    int sc[4];
+    nr_gvtx tri[6];
+    int nv;
+    sc[0] = c->clip_x1 * sx; sc[1] = c->clip_y1 * sy;
+    sc[2] = (c->clip_x2 + 1) * sx; sc[3] = (c->clip_y2 + 1) * sy;
+    if (sc[0] >= sc[2] || sc[1] >= sc[3]) return;
+    nv = nr_gpu_primitive(c, s, sx, sy, st->jx, st->jy, tri);
+    if ((st->n > 0 || st->members) && memcmp(sc, st->scissor, sizeof(sc)) != 0) flush(st, ops);
     memcpy(st->scissor, sc, sizeof(sc));
     if (c->flags & RF_SEMI) {
-        /* opaque texels first, then the semi-transparent ones with blending */
-        nr_gvtx *o;
-        flush(st, ops);
-        if (c->flags & RF_TEXTURED) ops->draw(ops->ctx, tri, nv, 0, c->semi_mode, sc);
-        ops->draw(ops->ctx, tri, nv, 1, c->semi_mode, sc);
-        st->draws += 2;
-        (void)o;
+        /* Opaque texels first, then the semi-transparent ones with blending.
+         * Primitives of the same mode are drawn together when the result is
+         * the same: the opaque texels of a later one must not come before
+         * the blending of an earlier one on the same pixel. */
+        bool tex = (c->flags & RF_TEXTURED) != 0, alone = c->type != R_TRI || (c->flags & (RF_SET_MASK | RF_CHECK_MASK)) != 0;
+        float p[6];
+        int i;
+        if (st->n > 0) flush(st, ops);
+        for (i = 0; i < 3; i++) { p[i * 2] = tri[i].x; p[i * 2 + 1] = tri[i].y; }
+        if (st->members) {
+            bool join = !alone && st->members < NR_REPLAY_SEMI && st->semi_mode == c->semi_mode;
+            for (i = st->members - 1; i >= 0 && join && tex; i--) if (may_overlap(st->tri_of[i], p)) join = false;
+            if (!join) flush_semi(st, ops);
+        }
+        st->semi_mode = c->semi_mode;
+        if (alone || (tex && !append(&st->s0, &st->n0, &st->cap0, tri, nv)) || !append(&st->s1, &st->n1, &st->cap1, tri, nv)) {
+            st->n0 = st->n1 = 0;
+            if (tex) ops->draw(ops->ctx, tri, nv, 0, c->semi_mode, sc);
+            ops->draw(ops->ctx, tri, nv, 1, c->semi_mode, sc);
+            st->draws += tex ? 2 : 1;
+        } else {
+            memcpy(st->tri_of[st->members], p, sizeof(p));
+            st->members++;
+        }
     } else {
-        nr_gvtx *o = grow(st, nv);
+        nr_gvtx *o;
+        if (st->members) flush_semi(st, ops);
+        o = grow(st, nv);
         if (o) memcpy(o, tri, sizeof(nr_gvtx) * (size_t)nv);
     }
+}
+
+/* nothing of it falls into the drawing area (with a margin for the precise
+ * positions, the pixel-centre rule and the jitter) */
+static bool outside(const nr_rcmd *c)
+{
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    int i, n = c->type == R_TRI ? 3 : 2;
+    for (i = 0; i < n; i++) {
+        const nr_rvtx *v = &c->v[i];
+        float ax = (float)v->x, ay = (float)v->y, bx = ax, by = ay;
+        if (c->flags & RF_PRECISE) { bx = v->fx; by = v->fy; }
+        if (ax < x0) x0 = ax;
+        if (bx < x0) x0 = bx;
+        if (ax > x1) x1 = ax;
+        if (bx > x1) x1 = bx;
+        if (ay < y0) y0 = ay;
+        if (by < y0) y0 = by;
+        if (ay > y1) y1 = ay;
+        if (by > y1) y1 = by;
+    }
+    return x1 + 2.0f < (float)c->clip_x1 || x0 - 2.0f > (float)c->clip_x2 || y1 + 2.0f < (float)c->clip_y1 || y0 - 2.0f > (float)c->clip_y2;
 }
 
 static void prim_bounds(const nr_rcmd *c, int *x0, int *y0, int *x1, int *y1)
@@ -232,14 +359,20 @@ static u32 *tmp_buf(nr_gpu_replay_state *st, size_t n)
 
 void nr_gpu_replay(nr_gpu_replay_state *st, const nr_rlist *l, const nr_gfx_settings *s, int sx, int sy, const nr_gpu_ops *ops)
 {
+    nr_gpu_replay_part(st, l, 0, l->n, s, sx, sy, ops);
+}
+
+void nr_gpu_replay_part(nr_gpu_replay_state *st, const nr_rlist *l, u32 from, u32 to, const nr_gfx_settings *s, int sx, int sy, const nr_gpu_ops *ops)
+{
     u32 i;
     st->n = 0;
-    for (i = 0; i < l->n; i++) {
+    for (i = from; i < to && i < l->n; i++) {
         const nr_rcmd *c = &l->cmd[i];
         switch (c->type) {
         case R_TRI:
         case R_LINE: {
             int x0, y0, x1, y1;
+            if (outside(c)) { st->culled++; break; }
             if ((c->flags & RF_TEXTURED) && st->dirty) {
                 int tw = c->tp_mode == 0 ? 64 : c->tp_mode == 1 ? 128 : 256;
                 if (hits(st, c->tp_x, c->tp_y, c->tp_x + tw, c->tp_y + 256) ||

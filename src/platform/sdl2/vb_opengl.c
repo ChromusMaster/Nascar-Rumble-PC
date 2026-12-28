@@ -24,12 +24,19 @@
 #include "../../render/cas.h"
 #include "../../render/ffx.h"
 #include "../../render/fsr1.h"
+#include "../../render/scenefx.h"
 #include "../../render/texrep.h"
 #include "../gl_shaders.h"
 
 #ifndef GL_MAJOR_VERSION
 #define GL_MAJOR_VERSION 0x821B
 #define GL_MINOR_VERSION 0x821C
+#endif
+#ifndef GL_MAX
+#define GL_MAX 0x8008
+#endif
+#ifndef GL_DEPTH_COMPONENT32F
+#define GL_DEPTH_COMPONENT32F 0x8CAC
 #endif
 
 /* GL 2.0+ entry points (GL 1.1 ones come from the system GL header/library
@@ -72,6 +79,9 @@ typedef void(APIENTRY *pfn_glGetIntegerv)(GLenum, GLint *);
 typedef const GLubyte *(APIENTRY *pfn_glGetString)(GLenum);
 typedef GLenum(APIENTRY *pfn_glGetError)(void);
 typedef void(APIENTRY *pfn_glFinish)(void);
+typedef void(APIENTRY *pfn_glDepthFunc)(GLenum);
+typedef void(APIENTRY *pfn_glDepthMask)(GLboolean);
+typedef void(APIENTRY *pfn_glClearDepth)(GLclampd);
 
 #define NR_GL11_FUNCS(X) \
     X(pfn_glGenTextures, GenTextures) X(pfn_glDeleteTextures, DeleteTextures) X(pfn_glBindTexture, BindTexture) \
@@ -79,7 +89,8 @@ typedef void(APIENTRY *pfn_glFinish)(void);
     X(pfn_glPixelStorei, PixelStorei) X(pfn_glViewport, Viewport) X(pfn_glScissor, Scissor) X(pfn_glEnable, Enable) \
     X(pfn_glDisable, Disable) X(pfn_glClearColor, ClearColor) X(pfn_glClear, Clear) X(pfn_glDrawArrays, DrawArrays) \
     X(pfn_glReadPixels, ReadPixels) X(pfn_glGetIntegerv, GetIntegerv) X(pfn_glGetString, GetString) \
-    X(pfn_glGetError, GetError) X(pfn_glFinish, Finish)
+    X(pfn_glGetError, GetError) X(pfn_glFinish, Finish) \
+    X(pfn_glDepthFunc, DepthFunc) X(pfn_glDepthMask, DepthMask) X(pfn_glClearDepth, ClearDepth)
 
 typedef struct {
 #define DECL(T, N) T N;
@@ -91,11 +102,11 @@ typedef struct {
 typedef struct {
     GLuint tex, fbo;
     GLuint rbo;                   /* multisampled colour (MSAA VRAM), instead of tex */
-    int w, h, samples;
+    int w, h, samples, fmt;       /* fmt: NR_FXF_* */
 } gtex;
 
 /* GP_CAS.. are the AMD passes, built only when their setting is on */
-enum { GP_PRIM, GP_UPLOAD, GP_COPY, GP_FILL, GP_RESOLVE, GP_PRESENT, GP_OVERLAY, GP_FXAA, GP_BASE, GP_CAS = GP_BASE, GP_EASU, GP_RCAS, GP_COUNT };
+enum { GP_PRIM, GP_UPLOAD, GP_COPY, GP_FILL, GP_RESOLVE, GP_PRESENT, GP_OVERLAY, GP_FXAA, GP_BASE, GP_CAS = GP_BASE, GP_EASU, GP_RCAS, GP_SCENE, GP_COUNT };
 
 typedef struct {
     SDL_Window *win;
@@ -112,6 +123,8 @@ typedef struct {
     int sx, sy, S, ax, ay;
     int ms;                       /* MSAA samples of the VRAM target (1 = off) */
     int win_w, win_h;
+    bool offscreen;               /* a hidden window has no pixels of its own: the picture goes to `screen` */
+    gtex screen;
     int max_tex;
     bool glsl420;                 /* the context accepts #version 420 */
     bool cas_tried, fsr_tried;    /* AMD programs built once, when first enabled */
@@ -120,6 +133,16 @@ typedef struct {
     int cur_prog;
     nr_gpu_replay_state rp;
     nr_gpu_ops ops;
+    /* scene effects (render/scenefx.h) */
+    nr_fx *fx;
+    gtex fxt[NR_FXT_COUNT];
+    GLuint fxp[NR_FXP_COUNT];
+    GLint fxu[NR_FXP_COUNT], fxk[NR_FXP_COUNT];   /* U and K */
+    struct { GLuint rbo; int w, h; } fxz[NR_FXZ_COUNT];
+    int fxz_now;
+    bool fxz_empty;               /* clear it before the next draw that uses it */
+    bool timing;                  /* NR_GPU_TIME: waits for the card to measure it */
+    u64 gpu_ns, gpu_frames;
 } glb;
 
 #define GL (d->gl)
@@ -162,20 +185,23 @@ static bool t_make_ms(glb *d, gtex *t, int w, int h, int samples)
     return true;
 }
 
-/* RGBA8 texture, nearest sampling; with an FBO when it is a render target */
-static bool t_make(glb *d, gtex *t, int w, int h, bool target)
+/* texture with an FBO when it is a render target; the ones of the scene
+ * effects are filtered, the others read texel by texel */
+static bool t_make_fmt(glb *d, gtex *t, int w, int h, bool target, int fmt, bool linear)
 {
-    if (t->tex && !t->rbo && t->w == w && t->h == h && (!target || t->fbo)) return true;
+    static const GLint inner[3] = { GL_RGBA8, GL_RGBA16F, GL_RGBA32F };
+    static const GLenum type[3] = { GL_UNSIGNED_BYTE, GL_HALF_FLOAT, GL_FLOAT };
+    if (t->tex && !t->rbo && t->w == w && t->h == h && t->fmt == fmt && (!target || t->fbo)) return true;
     t_free(d, t);
     GL.GetError();
     GL.GenTextures(1, &t->tex);
     GL.BindTexture(GL_TEXTURE_2D, t->tex);
-    GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
+    GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     GL.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-    GL.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    GL.TexImage2D(GL_TEXTURE_2D, 0, inner[fmt], w, h, 0, GL_RGBA, type[fmt], NULL);
     if (GL.GetError() != GL_NO_ERROR) { t_free(d, t); return false; }
     if (target) {
         GL.GenFramebuffers(1, &t->fbo);
@@ -191,9 +217,11 @@ static bool t_make(glb *d, gtex *t, int w, int h, bool target)
         GL.Clear(GL_COLOR_BUFFER_BIT);
         GL.BindFramebuffer(GL_FRAMEBUFFER, 0);
     }
-    t->w = w; t->h = h;
+    t->w = w; t->h = h; t->fmt = fmt;
     return true;
 }
+
+static bool t_make(glb *d, gtex *t, int w, int h, bool target) { return t_make_fmt(d, t, w, h, target, NR_FXF_RGBA8, false); }
 
 /* ------------------------------------------------------------ drawing */
 
@@ -205,7 +233,7 @@ static void set_target(glb *d, const gtex *t)
         GL.Viewport(0, 0, t->w, t->h);
         d->cbd.target[0] = (float)t->w; d->cbd.target[1] = (float)t->h; d->cbd.target[3] = 0;
     } else {
-        GL.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        GL.BindFramebuffer(GL_FRAMEBUFFER, d->offscreen ? d->screen.fbo : 0);
         GL.Viewport(0, 0, d->win_w, d->win_h);
         d->cbd.target[0] = (float)d->win_w; d->cbd.target[1] = (float)d->win_h; d->cbd.target[3] = 1;
     }
@@ -227,7 +255,8 @@ static void use(glb *d, int prog, GLuint tex)
     GL.BindTexture(GL_TEXTURE_2D, tex);
 }
 
-/* blend: -1 none, 0..3 console semi-transparency modes, 4 alpha (overlay) */
+/* blend: -1 none, 0..3 console semi-transparency modes, 4 alpha (overlay),
+ * 5 the largest value (shadow maps) */
 static void blend(glb *d, int mode)
 {
     if (mode < 0) { GL.Disable(GL_BLEND); return; }
@@ -250,6 +279,10 @@ static void blend(glb *d, int mode)
         GL.BlendColor(0.25f, 0.25f, 0.25f, 0.25f);
         GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
         GL.BlendFuncSeparate(GL_CONSTANT_COLOR, GL_ONE, GL_ONE, GL_ZERO);
+        break;
+    case 5:
+        GL.BlendEquationSeparate(GL_MAX, GL_MAX);
+        GL.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
         break;
     default: /* overlay */
         GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -464,6 +497,169 @@ static void ffx_prepare(glb *d, const nr_gfx_settings *s)
     }
 }
 
+/* the native rectangle x, y of the VRAM, ow x oh pixels at the internal
+ * resolution, into t: supersampling averaged; MSAA resolved first */
+static void resolve_area(glb *d, const gtex *t, int x, int y, int ow, int oh)
+{
+    GLuint from = d->vram.tex;
+    if (d->ms > 1) {
+        int x1 = x + ow / d->S, y1 = y + oh / d->S;
+        op_refresh(d, x, y, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
+        from = d->vread.tex;
+    }
+    set_target(d, t);
+    d->cbd.resolve[0] = (float)(x * d->sx);
+    d->cbd.resolve[1] = (float)(y * d->sy);
+    d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
+    quad_draw(d, GP_RESOLVE, from, 0, 0, ow, oh);
+}
+
+/* ------------------------------------------------------------ scene effects */
+
+static bool fx_program(void *ctx, int id, const char *src, char *err, size_t n)
+{
+    static const char *const samplers[NR_FX_INPUTS] = { "T0", "T1", "T2", "T3", "T4", "T5", "T6", "T7" };
+    glb *d = (glb *)ctx;
+    int i;
+    if (d->fxp[id]) { GL.DeleteProgram(d->fxp[id]); d->fxp[id] = 0; }
+    if (!d->prog[GP_SCENE]) {
+        const char *parts[2];
+        char *full;
+        bool ok;
+        parts[0] = k_glsl_fs_common; parts[1] = k_glsl_scene;
+        full = nr_ffx_join(parts, 2);
+        ok = full && link_program(d, GP_SCENE, full, "ps_scene", err, n);
+        free(full);
+        if (!ok) return false;
+    }
+    {
+        /* linked in the slot of the scene program, then moved to its own */
+        GLuint keep = d->prog[GP_SCENE];
+        GLint u = d->uloc[GP_SCENE], t = d->tloc[GP_SCENE];
+        bool ok = link_program(d, GP_SCENE, src, "scene effect", err, n);
+        if (ok) { d->fxp[id] = d->prog[GP_SCENE]; d->fxu[id] = d->uloc[GP_SCENE]; }
+        d->prog[GP_SCENE] = keep; d->uloc[GP_SCENE] = u; d->tloc[GP_SCENE] = t;
+        if (!ok) return false;
+    }
+    GL.UseProgram(d->fxp[id]);
+    d->fxk[id] = GL.GetUniformLocation(d->fxp[id], "K");
+    for (i = 0; i < NR_FX_INPUTS; i++) {
+        GLint l = GL.GetUniformLocation(d->fxp[id], samplers[i]);
+        if (l >= 0) GL.Uniform1i(l, i);
+    }
+    d->cur_prog = -1;
+    return true;
+}
+
+static bool fx_texture(void *ctx, int id, int w, int h, int fmt, bool target)
+{
+    return t_make_fmt((glb *)ctx, &((glb *)ctx)->fxt[id], w, h, target, fmt, true);
+}
+
+static void fx_upload(void *ctx, int id, int w, int h, int fmt, const void *px)
+{
+    static const GLenum type[3] = { GL_UNSIGNED_BYTE, GL_HALF_FLOAT, GL_FLOAT };
+    glb *d = (glb *)ctx;
+    GL.BindTexture(GL_TEXTURE_2D, d->fxt[id].tex);
+    GL.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    GL.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    GL.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, type[fmt], px);
+}
+
+static void fx_clear(void *ctx, int id, const float rgba[4])
+{
+    glb *d = (glb *)ctx;
+    GL.BindFramebuffer(GL_FRAMEBUFFER, d->fxt[id].fbo);
+    GL.Disable(GL_SCISSOR_TEST);
+    GL.ClearColor(rgba[0], rgba[1], rgba[2], rgba[3]);
+    GL.Clear(GL_COLOR_BUFFER_BIT);
+}
+
+static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const float (*k)[4], const int r[4])
+{
+    glb *d = (glb *)ctx;
+    nr_gvtx q[6];
+    int i;
+    set_target(d, &d->fxt[out]);
+    GL.UseProgram(d->fxp[prog]);
+    d->cur_prog = -1;
+    GL.Uniform4fv(d->fxu[prog], 11, (const GLfloat *)&d->cbd);
+    if (d->fxk[prog] >= 0) GL.Uniform4fv(d->fxk[prog], NR_FX_CONSTS, (const GLfloat *)k);
+    for (i = 0; i < NR_FX_INPUTS; i++) {
+        GL.ActiveTexture((GLenum)(GL_TEXTURE0 + i));
+        GL.BindTexture(GL_TEXTURE_2D, i >= nin ? 0 : in[i] == NR_FXT_VRAM ? d->vread.tex : d->fxt[in[i]].tex);
+    }
+    blend(d, -1);
+    scissor(d, r[0], r[1], r[2], r[3]);
+    nr_gpu_quad(q, (float)r[0], (float)r[1], (float)r[2], (float)r[3], 0, 0, 0, 0);
+    draw_verts(d, q, 6);
+    /* unit 1 is the replacement atlas again */
+    GL.ActiveTexture(GL_TEXTURE1);
+    GL.BindTexture(GL_TEXTURE_2D, d->atlas.tex);
+    GL.ActiveTexture(GL_TEXTURE0);
+}
+
+static void fx_grab(void *ctx, int id, int x, int y, int w, int h)
+{
+    glb *d = (glb *)ctx;
+    resolve_area(d, &d->fxt[id], x, y, w * d->S, h * d->S);
+}
+
+static void fx_resume(void *ctx) { set_target((glb *)ctx, &((glb *)ctx)->vram); }
+
+static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int pass, int mode, const int sc[4])
+{
+    glb *d = (glb *)ctx;
+    const int z = what & (NR_FXD_DEPTH | NR_FXD_TEST), kind = what & NR_FXD_KIND;
+    set_target(d, &d->fxt[out]);
+    if (z) {
+        GL.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, d->fxz[d->fxz_now].rbo);
+        GL.DepthMask(GL_TRUE);
+        if (d->fxz_empty) { GL.Disable(GL_SCISSOR_TEST); GL.ClearDepth(0.0); GL.Clear(GL_DEPTH_BUFFER_BIT); d->fxz_empty = false; }
+        GL.Enable(GL_DEPTH_TEST);
+        GL.DepthFunc(GL_GEQUAL);
+        GL.DepthMask(z & NR_FXD_DEPTH ? GL_TRUE : GL_FALSE);
+    }
+    d->cbd.pass[0] = (float)pass;
+    use(d, kind == NR_FXD_PRIM ? GP_PRIM : GP_SCENE, d->vread.tex);
+    blend(d, kind == NR_FXD_PRIM && pass ? (mode & 3) : kind == NR_FXD_SHADOW ? 5 : -1);
+    scissor(d, sc[0], sc[1], sc[2], sc[3]);
+    draw_verts(d, v, n);
+    if (z) {
+        GL.Disable(GL_DEPTH_TEST);
+        GL.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0);
+    }
+}
+
+static bool fx_depth(void *ctx, int id, int w, int h)
+{
+    glb *d = (glb *)ctx;
+    if (!d->fxz[id].rbo || d->fxz[id].w != w || d->fxz[id].h != h) {
+        if (d->fxz[id].rbo) GL.DeleteRenderbuffers(1, &d->fxz[id].rbo);
+        d->fxz[id].rbo = 0;
+        GL.GetError();
+        GL.GenRenderbuffers(1, &d->fxz[id].rbo);
+        GL.BindRenderbuffer(GL_RENDERBUFFER, d->fxz[id].rbo);
+        GL.RenderbufferStorageMultisample(GL_RENDERBUFFER, 0, GL_DEPTH_COMPONENT32F, w, h);
+        GL.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        if (GL.GetError() != GL_NO_ERROR) { GL.DeleteRenderbuffers(1, &d->fxz[id].rbo); d->fxz[id].rbo = 0; return false; }
+        d->fxz[id].w = w; d->fxz[id].h = h;
+    }
+    d->fxz_now = id;
+    d->fxz_empty = true;
+    return true;
+}
+
+static void fx_start(glb *d)
+{
+    nr_fx_ops o;
+    memset(&o, 0, sizeof(o));
+    o.ctx = d; o.language = NR_FXL_GLSL;
+    o.program = fx_program; o.texture = fx_texture; o.upload = fx_upload; o.clear = fx_clear; o.pass = fx_pass; o.grab = fx_grab;
+    o.resume = fx_resume; o.prims = fx_prims; o.depth = fx_depth;
+    d->fx = nr_fx_new(&o);
+}
+
 static bool gl_configure(nr_vbackend *b, const nr_gfx_settings *s);
 
 static bool gl_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char *err, size_t n)
@@ -517,9 +713,12 @@ static bool gl_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char
     snprintf(b->description, sizeof(b->description), "OpenGL %s, %s", (const char *)GL.GetString(GL_VERSION),
              (const char *)GL.GetString(GL_RENDERER));
     nr_gpu_replay_init(&d->rp);
+    d->timing = getenv("NR_GPU_TIME") != NULL;
+    fx_start(d);
     d->ops.ctx = d;
     d->ops.draw = op_draw; d->ops.upload = op_upload; d->ops.fill = op_fill; d->ops.copy = op_copy; d->ops.refresh = op_refresh;
     nr_sdl_gl_size(d->win, &d->win_w, &d->win_h);
+    d->offscreen = b->offscreen;
     if (!gl_configure(b, nr_gfx_fit(s, b->max_vram_scale, &fit))) { snprintf(err, n, "initial settings not supported (texture size limit %d)", d->max_tex); return false; }
     return true;
 }
@@ -555,8 +754,10 @@ static bool gl_configure(nr_vbackend *b, const nr_gfx_settings *s)
     d->cbd.vram[2] = (float)d->sx; d->cbd.vram[3] = (float)d->sy;
     d->cbd.pass[1] = s->true_color ? 1.0f : 0.0f;
     d->cbd.pass[2] = s->dithering ? 1.0f : 0.0f;
+    d->cbd.pass[3] = s->texture_filter > 0 ? (float)s->anisotropy : 1.0f;
     SDL_GL_SetSwapInterval(s->vsync ? 1 : 0);
     ffx_prepare(d, s);
+    nr_fx_configure(d->fx, s);
     return true;
 }
 
@@ -565,6 +766,7 @@ static void gl_sync(nr_vbackend *b, const u16 *vram)
     glb *d = (glb *)b->impl;
     set_target(d, &d->vram);
     nr_gpu_sync(&d->rp, vram, &d->ops);
+    nr_fx_reset(d->fx);
 }
 
 /* new texture replacements go to the atlas (texture unit 1) */
@@ -587,10 +789,14 @@ static void atlas_update(glb *d)
 
 static void gl_execute(nr_vbackend *b, const nr_rlist *l)
 {
+    u64 t0 = 0;
     glb *d = (glb *)b->impl;
     atlas_update(d);
     set_target(d, &d->vram);
-    nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
+    if (d->timing && l->nview) { GL.Finish(); t0 = nr_time_ns(); }
+    if (nr_fx_active(d->fx)) nr_fx_execute(d->fx, l, &d->rp, d->sx, d->sy, &d->ops);
+    else nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
+    if (t0) { GL.Finish(); d->gpu_ns += nr_time_ns() - t0; d->gpu_frames++; }
 }
 
 static bool upload_rgba(glb *d, gtex *t, const u32 *px, int w, int h)
@@ -609,7 +815,7 @@ static void capture(nr_vbackend *b, glb *d)
     u32 *px = (u32 *)realloc(b->cap_px, (size_t)w * h * 4), *row;
     if (!px) return;
     b->cap_px = px;
-    GL.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    GL.BindFramebuffer(GL_READ_FRAMEBUFFER, d->offscreen ? d->screen.fbo : 0);
     GL.PixelStorei(GL_PACK_ALIGNMENT, 4);
     GL.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
     row = (u32 *)malloc((size_t)w * 4);
@@ -650,21 +856,13 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
     GLuint src = 0;
     int sw = 0, sh = 0, x, y, w, h;
     nr_sdl_gl_size(d->win, &d->win_w, &d->win_h);
+    if (d->offscreen && !t_make(d, &d->screen, d->win_w, d->win_h, true)) return;
     if (p->use_hires && p->display && !p->display->rgb24) {
         int ow = (p->display->width > 0 ? p->display->width : 320) * d->S, oh = (p->display->height > 0 ? p->display->height : 240) * d->S;
-        if (p->display->enabled && t_make(d, &d->internal, ow, oh, true)) {
-            set_target(d, &d->internal);
-            d->cbd.resolve[0] = (float)(p->display->disp_x * (u32)d->sx);
-            d->cbd.resolve[1] = (float)(p->display->disp_y * (u32)d->sy);
-            d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
-            if (d->ms > 1) {
-                /* MSAA: the displayed area resolved into the read copy first */
-                int x0 = p->display->disp_x, y0 = p->display->disp_y;
-                int x1 = x0 + (p->display->width > 0 ? p->display->width : 320), y1 = y0 + (p->display->height > 0 ? p->display->height : 240);
-                op_refresh(d, x0, y0, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
-                set_target(d, &d->internal);
-                quad_draw(d, GP_RESOLVE, d->vread.tex, 0, 0, ow, oh);
-            } else quad_draw(d, GP_RESOLVE, d->vram.tex, 0, 0, ow, oh);
+        int id = nr_fx_picture(d->fx, p->display, &sw, &sh);   /* with the scene effects */
+        if (id >= 0) src = d->fxt[id].tex;
+        else if (p->display->enabled && t_make(d, &d->internal, ow, oh, true)) {
+            resolve_area(d, &d->internal, (int)p->display->disp_x, (int)p->display->disp_y, ow, oh);
             src = d->internal.tex; sw = ow; sh = oh;
         }
     } else if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
@@ -748,7 +946,8 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
         blend(d, -1);
     }
     if (b->capture_next) { b->capture_next = false; capture(b, d); }
-    SDL_GL_SwapWindow(d->win);
+    if (d->offscreen) GL.Finish();
+    else SDL_GL_SwapWindow(d->win);
 }
 
 static void gl_shutdown(nr_vbackend *b)
@@ -756,11 +955,16 @@ static void gl_shutdown(nr_vbackend *b)
     glb *d = (glb *)b->impl;
     int i;
     if (!d) return;
+    if (d->gpu_frames) NR_INFO("video", "drawing with the wait for the graphics card: %.2f ms per 3D frame", (double)d->gpu_ns / 1e6 / (double)d->gpu_frames);
+    nr_fx_free(d->fx);
     if (d->ctx) {
         if (d->gl.DeleteFramebuffers) {
+            for (i = 0; i < NR_FXT_COUNT; i++) t_free(d, &d->fxt[i]);
+        for (i = 0; i < NR_FXZ_COUNT; i++) if (d->fxz[i].rbo) GL.DeleteRenderbuffers(1, &d->fxz[i].rbo);
+            for (i = 0; i < NR_FXP_COUNT; i++) if (d->fxp[i]) GL.DeleteProgram(d->fxp[i]);
             t_free(d, &d->vram); t_free(d, &d->vread); t_free(d, &d->internal);
             t_free(d, &d->upload); t_free(d, &d->picture); t_free(d, &d->overlay);
-            t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->aa); t_free(d, &d->atlas);
+            t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->aa); t_free(d, &d->atlas); t_free(d, &d->screen);
             for (i = 0; i < GP_COUNT; i++) if (d->prog[i]) GL.DeleteProgram(d->prog[i]);
             if (d->vbo) GL.DeleteBuffers(1, &d->vbo);
             if (d->vao) GL.DeleteVertexArrays(1, &d->vao);

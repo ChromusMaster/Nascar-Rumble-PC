@@ -24,7 +24,7 @@ static const char k_glsl_vs[] =
 "void main() {\n"
 "  float w = a_fl.z > 0.0 ? a_fl.z : 1.0;\n"
 "  float ny = U[0].w > 0.5 ? (1.0 - a_pos.y / U[0].y * 2.0) : (a_pos.y / U[0].y * 2.0 - 1.0);\n"
-"  gl_Position = vec4((a_pos.x / U[0].x * 2.0 - 1.0) * w, ny * w, 0.0, w);\n"
+"  gl_Position = vec4((a_pos.x / U[0].x * 2.0 - 1.0) * w, ny * w, a_fl.w, w);\n"
 "  v_col = a_col; v_uv = a_uv; v_tp = a_tp; v_fl = a_fl; v_rc = a_rc; v_tw = a_tw;\n"
 "}\n";
 
@@ -91,16 +91,26 @@ static const char k_glsl_fs_common[] =
 "  c = vec4(acc / max(ws, 1e-6), nearest.a < 0.99 ? 1.0 : 0.0);\n"
 "  return nearest.a > 0.002 && ws > 0.0;\n"
 "}\n"
+/* anisotropic filtering (g_pass.w = most taps): bilinear taps one texel apart
+ * along the longer axis of the pixel's footprint in the texture */
+"bool aniso(vec2 uv, vec2 dx, vec2 dy, out vec4 c) {\n"
+"  bool rep = int(v_fl.x) == 3; float lx = length(dx), ly = length(dy), sc = rep ? max(v_tw.z / v_rc.z, v_tw.w / v_rc.w) : 1.0;\n"
+"  vec2 ax = lx > ly ? dx : dy; float n = clamp(ceil(max(lx, ly) * sc), 1.0, g_pass.w), ws = 0.0, stp = 0.0; vec3 acc = vec3(0.0);\n"
+"  for (int k = 0; k < 16; k++) { if (float(k) >= n) break; vec4 s; vec2 u = uv + ax * ((float(k) + 0.5) / n - 0.5); bool ok;\n"
+"    if (rep) ok = repl(u, false, s); else ok = bilinear(u, false, s);\n"
+"    if (ok) { acc += s.rgb; ws += 1.0; stp += s.a > 0.5 ? 1.0 : 0.0; } }\n"
+"  c = vec4(acc / max(ws, 1.0), stp > ws * 0.5 ? 1.0 : 0.0); return ws >= n * 0.5; }\n"
 "const float k_dither[16] = float[16](-4.0, 0.0, -3.0, 1.0, 2.0, -2.0, 3.0, -1.0, -3.0, 1.0, -4.0, 0.0, 3.0, -1.0, 2.0, -2.0);\n"
 "vec4 ps_prim() {\n"
 "  uint fl = uint(v_fl.y);\n"
 "  bool textured = (fl & 1u) != 0u, raw = (fl & 2u) != 0u, semi = (fl & 4u) != 0u, dith = (fl & 8u) != 0u;\n"
 "  bool sprite = (fl & 16u) != 0u, filt = (fl & 32u) != 0u, setm = (fl & 64u) != 0u;\n"
 "  if ((fl & 128u) != 0u && texelFetch(t0, ivec2(floor(fragpos())), 0).a > 0.5) discard;   /* mask bit check */\n"
-"  vec3 c; float stp = 0.0;\n"
+"  vec3 c; float stp = 0.0; vec2 duvx = dFdx(v_uv), duvy = dFdy(v_uv);\n"
 "  if (textured) {\n"
 "    vec4 t;\n"
-"    if (int(v_fl.x) == 3) { if (!repl(v_uv, sprite, t)) discard; }\n"
+"    if (filt && !sprite && g_pass.w > 1.5) { if (!aniso(v_uv, duvx, duvy, t)) discard; }\n"
+"    else if (int(v_fl.x) == 3) { if (!repl(v_uv, sprite, t)) discard; }\n"
 "    else if (filt) { if (!bilinear(v_uv, sprite, t)) discard; }\n"
 "    else { if (!texel(clamp(ivec2(floor(v_uv + (sprite ? 0.0 : 0.5))), ivec2(v_rc.xy), ivec2(v_rc.zw)), t)) discard; }\n"
 "    stp = t.a > 0.5 ? 1.0 : 0.0;\n"
@@ -204,6 +214,17 @@ static const char k_glsl_fs_common[] =
 "  off = max(off, sub); vec2 r = c; if (horz) r.y += off * stp; else r.x += off * stp;\n"
 "  return vec4(fx_bl(r), 1.0); }\n"
 "vec4 ps_overlay() { return texelFetch(t0, ivec2(floor(v_uv)), 0); }\n";
+
+/* scene buffer and shadow maps (render/scenefx.h), after k_glsl_fs_common */
+static const char k_glsl_scene[] =
+"vec4 ps_scene() {\n"
+"  uint fl = uint(v_fl.y);\n"
+"  if ((fl & 1u) != 0u) { vec4 t; bool sprite = (fl & 16u) != 0u, ok;\n"
+"    if (int(v_fl.x) == 3) ok = repl(v_uv, sprite, t); else if ((fl & 32u) != 0u) ok = bilinear(v_uv, sprite, t);\n"
+"    else ok = texel(clamp(ivec2(floor(v_uv + (sprite ? 0.0 : 0.5))), ivec2(v_rc.xy), ivec2(v_rc.zw)), t);\n"
+"    if (!ok || ((fl & 4u) != 0u && t.a > 0.5)) discard; }\n"
+"  return v_col; }\n"
+"void main() { o_col = ps_scene(); }\n";
 
 /* AMD FidelityFX CAS and FSR 1.0 (see src/render/ffx.h and the HLSL versions
  * in win32/d3d_shaders.h, same constants). A program is a #version header +

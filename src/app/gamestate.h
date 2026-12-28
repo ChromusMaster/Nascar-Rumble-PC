@@ -16,10 +16,13 @@
 #define NR_GS_P1_POSITION 0x801A41F6u   /* u8: player 1's race position - 1, single-player races only */
 #define NR_GS_ROSTER      0x800AA700u   /* 32 cars x 12 bytes: name, number, model, rating, class */
 
-/* race objects: a pool of 0xFC-byte records (the six cars and other objects) */
-#define NR_GS_OBJ_POOL    0x800C0860u
+/* race objects: records of 0xFC bytes (the six cars and other objects),
+ * reached through a list; where they lie differs from track to track */
+#define NR_GS_OBJ_COUNT   0x800B5B00u   /* u32: how many */
+#define NR_GS_OBJ_LIST    0x800B5B08u   /* their addresses */
 #define NR_GS_OBJ_STRIDE  0xFCu
-#define NR_GS_OBJ_MAX     24
+#define NR_GS_OBJ_MAX     192
+#define NR_GS_CARS_MAX    24
 #define NR_GS_OBJ_ID      0x0Cu         /* u32: object id (sound emitters name their owner by it) */
 #define NR_GS_CAR_RACER   0x24u         /* u8: racer index, 0 = player 1 */
 #define NR_GS_OBJ_MATRIX  0x34u         /* 3x3 s32, 1.0 = 0x10000: orientation */
@@ -83,6 +86,8 @@ void nr_gamestate_format(const nr_gamestate *s, int player, char *out, size_t n)
 /* named cheat of mods/<name>/cheats.txt ("name = value") -> a code applied
  * every frame (type 0x80 16-bit or 0x30 8-bit write). False if unknown. */
 bool nr_gamestate_cheat(const char *name, int value, u8 *type, u32 *addr, u16 *v);
+/* address of race object i, 0 when there is none (or it cannot be one) */
+u32 nr_gamestate_object(psx *p, int i);
 /* the cars of the race (human and computer); returns how many */
 int nr_gamestate_cars(psx *p, nr_gs_car *out, int max);
 /* camera of player 0 or 1; false when not in a race */

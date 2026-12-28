@@ -9,6 +9,7 @@
 #define NR_GFX_H
 
 #include "../common/common.h"
+#include "scene_settings.h"
 
 typedef enum { GFX_SCALE_INTEGER = 0, GFX_SCALE_NEAREST, GFX_SCALE_BILINEAR, GFX_SCALE_SHARP_BILINEAR } nr_gfx_scaling;
 typedef enum {
@@ -51,11 +52,12 @@ typedef struct {
     nr_gfx_upscale_mode upscale_mode;
     nr_gfx_dlss_model dlss_model;  /* CNN (DLSS 2/3) or transformer (DLSS 4) */
     nr_gfx_frame_gen frame_gen;    /* frame generation of the upscaler: 2x, or 3x/4x (DLSS on RTX 50) */
-    int anisotropy;                /* 1 (off), 2, 4, 8, 16: anisotropic filtering of 3D textures, GPU renderers (prepared) */
+    int anisotropy;                /* 1 (off), 2, 4, 8, 16: anisotropic filtering of 3D textures, GPU renderers */
     bool cas;                      /* AMD FidelityFX CAS sharpening of the final picture (see render/cas.h) */
     float cas_sharpness;           /* 0..1 */
     bool fsr1;                     /* AMD FSR 1.0 window scaling (see render/fsr1.h); `scaling` is the fallback */
     float fsr1_sharpness;          /* RCAS stops: 0 = sharpest .. 2 = softest */
+    nr_scene_settings scene;       /* scene effects, GPU renderers (see render/scenefx.h) */
 } nr_gfx_settings;
 
 void nr_gfx_defaults(nr_gfx_settings *s);
@@ -66,12 +68,11 @@ void nr_gfx_defaults(nr_gfx_settings *s);
  * it when the multisampled VRAM does not fit in memory. */
 int nr_gfx_msaa_max(const char *renderer);
 
-/* Anisotropic filtering (preparation). The PlayStation textures are decoded
- * from VRAM (palette/CLUT) in the shader and filtered there, so the GPU's own
- * anisotropic sampler cannot be used: it will be done in the shader with
- * several bilinear taps along the axis of the footprint. It applies only to
- * 3D polygons with bilinear texture filtering, on the GPU renderers, up to
- * 16x. No renderer uses it yet. */
+/* Anisotropic filtering. The PlayStation textures are decoded from VRAM
+ * (palette/CLUT) in the shader and filtered there, so the GPU's own
+ * anisotropic sampler cannot be used: the shader takes several bilinear taps
+ * along the axis of the footprint. It applies only to 3D polygons with
+ * bilinear texture filtering, on the GPU renderers, up to 16x. */
 int nr_gfx_aniso_max(const char *renderer);
 bool nr_gfx_aniso_backend_available(void);
 bool nr_gfx_aniso_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n);

@@ -27,10 +27,12 @@ Confidence: **[V]** checked here as described; **[H]** not checked.
 
 ### Race objects (cars) [V]
 
-The cars are records of `0xFC` bytes in a pool that starts at `800C0860`
-(the same address in one- and two-player races, with or without a memory
-card); `800B5B20`..`800B5B68` lists the pool's records in reverse order. The
-player pointers above point into it.
+The cars are records of `0xFC` bytes. `800B5B00` holds how many race objects
+there are (25 to 42 seen; at most 192) and `800B5B08` their addresses. Where
+they lie differs from track to track: until 2026-12-27 this map gave the
+fixed start `800C0860`, which holds for Copper Canyon only, so the scene
+effects and the 3D sound did not find the cars elsewhere. The player pointers
+above point to two of them.
 
 | Offset | Type | Meaning |
 |---|---|---|
@@ -67,6 +69,32 @@ screen's y axis down), and the player's car lies on its forward axis
 forward direction read by `nr_gamestate_camera` equals the drawn rotation's
 at seven frames of the scripted race, crash included (to the 3 decimals of
 the log).
+
+### Track, models and visibility [V]
+
+| Address | Meaning |
+|---|---|
+| `800AF8D8` | pointer to the record of the track |
+| `800AF56C` | pointer to the work area with the list of models drawn (`+0x984`) |
+| `800B62A0 + 0xBC × k` | one byte per stretch of track for player k: 0 = not drawn, bits 0–1 = texture size; `+0xB8`, `+0xB9` first stretch and how many are considered |
+
+Their layout is in [FORMATS.md](FORMATS.md#in-memory-the-track-and-the-models-v).
+Speed, lap and position of the telemetry were read on four tracks and match
+the screen.
+
+### Scales and light of the 3D [V]
+
+Not in RAM but in the GTE registers the game loads; the scene effects read
+them (`src/app/scene_track.c`):
+
+- the scenery is drawn with no translation, its vertices relative to the
+  camera and divided by 16 (the camera rounded down to 16 units); cars near
+  the camera at full size, distant cars at 1/2, their shadows at 1/16;
+- the backdrop (sky dome, mountains) is drawn first and follows the camera at
+  a fraction of its movement (7/8 and 15/16);
+- row 1 of the light matrix is the direction of the sun in the car's own
+  axes. Turned back to the world it was (-0.40, 0.56, 0.72) for every car on
+  Copper Canyon: one sun per track.
 
 ### Sound [V]
 
@@ -122,6 +150,10 @@ How they were checked (2026-12-22, scripted single race, frames 5,590 to
 - the fixed speed addresses of the other project (`800B2D64`, `800C0A28`)
   do **not** hold the speed in this race: the car structure moves between
   races, which is why the engine follows the pointer.
+
+Checked again on 2026-12-28 by the race test, at frame 5,600 without a memory
+card: car at `800C0B54`, 39 mph, first lap, race position 4, six cars with one
+human, camera at 169886, 35393, 683449, 6 voices placed.
 
 ## Cheat names
 

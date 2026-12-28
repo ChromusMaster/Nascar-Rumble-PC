@@ -10,6 +10,54 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (0.0.5-alpha; branch `claude-features-v3`, merged into `main` on 2026-12-28)
+
+- Scene effects on the five GPU renderers (`[scene]` in `nrengine.ini`,
+  `--scene KEY=VALUE`, the launcher's Scene tab; all off by default): SSAO and
+  SSGI, cascaded sun shadows (hard, soft, PCSS), contact shadows, light baked
+  with ray tracing, GGX highlights with clear coat, screen-space reflections,
+  fog, light shafts, god rays, clouds, rain and snow with synthesised sound,
+  `.hdr` sky, TAA, TSR, SMAA, motion blur, depth of field, bloom, lens flare
+  and dirt, chromatic aberration, vignette, grain, heat haze, camera shake,
+  automatic exposure and `.cube` colour tables. The HUD is drawn over them.
+- The 3D built again from the game's own data in RAM, while it runs: a depth
+  buffer, curved cars and track, relief on rock and soil, the stretches the
+  game leaves out, grass, tyre marks and a worn road. The physics is the
+  game's; the cars are drawn at the height of the new ground.
+- Reflections of what is not on screen: a probe around the car, or rays.
+  Ray-traced reflections, sun shadows and ambient light on any card with
+  OpenGL or Direct3D 10 to 12, with options in the launcher.
+- DXR on Direct3D 12 (`scene.rt_dxr`, on by default): the ray tracing units of
+  the card trace those rays, for the same picture at 2.0 to 2.5 times less
+  work. Cards without them keep using the shaders.
+- Models of the user's own in asset packs (`models/<id>.obj`), and a dump of
+  the game's as a starting point.
+- The layout of the models and of the track in memory is documented
+  (docs/FORMATS.md).
+- Fixed: the cars were only found on Copper Canyon (their records lie elsewhere
+  on other tracks), so the 3D sound and the motion of the cars in the scene
+  effects were wrong on the other tracks.
+- Direct3D keeps its compiled shaders (`shaders/` in the settings folder): only
+  the first start with a set of effects compiles them.
+- Tests: the checks with the game's data run side by side (500 s instead of
+  about 16 minutes), and `nr_render_check` compares the renderers without a
+  window (63 pictures in 144 s), both within a quarter of the computer;
+  `scripts/limit.py` keeps any other command to it.
+- Validation (2026-12-28): CTest 12/12 (GCC) and 11/11 (MSVC, also with
+  AddressSanitizer); 3,139 ok with the disc, golden values unchanged; 15
+  scenes compared on the five GPU renderers without a failure.
+- Fixed: the package check refused the launcher pictures of 2026-12-27; they
+  were reviewed and their SHA-256 recorded.
+- Direct3D 12 prepares a picture while the graphics card still draws the last
+  one (it waited for every one before): with `ultra` and rays the race went
+  from 0.77 of the console's pace to all of it.
+- Anisotropic filtering (2x to 16x) on the GPU renderers.
+- Dynamic resolution (`scene.dynamic_resolution`), only when the drawing is
+  what makes the frames late.
+- Semi-transparent primitives are batched and primitives outside the drawing
+  area skipped: 674 to 390 draw calls per frame in a race, same pixels.
+- Unused code is left out of the programs (`NR_DROP_UNUSED`).
+
 ## Unreleased (0.0.5-alpha; branch `claude-features`, merged into `main` on 2026-12-22)
 
 - AMD FSR 1.0 and AMD FidelityFX CAS work on the GPU renderers in builds

@@ -139,9 +139,9 @@ Mesa 10+ on Linux).
 
 **Lighting and shading.** In NASCAR Rumble lighting is computed by the game
 itself (CPU + GTE) and reaches the GPU as per-vertex colours; the console has
-no shaders. The engine **does not invent** new lights or shadows (that would
-change the original look and would need data the game does not provide). What
-each API improves is how that shading is drawn: 24-bit Gouraud interpolation,
+no shaders. By default the engine **does not invent** new lights or shadows
+(that would change the original look); the optional [scene effects](#scene-effects)
+do, with the camera, depth and sun recovered from the game. What each API improves is how that shading is drawn: 24-bit Gouraud interpolation,
 no dithering, perspective (PGXP), higher resolution and real AA. Tone mapping
 and colour grading act on the final picture.
 
@@ -357,37 +357,188 @@ than 1/255).
 | SSAA, OGSSAA | done: the supersampling above is an ordered grid (2×1, 2×2, 4×2, 4×4) |
 | MSAA | done (above) |
 | FXAA | done (above) |
-| SMAA, MLAA | not done: SMAA (which superseded MLAA) needs its precomputed area and search textures and three passes; its reference code (MIT) would have to be downloaded and kept outside the repository like AMD's |
+| SMAA, MLAA | SMAA done on 2026-12-27 (`scene.smaa`): own implementation of the three steps; the blended areas are computed instead of read from the reference's tables |
 | CMAA | not done: Intel's CMAA 2 is written for compute shaders, which Direct3D 9 and OpenGL 3.3 lack |
-| TAA, TSSAA | not done: they reproject earlier frames with motion vectors, which a PlayStation game does not produce; without them the picture smears when the camera moves |
+| TAA, TSR | done on 2026-12-27 (`scene.taa`): motion from the camera and from the matrices each car is drawn with; TSR builds a picture of twice the resolution |
 | TXAA | not possible: NVIDIA's proprietary library, discontinued |
 | CSAA, EQAA | not done: vendor modes of MSAA (NVIDIA up to Kepler, AMD); current NVIDIA cards do not offer CSAA, so it could not be tested here |
 | DEAA | not done: it needs the distance from each pixel to the edges of its triangle, stored by the rasteriser in an extra target, then a post pass |
 
 ### What the launcher shows
 
-The launcher offers only what the running build can do. Anisotropic
-filtering and the temporal upscalers (DLSS, FSR 2/3/4, frame generation) have
-no renderer code yet, so their rows are hidden and the settings are kept
-off; MSAA shows on the GPU renderers since 2026-12-23; AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and the
+The launcher offers only what the running build can do. The temporal
+upscalers (DLSS, FSR 2/3/4, frame generation) have no renderer code yet, so
+their rows are hidden and the settings are kept off; MSAA shows on the GPU renderers since 2026-12-23; AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and the
 Steam Audio engine only when its library is next to the programs. The rows
 come back by themselves once the code exists. Developers can show every row
 with the environment variable `NRLAUNCHER_SHOW_PREPARED=1`. The settings in
 `nrengine.ini` and on the command line are unchanged (and ignored by the
 renderers where there is no code).
 
-## Anisotropic filtering (prepared, not active yet)
+## Anisotropic filtering
 
 "Anisotropic filtering" (`video.anisotropy` 2/4/8/16) keeps textures sharp on
 surfaces seen at a steep angle, such as the track far ahead. The engine
 decodes PlayStation textures (palette/CLUT) from VRAM in the shader and
 filters them there, so the GPU's own anisotropic sampler cannot be used; it
-will be done in the shader with several bilinear taps along the axis of the
+is done in the shader with several bilinear taps along the axis of the
 texture footprint. It applies only to 3D polygons with bilinear texture
 filtering (`video.texture_filter = 1` or `2`), on the GPU renderers (OpenGL,
-Direct3D 9/10/11/12). The launcher shows the row only in that case. Until it
-is implemented the engine logs "anisotropic filtering not used" and draws as
-before.
+Direct3D 9/10/11/12). The launcher shows the row only in that case.
+
+## Scene effects
+
+`src/render/scenefx.c` (the chain), `scenefx.fx` (the shaders, written once
+for GLSL and Shader Model 3/4/5; run `scripts/gen_scenefx.py` after a change),
+`src/render/scene_settings.c` (every `[scene]` key and the quality levels).
+GPU renderers only; they turn PGXP on by themselves.
+
+The console has no depth buffer, camera or lights. They are recovered, read
+only, in `src/app/scene_track.c`: depth from the PGXP vertices, scaled to world
+units; the camera and the cars from RAM ([RAM_MAP.md](RAM_MAP.md)); the sun
+from the light matrix the game loads to shade the cars. Each frame the 3D is
+drawn a second time into a buffer with depth, normal and previous position,
+the passes run on it, and the HUD is drawn over the result. The VRAM target
+keeps the plain picture. The track's own mesh casts shadows from outside the
+view, and `src/app/scene_light.c` bakes its light with rays on the CPU.
+
+Limits: screen-space reflections and SSGI see only what is on screen (the
+probe and the rays do not have this limit); surfaces are guessed from the mean
+colour of their texture; weather does not change the grip.
+
+### The 3D built again
+
+`src/app/scene_geom.c` reads the track and the models from the emulated RAM
+([FORMATS.md](FORMATS.md#in-memory-the-track-and-the-models-v)) every frame
+and draws them instead of the console's triangles that show the same. Nothing
+is written to the RAM or the VRAM, and nothing is stored on disk.
+
+- **Depth buffer** (`depth_buffer`): 32-bit float (24-bit on Direct3D 9),
+  larger = nearer. The backdrop is drawn first without it, then everything
+  solid, then what is semi-transparent from back to front. 2D sprites among
+  the 3D (smoke) take the depth of what the console drew just before them.
+  The picture is drawn at the internal resolution times SSAA; MSAA does not
+  apply to it. Texture sizes are chosen by distance from the game's own four.
+- **Curved models and track** (`models`, `terrain`; `src/render/tess.c`):
+  curved PN triangles, split until the error is under half a pixel. An edge
+  bends only where both faces agree on its normals, and both use the same new
+  vertices, so no cracks open. Distant cars use the most detailed model.
+- **Relief**: noise up to 11 cm on rock, 4.5 cm on soil and grass, none on
+  the road, on buildings or on edges other parts may touch.
+- **Cars on the new ground**: the physics keeps the game's ground. The
+  difference under the four wheels (under 5 cm where cars drive) moves and
+  leans the drawn car and its wheels, softened over a few frames.
+- **Grass**: blades within 30 m on pictures that are green and that the
+  computer's cars do not drive on.
+- **Marks** (`decals`): tyre marks from the slip and braking of every car (the
+  last 4,096 pieces), cut to the ground; `full` adds cracks, stains and
+  patches made by the engine (`src/render/wear.c`), the same places each race.
+- **Reflection probe** (`reflection_probes`): six 128-pixel pictures around
+  the player's car, two redrawn per frame, plus a blurred copy.
+- **Ray tracing** (`rt_*`; `src/render/rtgeo.c`): the pixel shaders walk a tree
+  of boxes kept in textures, so no RTX card or extra library is needed.
+  Shader Model 3 has no integers: not on Direct3D 9. On Direct3D 12 the ray
+  tracing units of the card do that work where it has them (`rt_dxr`, on by
+  default; below). Sun shadows (1, 2 or 4
+  rays), ambient light with one bounce (1, 2 or 5), reflections where the
+  screen has nothing to show (1). The rays see the uncurved meshes.
+
+**DXR** (`rt_dxr`; "rays by the card" in `src/platform/win32/vb_d3d12.c`): one
+tree per mesh, built once, and one over the cars and objects, built every
+frame. The same pixel shaders then ask them with ray queries (DXR 1.1, Shader
+Model 6.5) in place of the walk of their own; everything around it is shared,
+so the picture is the same. It needs Windows 10 2004 or later and a card with
+DXR 1.1 (made for GeForce RTX, Radeon RX 6000 and later, Arc; tried on an RTX
+3060). Without them the log says `rays traced by shaders` and nothing else
+changes. Windows has no compiler for Shader Model 6, so these programs come
+compiled in `d3d12_dxil.h` (after a change to `scenefx.fx`:
+`scripts/gen_dxr.py`; the test `scene` fails when they are out of date).
+
+About 16,000 triangles per frame with everything on; the detail is lowered
+above 26,000. The work is spread over up to 8 threads.
+
+Dynamic resolution (`scene.dynamic_resolution`) lowers the internal
+resolution one step when a quarter of the frames of a second are late because
+of the drawing. Frames late because of the emulation leave it alone.
+
+### Techniques and their state
+
+| Asked for | State |
+|---|---|
+| SSAO, SSGI, global illumination | done: `ao`; one bounce in screen space |
+| Light baking, light probes, irradiance | done: `baked_light`, sky visibility traced on the CPU per point and kept (no colour) |
+| Cascaded shadow maps, soft shadows, PCSS, contact shadows | done: `shadows`, `contact_shadows` |
+| Screen-space reflections, wet surfaces, water | done: `reflections`, `weather = rain`; water only where the texture is blue |
+| Physically based highlights, roughness, clear coat, light through leaves | done: `materials`; roughness per kind of surface, no maps |
+| Normal maps, height, detail, triplanar mapping, procedural noise | approximated: relief from the brightness of the texture, noise detail near the camera |
+| Fog, volumetric light, light shafts, god rays, clouds | done |
+| HDR sky and image-based light | done: `sky`, in reflections and in the colour of the fog |
+| Rain, snow and its accumulation, particles | done: `weather`, drawn by the shaders |
+| TAA, TSR, SMAA, FXAA, MSAA, SSAA, FSR 1.0 | done |
+| Motion blur, depth of field, bloom, lens flare and dirt, chromatic aberration, vignette, grain, heat haze, camera shake, automatic exposure, colour tables | done |
+| Anisotropic filtering, dynamic resolution, draw batching, culling of what is off screen | done |
+| Synthesised sound | done: rain and wind |
+| DLSS, FSR 2/3/4, XeSS | not done: their SDKs are needed |
+| Ray-traced reflections, shadows and global illumination | done: `rt_*`, in pixel shaders or with DXR (Direct3D 12) |
+| Reflection probes | done: `reflection_probes`, one around the player's car |
+| Tessellation, displacement, terrain, levels of detail | done on the processor: `models`, `terrain`, `draw_distance` |
+| Vegetation, decals | done: `grass`, `decals` |
+| Virtual shadow maps, distance field shadows, planar reflections | not done: the cascades, the probe and the rays cover them |
+| Parallax and relief mapping | not done: the textures carry no height |
+| Mesh shaders, virtual geometry and textures, GPU-driven drawing, instancing, variable rate shading, checkerboard | not done: some 16,000 triangles per frame at most |
+| Impostors, morph targets, trim sheets, hair, cloth | not done: nothing in the game asks for them |
+
+### Validation (2026-12-27)
+
+Windows 10, GeForce RTX 3060; Copper Canyon and three more tracks (city at
+night, hills, beach):
+
+| Check | Result |
+|---|---|
+| Effects off against the build before them | identical pixels: 24 frames (race, results; Direct3D 9/11/12, OpenGL; mask bit test) |
+| `high` with every option of the 3D and the probe, against Direct3D 11 | Direct3D 10 identical, Direct3D 12 within 1/255, OpenGL and Direct3D 9 within 8/255 |
+| The same with the three kinds of rays | Direct3D 10 identical, Direct3D 12 within 1/255, OpenGL within 6/255 |
+| Rays by the card (DXR) against the shaders, Direct3D 12 | within 1/255 on Copper Canyon, 4/255 on the hills (single pictures; whole runs of fields [below](#validation-2026-12-28)); the shaders give the same pixels as before DXR on Direct3D 11, 12 and OpenGL |
+| Cost of the passes with rays, both ways in the same frames, 960×720 | with DXR 2.0 (`low`), 2.2 (`medium`) and 2.5 (`high`) times less, the tree of each frame included. Measured with the card held under 25% of its time, so only the ratio counts |
+| The view traced by rays against the drawn one (`NR_SCENE_DEBUG=11`) | the same scene, cars, wheels and textures included |
+| Console VRAM | the golden checksums are unchanged |
+| Processor time per frame the game draws, 960×720 | `high` 0.9 ms geometry + 2.6 ms effects; `ultra` 3.7 + 3.9 ms |
+| Drawing with the wait for the graphics card, `high` with relief and distance, 960×720 | 10.5 ms; with the three kinds of rays 11.7 (`low`) to 14.9 ms (`high`) |
+| Pace | the console's with `ultra` and the three kinds of rays on Direct3D 11 and 12 (Ryzen 7 5700X, nothing else running; with test programs running beside it, 0.7 of it); the rays add about 2 s of start on Direct3D (shaders) |
+| Direct3D 12 under Microsoft's debug layer | no messages: one and two players, `ultra` with rays, MSAA 8x with dynamic resolution, FSR 1.0; DXR with one and two players, rain, and its trees thrown away and rebuilt every 7 frames |
+| Draw calls without effects | 674 to 390 per frame in the race, 941 to 354 in the last part of another |
+
+### Validation (2026-12-28)
+
+`nr_render_check` ([TESTS.md](TESTS.md#renderers-against-each-other-nr_render_check)),
+960×720 (widescreen 1280×720), GeForce RTX 3060. Largest difference to Direct3D
+11 over all the fields drawn (8 to 24 per scene), in steps of 255, and in
+brackets how many pixels (of 691,200) differ by more than 8 in the worst
+field; without brackets, none. "—": not in that scene.
+
+| Scene | Direct3D 10 | Direct3D 12 | OpenGL | Direct3D 9 |
+|---|---:|---:|---:|---:|
+| 3×, console look | 0 | 0 | 0 | 2 |
+| 3×, 24-bit, filter, PGXP | 0 | 0 | 2 | 191 (1) |
+| the same with SSAA 4x | 0 | 0 | 6 | 32 (3) |
+| the same with MSAA 4x | 0 | 1 | 14 (1) | — |
+| widescreen | 0 | 0 | 1 | 2 |
+| `high` | 0 | 1 | 61 (5) | 60 (3) |
+| `high` with rain | 0 | 1 | 53 (6) | 52 (4) |
+| `ultra` | 0 | 2 | 24 (6) | 10 (2) |
+| `ultra`, three kinds of rays | 0 | 5 with DXR, 2 without | 23 (7) | — |
+| `ultra`, two players, rays | — | 1 | 18 (2) | — |
+| `ultra`, pause menu | — | — | 11 (2) | 6 |
+| the 3D built again, rays, city at night | — | 10 (6) | 12 (3) | — |
+| the 3D built again, probe, hills | 0 | 8 | 18 (5) | 32 (18) |
+| the 3D built again, rays, beach | — | 6 | 46 (4) | — |
+
+- The few pixels above 8 lie on edges of polygons and texels, which the APIs
+  round differently.
+- DXR against the shaders, both on Direct3D 12, `high` rays with every option
+  of the 3D: within 7 of 255, no pixel above 8.
+- With the effects off, Direct3D 12 gives the pixels of Direct3D 11 (within 1
+  with MSAA): its new root signature for DXR shows no difference there.
 
 ## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4 (prepared, not active yet)
 
@@ -430,16 +581,11 @@ checks the driver. The engine applies the same rules as the launcher
    (`-DNR_DLSS=ON -DNR_DLSS_SDK_DIR=...`) and AMD FidelityFX
    (`-DNR_FFX=ON -DNR_FFX_SDK_DIR=...`). The DLSS DLL is proprietary and ships
    next to the executables under NVIDIA's licence, never in git.
-2. Per-pixel **depth** and **motion vectors** for every one of these
-   upscalers. The PlayStation has no depth buffer and the engine produces
-   neither today. The plan is to take depth from the PGXP vertex `w` (so an
-   upscaler would require PGXP) and motion by matching vertices between
-   frames; HUD and 2D sprites are drawn after the upscale. Without good motion
-   vectors the result shows ghosting.
-3. Sub-pixel **jitter** of the render-list replay, a lower-resolution render
-   target (`nr_upscale_input_size`) and the dispatch in the Direct3D 11/12
-   renderers. Frame generation is limited by the game's own frame rate
-   (about 30–40 fps in a race).
+2. The dispatch in the Direct3D 11/12 renderers with a lower-resolution
+   target (`nr_upscale_input_size`). The per-pixel depth, the motion and the
+   sub-pixel jitter they need exist since the scene effects
+   (`src/render/scenefx.c`). Frame generation is limited by the game's own
+   frame rate (about 30–40 fps in a race).
 
 ## AMD FSR 1.0 and AMD FidelityFX CAS
 

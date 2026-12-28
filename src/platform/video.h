@@ -36,6 +36,7 @@ struct nr_vbackend {
     bool gpu_hires;               /* rasterises the render command list itself */
     bool needs_gl_window;         /* the SDL window must be created with SDL_WINDOW_OPENGL */
     int max_vram_scale;           /* largest supported scale per axis (internal x AA) */
+    bool offscreen;               /* set before init: the window is never shown, only capture_next sees it */
     void *impl;
     /* set by the frontend before present(): the backend then copies the
      * presented image (window contents) into cap_px (RGBA, owned by it) */

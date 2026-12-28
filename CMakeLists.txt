@@ -135,6 +135,24 @@ if(WIN32)
   add_compile_definitions(_WIN32_WINNT=0x0601 WINVER=0x0601)
 endif()
 
+# Unused functions and data are left out of the programs ("tree shaking"):
+# each goes to a section of its own and the linker drops what nothing uses.
+option(NR_DROP_UNUSED "Leave unused code and data out of the programs" ON)
+if(NR_DROP_UNUSED)
+  if(MSVC)
+    add_compile_options(/Gy /Gw)
+    add_link_options($<$<NOT:$<CONFIG:Debug>>:/OPT:REF> $<$<NOT:$<CONFIG:Debug>>:/OPT:ICF> $<$<NOT:$<CONFIG:Debug>>:/INCREMENTAL:NO>)
+  elseif(APPLE)
+    add_link_options(-Wl,-dead_strip)
+  else()
+    add_compile_options(-ffunction-sections)
+    if(NOT MINGW)   # its linker script would store the zeroed data in the file
+      add_compile_options(-fdata-sections)
+    endif()
+    add_link_options(-Wl,--gc-sections)
+  endif()
+endif()
+
 set(NR_CORE_SOURCES
   src/common/common.c src/common/image.c src/common/config.c src/common/inflate.c
   src/disc/disc.c src/disc/chd.c src/disc/chd_lzma.c src/disc/chd_flac.c src/disc/gameid.c src/disc/manifest_slus01068.c
@@ -142,10 +160,10 @@ set(NR_CORE_SOURCES
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/eares.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/native/native.c src/native/pace.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
-  src/render/rlist.c src/render/gfx.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/fxaa.c src/render/gpu_replay.c
-  src/disc/discsel.c src/common/thread.c src/mods/mods.c src/mods/assets.c
-  src/audio/rtscene.c src/audio/spatial.c src/audio/steamaudio.c
+  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/native/native.c src/native/pace.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
+  src/render/rlist.c src/render/gfx.c src/render/scene_settings.c src/render/scenefx.c src/render/tess.c src/render/wear.c src/render/rtgeo.c src/render/scene_files.c src/render/dynres.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/fxaa.c src/render/gpu_replay.c
+  src/disc/discsel.c src/common/thread.c src/mods/mods.c src/mods/assets.c src/mods/models.c
+  src/audio/rtscene.c src/audio/spatial.c src/audio/steamaudio.c src/audio/ambience.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
 
 # AMD headers selected by NR_CAS / NR_FSR, embedded as byte arrays (never
@@ -281,8 +299,6 @@ endif()
 add_executable(nrtool src/tools/nrtool.c)
 target_link_libraries(nrtool nrcore)
 
-set(NR_UI_SOURCES src/ui/font8x8.c src/ui/canvas.c src/ui/ui.c src/platform/video.c src/platform/sysinfo.c)
-
 if(NR_BUILD_SDL)
   if(NOT NR_SDL_VERSION MATCHES "^(AUTO|2|3)$")
     message(FATAL_ERROR "NR_SDL_VERSION must be AUTO, 2 or 3")
@@ -317,9 +333,11 @@ if(NR_BUILD_SDL)
     endif()
   endif()
   set(NR_INPUT_SOURCES src/input/input.c src/input/hidraw.c)
-  set(NR_FRONTEND_SOURCES src/platform/sdl2/main_sdl.c src/platform/sdl2/vb_software.c src/platform/sdl2/vb_opengl.c ${NR_UI_SOURCES} ${NR_INPUT_SOURCES})
+  set(NR_FRONTEND_SOURCES src/platform/sdl2/main_sdl.c src/ui/font8x8.c src/ui/canvas.c src/ui/ui.c src/platform/sysinfo.c ${NR_INPUT_SOURCES})
+  # the renderers: a library, compiled once for the engine and for the check of the renderers
+  set(NR_VIDEO_SOURCES src/platform/present.c src/platform/video.c src/platform/sdl2/vb_software.c src/platform/sdl2/vb_opengl.c)
   if(WIN32)
-    list(APPEND NR_FRONTEND_SOURCES src/platform/win32/vb_d3d9.c
+    list(APPEND NR_VIDEO_SOURCES src/platform/win32/vb_d3d9.c
          src/platform/win32/vb_d3d10.c src/platform/win32/vb_d3d11.c src/platform/win32/vb_d3d12.c
          src/platform/win32/d3d_common.c)
   endif()
@@ -332,8 +350,16 @@ if(NR_BUILD_SDL)
     endif()
     set(NR_SDL_LIBS nr_sdl)
     # engine window (started by the launcher)
+    add_library(nrvideo STATIC ${NR_VIDEO_SOURCES})
+    target_link_libraries(nrvideo PUBLIC nrcore ${NR_SDL_TARGET})
+    if(NR_SDL_MAJOR EQUAL 3)
+      target_compile_definitions(nrvideo PUBLIC NR_SDL3=1)
+    endif()
+    if(WIN32)
+      target_link_libraries(nrvideo PUBLIC dxguid uuid)
+    endif()
     add_executable(nrengine WIN32 ${NR_FRONTEND_SOURCES})
-    target_link_libraries(nrengine nrcore ${NR_SDL_LIBS})
+    target_link_libraries(nrengine nrvideo nrcore ${NR_SDL_LIBS})
     # launcher
     add_executable(nrlauncher WIN32 src/launcher/launcher.c src/platform/sysinfo.c src/launcher/lui.c src/launcher/ltext.c src/launcher/lfont.c src/launcher/l10n.c
                    src/ui/font8x8.c ${NR_INPUT_SOURCES})
@@ -375,6 +401,9 @@ if(NR_BUILD_TESTS)
       target_link_libraries(nr_sdl_tests hid setupapi)
     endif()
     add_test(NAME sdl_adapter COMMAND nr_sdl_tests)
+    # not run by CTest: it needs the user's disc and a graphics card
+    add_executable(nr_render_check tests/render_check.c)
+    target_link_libraries(nr_render_check nrvideo nrcore ${NR_SDL_TARGET})
     set_tests_properties(sdl_adapter PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_VIDEO_DRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_AUDIO_DRIVER=dummy")
   endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -392,6 +421,12 @@ if(NR_BUILD_TESTS)
   add_executable(nr_audio3d_tests tests/test_audio3d.c)
   target_link_libraries(nr_audio3d_tests nrcore)
   add_test(NAME audio3d COMMAND nr_audio3d_tests)
+  add_executable(nr_scene_tests tests/test_scene.c)
+  target_link_libraries(nr_scene_tests nrcore)
+  add_test(NAME scene COMMAND nr_scene_tests)
+  add_executable(nr_geometry_tests tests/test_geometry.c)
+  target_link_libraries(nr_geometry_tests nrcore)
+  add_test(NAME geometry COMMAND nr_geometry_tests)
   add_executable(nr_asset_tests tests/test_assets.c)
   target_link_libraries(nr_asset_tests nrcore)
   add_test(NAME assets COMMAND nr_asset_tests)

@@ -5,7 +5,7 @@ user. **No file of your disc image is changed**: whatever a mod replaces is
 handed to the game in memory while it runs.
 
 Kinds supported in this version: **language** (`mods/Language`), file
-replacement, **asset packs** (textures, sound effects, music and speech) and
+replacement, **asset packs** (textures, models, sound effects, music and speech) and
 **cheats**. See "Other mods", "Asset packs" and "Cheats" below.
 
 The launcher's own language (menu texts of the launcher) is a separate
@@ -134,6 +134,7 @@ mods/Packs/my-pack/
   textures/<index>.png           a texture with any palette
   sounds/<hash>.wav              a sound effect (SPU sample)
   audio/<FILE.AV>/<stream>.wav   a stream of an .AV file (music or speech)
+  models/<id>.obj                a car or an object on the road
 ```
 
 **Making one.** Run the game once with a dump folder (`mods.dump_assets =
@@ -168,7 +169,19 @@ this engine): the song is resampled to that rate and cut or padded with
 silence to the original length. Mono clips (speech) are stretched to the
 original length. OGG is not read: convert to WAV.
 
-**Rules.** Packs are your own work. Dumped textures and sounds come from your
+**Models.** `<id>` is the CRC32 of the shape of the game's model, 8 hexadecimal
+digits; the dump folder shows them (`models/<id>.obj` with its `.mtl` and
+pictures). One file replaces every car with that shape, near and far. The
+file is a Wavefront OBJ in metres, y up, the front towards +z, faces
+anticlockwise, up to 40,000 triangles; `vn` and `vt` are optional. Materials:
+`usemtl t0`, `t1`... are the pictures the game puts on its own model, so
+every car keeps its paint (their coordinates are relative to the car's own
+part of the picture, as in the dumped file); any other name is a PNG of the
+pack, `models/<name>.png` (up to 1024×1024, not repeated). Drawn by the GPU
+renderers; `scene.depth_buffer` turns on by itself. The game's collisions
+keep its own shape.
+
+**Rules.** Packs are your own work. Dumped textures, sounds and models come from your
 disc: keep them for yourself and never distribute them (see
 [LEGAL.md](LEGAL.md)). Credit: the idea of replacing assets by a hash of what
 the game hands to the hardware comes from the
@@ -200,3 +213,7 @@ the log, and results of such runs are not comparable with the reference.
 - mods only change what the game reads **while it runs**;
 - replacing the same file twice uses the last replacement for both its data
   and its directory entry.
+
+The asset packs, cheat names and unsafe paths are covered by `nr_asset_tests`,
+`nr_geometry_tests` (OBJ models) and `nr_mod_security` ([TESTS.md](TESTS.md));
+last run on 2026-12-28 with GCC, MSVC and AddressSanitizer, without a failure.

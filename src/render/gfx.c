@@ -33,6 +33,7 @@ void nr_gfx_defaults(nr_gfx_settings *s)
     s->cas_sharpness = 0.5f;
     s->fsr1 = false;
     s->fsr1_sharpness = 0.2f;
+    nr_scene_defaults(&s->scene);
 }
 
 void nr_gfx_aa_grid(int aa, int *ax, int *ay)
@@ -227,7 +228,7 @@ int nr_gfx_aniso_max(const char *renderer)
     return 16;
 }
 
-bool nr_gfx_aniso_backend_available(void) { return false; }
+bool nr_gfx_aniso_backend_available(void) { return true; }
 
 bool nr_gfx_aniso_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n)
 {
@@ -239,9 +240,6 @@ bool nr_gfx_aniso_sanitize(nr_gfx_settings *s, const char *renderer, char *why, 
         a = 1; changed = true;
     } else if (a > 1 && s->texture_filter < 1) {
         if (why && n) snprintf(why, n, "anisotropic filtering needs bilinear texture filtering");
-        a = 1; changed = true;
-    } else if (a > 1 && !nr_gfx_aniso_backend_available()) {
-        if (why && n) snprintf(why, n, "anisotropic filtering is prepared but no renderer implements it yet");
         a = 1; changed = true;
     }
     s->anisotropy = a;

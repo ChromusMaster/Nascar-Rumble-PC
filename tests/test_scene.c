@@ -1,0 +1,355 @@
+/* Tests of the scene effects that need neither a GPU nor the game: settings,
+ * files, shader sources, batching of the replay, tracking of the scene,
+ * baked light, weather sound and dynamic resolution. */
+#include "render/scenefx.h"
+#include "render/scene_files.h"
+#include "render/dynres.h"
+#include "render/pgxp.h"
+#include "render/gpu_replay.h"
+#include "app/scene_light.h"
+#include "audio/ambience.h"
+#include "platform/win32/d3d12_dxil.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_checks, g_failed;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static void test_settings(void)
+{
+    nr_scene_settings s, t;
+    char v[300];
+    int i, p;
+    nr_scene_defaults(&s);
+    CHECK(!nr_scene_active(&s) && nr_scene_preset_of(&s) == NR_SC_PRESET_OFF);
+    CHECK(nr_scene_parse(&s, "ao", "ssgi") && s.ao == NR_SC_AO_SSGI && !nr_scene_parse(&s, "ao", "3") && s.ao == NR_SC_AO_SSGI);
+    CHECK(nr_scene_parse(&s, "fog", "7") && s.fog == 1.0f && nr_scene_parse(&s, "fog", "-1") && s.fog == 0.0f);
+    CHECK(!nr_scene_parse(&s, "fog", "nan") && !nr_scene_parse(&s, "fog", "abc") && !nr_scene_parse(&s, "fog", "") && s.fog == 0.0f);
+    CHECK(nr_scene_parse(&s, "sun_azimuth", "auto") && s.sun_azimuth < 0.0f && nr_scene_parse(&s, "sun_azimuth", "90") && s.sun_azimuth == 90.0f);
+    CHECK(!nr_scene_parse(&s, "nothing", "1") && !nr_scene_parse(&s, "preset", "best"));
+    memset(v, 'a', sizeof(v) - 1);
+    v[sizeof(v) - 1] = 0;
+    CHECK(nr_scene_parse(&s, "sky", v) && strlen(s.sky) == sizeof(s.sky) - 1);
+    /* every setting survives being written and read back, at every level */
+    for (p = 0; p < NR_SC_PRESET_COUNT; p++) {
+        nr_scene_defaults(&s);
+        CHECK(nr_scene_parse(&s, "preset", nr_scene_preset_name(p)) && nr_scene_preset_of(&s) == p);
+        CHECK(nr_scene_active(&s) == (p != NR_SC_PRESET_OFF));
+        nr_scene_defaults(&t);
+        for (i = 0; nr_scene_keys[i]; i++) CHECK(nr_scene_format(&s, nr_scene_keys[i], v, sizeof(v)) && nr_scene_parse(&t, nr_scene_keys[i], v));
+        CHECK(nr_scene_preset_of(&t) == p);
+    }
+    s.fog = 0.9f;
+    CHECK(nr_scene_preset_of(&s) == -1);
+    {
+        /* the software renderer turns them off and says so */
+        nr_gfx_settings g;
+        char why[200] = "";
+        nr_gfx_defaults(&g);
+        CHECK(!nr_scene_active(&g.scene));
+        nr_scene_preset(&g.scene, NR_SC_PRESET_HIGH);
+        g.scene.weather = NR_SC_WX_RAIN;
+        CHECK(!nr_fx_sanitize(&g, "d3d11", why, sizeof(why)) && nr_scene_active(&g.scene));
+        CHECK(nr_fx_sanitize(&g, "software", why, sizeof(why)) && !nr_scene_active(&g.scene) && strstr(why, "OpenGL"));
+    }
+}
+
+static size_t make_hdr(u8 *d, size_t cap, int w, int h, bool rle)
+{
+    size_t n = (size_t)snprintf((char *)d, cap, "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %d +X %d\n", h, w);
+    int x, y, c;
+    for (y = 0; y < h; y++) {
+        if (!rle) { for (x = 0; x < w; x++) { d[n++] = 128; d[n++] = 64; d[n++] = 0; d[n++] = 129; } continue; }
+        d[n++] = 2; d[n++] = 2; d[n++] = (u8)(w >> 8); d[n++] = (u8)w;
+        for (c = 0; c < 4; c++) { d[n++] = (u8)(128 + w); d[n++] = (u8)(c == 0 ? 128 : c == 1 ? 64 : c == 2 ? 0 : 129); }
+    }
+    return n;
+}
+
+static void test_files(void)
+{
+    static const char cube[] = "TITLE \"t\"\r\n# c\nLUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    u8 d[4096];
+    char err[200];
+    float lo[3], hi[3], *p;
+    int w = 0, h = 0, sz = 0, r;
+    size_t n, i;
+    for (r = 0; r < 2; r++) {
+        n = make_hdr(d, sizeof(d), 16, 4, r == 1);
+        p = nr_hdr_read(d, n, &w, &h, err, sizeof(err));
+        CHECK(p && w == 16 && h == 4 && fabsf(p[0] - 1.0f) < 1e-6f && fabsf(p[1] - 0.5f) < 1e-6f && p[2] == 0.0f && fabsf(p[(3 * 16 + 15) * 3] - 1.0f) < 1e-6f);
+        free(p);
+        for (i = 0; i < n; i++) { p = nr_hdr_read(d, i, &w, &h, err, sizeof(err)); CHECK(!p); free(p); }     /* cut anywhere */
+    }
+    n = make_hdr(d, sizeof(d), 16, 4, true);
+    for (i = 0; i < 20000; i++) {
+        /* damaged anywhere: refused or read, never a crash */
+        u8 e[4096];
+        u32 k = (u32)(i * 2654435761u);
+        memcpy(e, d, n);
+        e[k % n] ^= (u8)(1u << (i & 7)); e[(k >> 7) % n] = (u8)(k >> 24);
+        free(nr_hdr_read(e, n, &w, &h, err, sizeof(err)));
+    }
+    CHECK(!nr_hdr_read((const u8 *)"#?R\nFORMAT=32-bit_rle_rgbe\n\n-Y 99999 +X 99999\n", 50, &w, &h, err, sizeof(err)) && strstr(err, "range"));
+    p = nr_cube_read(cube, sizeof(cube) - 1, &sz, lo, hi, err, sizeof(err));
+    CHECK(p && sz == 2 && p[3] == 1.0f && p[23] == 1.0f && hi[2] == 2.0f && lo[0] == 0.0f);
+    free(p);
+    CHECK(!nr_cube_read(cube, sizeof(cube) - 9, &sz, lo, hi, err, sizeof(err)));
+    CHECK(!nr_cube_read("1 1 1\n", 6, &sz, lo, hi, err, sizeof(err)) && !nr_cube_read("LUT_3D_SIZE 500\n", 16, &sz, lo, hi, err, sizeof(err)));
+    CHECK(!nr_cube_read("LUT_1D_SIZE 16\n", 15, &sz, lo, hi, err, sizeof(err)) && strstr(err, "1D") && !nr_cube_read("", 0, &sz, lo, hi, err, sizeof(err)));
+    CHECK(nr_half(0.0f) == 0 && nr_half(1.0f) == 0x3C00 && nr_half(-2.0f) == 0xC000 && nr_half(0.5f) == 0x3800 && nr_half(1e9f) == 0x7BFF && nr_half(1e-9f) == 0);
+    CHECK(nr_half(6.1035156e-5f) == 0x0400 && nr_half(5.9604645e-8f) == 0x0001);
+}
+
+static void test_sources(void)
+{
+    int lang, p, preset;
+    for (lang = NR_FXL_GLSL; lang <= NR_FXL_SM3; lang++)
+        for (preset = 0; preset < NR_SC_PRESET_COUNT; preset++)
+            for (p = 0; p < NR_FXP_COUNT; p++) {
+                nr_scene_settings s;
+                char *t, *q;
+                int depth = 0;
+                nr_scene_defaults(&s);
+                nr_scene_preset(&s, preset);
+                /* rays need integers, which Shader Model 3 lacks (nr_fx_configure) */
+                s.rt_reflections = s.rt_shadows = s.rt_light = lang != NR_FXL_SM3 && preset > 1;
+                t = nr_fx_source(lang, p, &s);
+                CHECK(t && strstr(t, "fx_main(") && strstr(t, lang == NR_FXL_GLSL ? "void main()" : "ps_fx"));
+                for (q = t; q && *q; q++) { if (*q == '{') depth++; if (*q == '}') depth--; }
+                CHECK(depth == 0);
+                free(t);
+            }
+    CHECK(!nr_fx_source(NR_FXL_GLSL, NR_FXP_COUNT, NULL) && !nr_fx_source(NR_FXL_GLSL, -1, NULL));
+}
+
+/* ------------------------------------------------ batching of the replay */
+
+/* A small renderer: each pixel keeps a hash of the draws that touched it, in
+ * order. Two replays that give the same hashes give the same picture. */
+#define PW 64
+#define PH 64
+typedef struct { u32 px[PW * PH]; int draws; } canvas;
+static void rop_draw(void *ctx, const nr_gvtx *v, int n, int pass, int mode, const int sc[4])
+{
+    canvas *c = (canvas *)ctx;
+    int i, x, y;
+    c->draws++;
+    for (i = 0; i + 2 < n; i += 3) {
+        const nr_gvtx *a = v + i, *b = v + i + 1, *d = v + i + 2;
+        float area = (b->x - a->x) * (d->y - a->y) - (b->y - a->y) * (d->x - a->x);
+        if (area == 0.0f) continue;
+        for (y = sc[1]; y < sc[3] && y < PH; y++) for (x = sc[0]; x < sc[2] && x < PW; x++) {
+            float px = (float)x + 0.25f, py = (float)y + 0.37f;     /* never on an edge */
+            float e0 = ((b->x - a->x) * (py - a->y) - (b->y - a->y) * (px - a->x)) / area;
+            float e1 = ((d->x - b->x) * (py - b->y) - (d->y - b->y) * (px - b->x)) / area;
+            float e2 = ((a->x - d->x) * (py - d->y) - (a->y - d->y) * (px - d->x)) / area;
+            /* like the shader: a texel is opaque (pass 0) or blended (pass 1) */
+            bool tex = ((int)a->flags & GV_TEXTURED) != 0, semi = ((int)a->flags & GV_SEMI) != 0, stp = !tex || ((x ^ y) & 1);
+            if (e0 < 0 || e1 < 0 || e2 < 0 || (pass == 0 && semi && stp) || (pass == 1 && !(semi && stp))) continue;
+            if (pass == 0) c->px[y * PW + x] = (u32)a->r * 2654435761u;     /* covers */
+            else c->px[y * PW + x] = (c->px[y * PW + x] ^ ((u32)a->r + 1u + (u32)mode * 1000u)) * 16777619u;
+        }
+    }
+}
+static void rop_upload(void *c, int x, int y, int w, int h, const u32 *p) { (void)c; (void)x; (void)y; (void)w; (void)h; (void)p; }
+static void rop_fill(void *c, int x, int y, int w, int h, const float *p) { (void)c; (void)x; (void)y; (void)w; (void)h; (void)p; }
+static void rop_copy(void *c, int a, int b, int d, int e, int w, int h, int m) { (void)c; (void)a; (void)b; (void)d; (void)e; (void)w; (void)h; (void)m; }
+static void rop_refresh(void *c, int a, int b, int d, int e) { (void)c; (void)a; (void)b; (void)d; (void)e; }
+
+static u32 g_seed = 12345;
+static u32 rnd(u32 n) { g_seed ^= g_seed << 13; g_seed ^= g_seed >> 17; g_seed ^= g_seed << 5; return g_seed % n; }
+
+static void test_batching(void)
+{
+    static canvas one, all;
+    int round, saved = 0;
+    for (round = 0; round < 60; round++) {
+        nr_rlist *l = nr_rlist_new(), *s = nr_rlist_new();
+        nr_gpu_replay_state a, b;
+        nr_gfx_settings g;
+        nr_gpu_ops oa, ob;
+        u32 i, n = 40 + rnd(80);
+        nr_gfx_defaults(&g);
+        g.true_color = true;
+        for (i = 0; i < n; i++) {
+            /* quads of two triangles, opaque or in one of the four modes */
+            int x = (int)rnd(80) - 8, y = (int)rnd(80) - 8, w = 2 + (int)rnd(20), h = 2 + (int)rnd(20), k, t, mode = (int)rnd(2);
+            u16 fl = (u16)((rnd(4) ? RF_SEMI : 0) | (rnd(2) ? RF_TEXTURED : 0));
+            for (t = 0; t < 2; t++) {
+                nr_rcmd *c = nr_rlist_push(l);
+                static const u8 idx[2][3] = { { 0, 1, 2 }, { 1, 3, 2 } };
+                c->type = R_TRI; c->flags = fl; c->semi_mode = (u8)mode; c->tp_mode = 2; c->tp_x = 512; c->uv_max_u = c->uv_max_v = 15;
+                c->clip_x2 = PW - 1; c->clip_y2 = PH - 1;
+                for (k = 0; k < 3; k++) { c->v[k].x = (s16)(x + ((idx[t][k] & 1) ? w : 0)); c->v[k].y = (s16)(y + ((idx[t][k] & 2) ? h : 0)); c->v[k].r = (u8)(i + 1); }
+            }
+        }
+        memset(&oa, 0, sizeof(oa));
+        oa.draw = rop_draw; oa.upload = rop_upload; oa.fill = rop_fill; oa.copy = rop_copy; oa.refresh = rop_refresh;
+        ob = oa;
+        memset(&one, 0, sizeof(one)); memset(&all, 0, sizeof(all));
+        oa.ctx = &one; ob.ctx = &all;
+        nr_gpu_replay_init(&a); nr_gpu_replay_init(&b);
+        for (i = 0; i < l->n; i++) { nr_rlist_clear(s); *nr_rlist_push(s) = l->cmd[i]; nr_gpu_replay(&a, s, &g, 1, 1, &oa); }   /* one by one: the reference */
+        nr_gpu_replay(&b, l, &g, 1, 1, &ob);
+        CHECK(memcmp(one.px, all.px, sizeof(one.px)) == 0);
+        CHECK(all.draws <= one.draws);
+        saved += one.draws - all.draws;
+        nr_gpu_replay_free(&a); nr_gpu_replay_free(&b);
+        nr_rlist_free(l); nr_rlist_free(s);
+    }
+    CHECK(saved > 1000);
+}
+
+/* ------------------------------------------------ scenery and backdrop */
+
+static void test_places(void)
+{
+    nr_pgxp *c = (nr_pgxp *)calloc(1, sizeof(*c));
+    s16 v[3] = { 100, -20, 3000 }, w[3], sky[3] = { 5000, 700, 9000 };
+    int k;
+    if (!c) return;
+    c->cam_epoch = 1;
+    c->cam_q[0] = 1000; c->cam_q[1] = 50; c->cam_q[2] = 60000;
+    CHECK(!nr_pgxp_fixed(c, v) && !nr_pgxp_fixed(c, v) && !nr_pgxp_fixed(c, sky));   /* one camera position tells nothing */
+    c->cam_epoch = 2; c->cam_q[0] += 80; c->cam_q[2] -= 40;
+    for (k = 0; k < 3; k++) w[k] = v[k];
+    w[0] -= 80; w[2] += 40;                  /* scenery moves against the camera */
+    CHECK(nr_pgxp_fixed(c, w));
+    sky[0] -= 10; sky[2] += 5;               /* the dome follows it at an eighth */
+    CHECK(!nr_pgxp_fixed(c, sky));
+    c->cam_epoch = 3;
+    CHECK(nr_pgxp_fixed(c, w));
+    free(c);
+}
+
+/* ------------------------------------------------ baked light */
+
+static void test_light(void)
+{
+    /* a floor of 40 x 40 m, half of it under a roof 3 m high */
+    static const float v[8][3] = { { -20, 0, -20 }, { 20, 0, -20 }, { -20, 0, 20 }, { 20, 0, 20 }, { -20, 3, -20 }, { 0, 3, -20 }, { -20, 3, 20 }, { 0, 3, 20 } };
+    static const u32 t[4][3] = { { 0, 1, 2 }, { 1, 3, 2 }, { 4, 5, 6 }, { 5, 7, 6 } };
+    static const float up[3] = { 0, 1, 0 };
+    double open[3] = { 15, 0, 0 }, under[3] = { -12, 0, 0 };
+    nr_scene_light *s = nr_scene_light_new();
+    nr_trackmesh m;
+    float a, b;
+    CHECK(s != NULL);
+    if (!s) return;
+    CHECK(nr_scene_light_at(s, open, up) < 0.0f);
+    memset(&m, 0, sizeof(m));
+    m.v = (float (*)[3])malloc(sizeof(v)); m.tri = (u32 (*)[3])malloc(sizeof(t)); m.mat = (u8 *)calloc(4, 1);
+    CHECK(m.v && m.tri && m.mat);
+    if (!m.v || !m.tri || !m.mat) return;
+    memcpy(m.v, v, sizeof(v)); memcpy(m.tri, t, sizeof(t));
+    m.nv = 8; m.ntri = 4;
+    nr_scene_light_track(s, &m);
+    CHECK(!m.v && nr_scene_light_at(s, open, up) < 0.0f && nr_scene_light_at(s, under, up) < 0.0f && nr_scene_light_count(s) == 2);
+    nr_scene_light_sync(s);
+    a = nr_scene_light_at(s, open, up); b = nr_scene_light_at(s, under, up);
+    CHECK(a > 0.9f && a <= 1.0f && b > 0.15f && b < 0.45f);
+    CHECK(nr_scene_light_count(s) == 2);
+    nr_scene_light_free(s);
+}
+
+static void test_ambience(void)
+{
+    static s16 b[44100 * 2];
+    nr_ambience a;
+    int k;
+    double e[3];
+    for (k = 0; k < 3; k++) {
+        double sum = 0;
+        u32 i, peak = 0;
+        int r;
+        nr_ambience_init(&a, 44100);
+        for (r = 0; r < 4; r++) { memset(b, 0, sizeof(b)); nr_ambience_mix(&a, b, 44100, 2, k == 1 ? 1.0f : 0.0f, k == 2 ? 1.0f : 0.0f, k ? 60.0f : 0.0f); }
+        for (i = 0; i < 44100 * 2; i++) { u32 m = (u32)abs(b[i]); sum += (double)b[i] * b[i]; if (m > peak) peak = m; }
+        e[k] = sqrt(sum / (44100.0 * 2.0));
+        CHECK(peak < 16384);
+    }
+    fprintf(stderr, "  weather sound: silence %.1f, rain %.0f, snow and wind %.0f (RMS of 32767)\n", e[0], e[1], e[2]);
+    CHECK(e[0] == 0.0 && e[1] > 150.0 && e[1] < 3000.0 && e[2] > 60.0 && e[2] < 3000.0);
+    /* loud sound under it is limited, not wrapped */
+    for (k = 0; k < 2000; k++) b[k] = 32767;
+    nr_ambience_mix(&a, b, 1000, 2, 1.0f, 0.0f, 90.0f);
+    for (k = 0; k < 2000; k++) if (b[k] < 10000) break;
+    CHECK(k == 2000);
+}
+
+static void test_dynres(void)
+{
+    nr_dynres d;
+    int i, low;
+    nr_dynres_init(&d, 4);
+    for (i = 0; i < 6000; i++) nr_dynres_frame(&d, false, 6.0, 4.0, false);
+    CHECK(d.now == 4);
+    for (i = 0; i < 60; i++) nr_dynres_frame(&d, i % 3 == 0, 6.0, 14.0, false);
+    CHECK(d.now == 3);
+    for (i = 0; i < 600; i++) nr_dynres_frame(&d, true, 6.0, 14.0, false);
+    CHECK(d.now == 1);
+    for (i = 0; i < 760; i++) nr_dynres_frame(&d, false, 6.0, 2.0, false);
+    CHECK(d.now == 2);
+    /* a machine that never manages 3x: fewer and fewer attempts */
+    low = 0;
+    for (i = 0; i < 60000; i++) if (nr_dynres_frame(&d, d.now >= 3, 6.0, d.now >= 3 ? 15.0 : 6.0, false) >= 3) low++;
+    CHECK(low < 1000 && d.hold > 600);
+    /* late because of the emulation: the resolution stays, vsync or not */
+    nr_dynres_init(&d, 4);
+    for (i = 0; i < 6000; i++) nr_dynres_frame(&d, true, 17.5, 2.0, false);
+    CHECK(d.now == 4);
+    for (i = 0; i < 6000; i++) nr_dynres_frame(&d, true, 17.5, 9.0, true);      /* most of it waiting for the screen */
+    CHECK(d.now == 4);
+    for (i = 0; i < 60; i++) nr_dynres_frame(&d, true, 8.0, 22.0, true);        /* the graphics card is behind */
+    CHECK(d.now == 3);
+}
+
+/* The programs with DXR are compiled beforehand (scripts/gen_dxr.py): the
+ * compiled ones must be of the sources as they are now. */
+static void test_dxr(const char *dir)
+{
+    int k;
+    for (k = 0; k < NR_DXIL_COUNT; k++) {
+        nr_scene_settings s;
+        char *t = NULL;
+        const char *src;
+        nr_scene_defaults(&s);
+        CHECK(s.rt_dxr);
+        s.rt_reflections = s.rt_shadows = s.rt_light = true;
+        s.probes = k == 4;
+        s.rt_quality = k % NR_SC_RT_COUNT;     /* not part of the source */
+        if (k) t = nr_fx_source(NR_FXL_SM6, k == 1 ? NR_FXP_RTSUN : k == 2 ? NR_FXP_RTLIGHT : NR_FXP_SSR, &s);
+        src = k ? t : nr_fx_dxr_vs();
+        CHECK(src != NULL);
+        if (src && dir) {
+            char p[600];
+            FILE *f;
+            snprintf(p, sizeof(p), "%s/%d.hlsl", dir, k);
+            f = fopen(p, "wb");
+            if (f) { fputs(src, f); fclose(f); }
+            printf("%d %08x\n", k, (unsigned)nr_crc32(0, src, strlen(src)));
+        } else if (src) CHECK(nr_crc32(0, src, strlen(src)) == k_dxil[k].crc && k_dxil[k].size > 100 && memcmp(k_dxil[k].code, "DXBC", 4) == 0);
+        free(t);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && strcmp(argv[1], "--dump-dxr") == 0) { test_dxr(argv[2]); return 0; }
+    nr_log_set_level(NR_LOG_ERROR);
+    test_settings();
+    test_files();
+    test_sources();
+    test_dxr(NULL);
+    test_batching();
+    test_places();
+    test_light();
+    test_ambience();
+    test_dynres();
+    printf("scene tests: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

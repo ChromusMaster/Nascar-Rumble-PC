@@ -131,6 +131,15 @@ static inline SDL_Window *nr_sdl_window(const char *title, int w, int h, bool gl
     return SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
 #endif
 }
+/* never shown: for checks of the renderers while somebody uses the computer */
+static inline SDL_Window *nr_sdl_hidden_window(int w, int h, bool gl)
+{
+#ifdef NR_SDL3
+    return SDL_CreateWindow("", w, h, SDL_WINDOW_HIDDEN | (gl ? SDL_WINDOW_OPENGL : (SDL_WindowFlags)0));
+#else
+    return SDL_CreateWindow("", 0, 0, w, h, (Uint32)SDL_WINDOW_HIDDEN | (gl ? (Uint32)SDL_WINDOW_OPENGL : 0u));
+#endif
+}
 static inline void nr_sdl_toggle_fullscreen(SDL_Window *w)
 {
 #ifdef NR_SDL3

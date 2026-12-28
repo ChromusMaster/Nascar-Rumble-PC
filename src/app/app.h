@@ -9,6 +9,7 @@
 #include "../render/rlist.h"
 #include "../render/gfx.h"
 #include "audio_out.h"
+#include "trackmesh.h"
 
 /* PlayStation digital pad bits (active low in the wire format) */
 enum {
@@ -101,6 +102,12 @@ typedef struct nr_app {
     struct nr_mods *mods;
     struct nr_pgxp_s *pgxp;
     struct nr_audio_out *aout;     /* processed audio output (NULL: the console's stereo) */
+    struct nr_scene_track *scene;  /* camera, objects and sun for the scene effects */
+    struct nr_trackfiles *tracks;  /* which track the game loaded (ray tracing) */
+    struct nr_scene_light *light;  /* baked light of the track */
+    int light_of;                  /* track file it belongs to, + 1 */
+    struct nr_scene_geom *geom;    /* the game's 3D built again */
+    int track_hint;                /* track of a loaded snapshot, + 1 */
 } nr_app;
 
 void nr_options_default(nr_options *o);
@@ -116,6 +123,8 @@ void nr_app_frame(nr_app *a);
 bool nr_app_save_state(nr_app *a, const char *path);
 bool nr_app_load_state(nr_app *a, const char *path);
 void nr_app_shutdown(nr_app *a);
+/* from now on knows which track the game loads (a->tracks) */
+void nr_app_watch_tracks(nr_app *a);
 bool nr_app_screenshot(nr_app *a, const char *path);
 /* Graphics settings for the software path (internal resolution, AA, ...).
  * Takes effect from the next frame. */

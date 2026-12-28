@@ -1,0 +1,23 @@
+3530 down | none
+3538 none | none
+3610 cross | cross
+3618 none | none
+3730 cross | cross
+3738 none | none
+3850 cross | cross
+3858 none | none
+3970 cross | cross
+3978 none | none
+4090 cross | cross
+4098 none | none
+4210 cross | cross
+4218 none | none
+4330 cross | cross
+4338 none | none
+4450 cross | cross
+4458 none | none
+4700 cross | cross
+4950 cross | cross right
+4970 cross | cross
+5150 cross | cross left
+5170 cross | cross

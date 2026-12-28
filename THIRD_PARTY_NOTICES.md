@@ -66,6 +66,11 @@ or distributed.
 Windows components loaded or linked at run time; they are not distributed
 with the engine.
 
+`src/platform/win32/d3d12_dxil.h` holds this project's own shaders
+(`scenefx.fx`) compiled with Microsoft's DirectX Shader Compiler from the
+Windows SDK. The compiler is a tool for maintainers (`scripts/gen_dxr.py`): it
+is neither in the repository nor distributed.
+
 ### AMD FidelityFX FSR 1.0 and CAS (builds with `NR_FSR` / `NR_CAS` only)
 
 The FSR 1.0 and CAS shaders are AMD's reference code: `ffx_a.h` and

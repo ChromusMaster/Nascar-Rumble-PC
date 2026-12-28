@@ -23,6 +23,7 @@
 #include "../video.h"
 #include "../../render/cas.h"
 #include "../../render/ffx.h"
+#include "../../render/scenefx.h"
 #include "../../render/texrep.h"
 #include "d3d_common.h"
 #include "d3d_shaders.h"
@@ -35,6 +36,7 @@ typedef struct {
     int w, h;
     bool rt;
     int samples;   /* > 1: a multisampled render-target surface without texture (MSAA VRAM) */
+    int fmt;       /* NR_FXF_* */
 } tex9;
 
 typedef struct {
@@ -65,6 +67,13 @@ typedef struct {
     IDirect3DSurface9 *capsurf;
     int cap_w, cap_h;
     bool vsync_applied;
+    /* scene effects (render/scenefx.h) */
+    nr_fx *fx;
+    tex9 fxt[NR_FXT_COUNT];
+    IDirect3DPixelShader9 *fxp[NR_FXP_COUNT], *ps_scene;
+    struct { IDirect3DSurface9 *surf; int w, h; } fxz[NR_FXZ_COUNT];
+    int fxz_now;
+    bool fxz_empty;       /* clear it before the next draw that uses it */
 } d9;
 
 static void t_free(tex9 *t)
@@ -86,18 +95,21 @@ static bool t_make_ms(d9 *d, tex9 *t, int w, int h, int samples)
     return true;
 }
 
-static bool t_make(d9 *d, tex9 *t, int w, int h, bool rt)
+static bool t_make_fmt(d9 *d, tex9 *t, int w, int h, bool rt, int fmt)
 {
+    static const D3DFORMAT formats[3] = { D3DFMT_A8R8G8B8, D3DFMT_A16B16G16R16F, D3DFMT_A32B32G32R32F };
     HRESULT hr;
-    if (t->tex && t->w == w && t->h == h && t->rt == rt) return true;
+    if (t->tex && t->w == w && t->h == h && t->rt == rt && t->fmt == fmt) return true;
     t_free(t);
     hr = IDirect3DDevice9Ex_CreateTexture(d->dev, (UINT)w, (UINT)h, 1, rt ? D3DUSAGE_RENDERTARGET : D3DUSAGE_DYNAMIC,
-                                          D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t->tex, NULL);
+                                          formats[fmt], D3DPOOL_DEFAULT, &t->tex, NULL);
     if (FAILED(hr)) return false;
     IDirect3DTexture9_GetSurfaceLevel(t->tex, 0, &t->surf);
-    t->w = w; t->h = h; t->rt = rt;
+    t->w = w; t->h = h; t->rt = rt; t->fmt = fmt;
     return true;
 }
+
+static bool t_make(d9 *d, tex9 *t, int w, int h, bool rt) { return t_make_fmt(d, t, w, h, rt, NR_FXF_RGBA8); }
 
 /* writes RGBA (R in the low byte) into a dynamic BGRA texture */
 static bool t_write(tex9 *t, int x, int y, int w, int h, const u32 *px, int pitch_px)
@@ -142,7 +154,7 @@ static void scissor(d9 *d, int x0, int y0, int x1, int y1)
     IDirect3DDevice9Ex_SetScissorRect(d->dev, &r);
 }
 
-/* blend: 0 = opaque, 1..4 = console mode 0..3, 5 = alpha */
+/* blend: 0 = opaque, 1..4 = console mode 0..3, 5 = alpha, 6 = the largest value (shadow maps) */
 static void blend(d9 *d, int b)
 {
     IDirect3DDevice9Ex *v = d->dev;
@@ -174,6 +186,11 @@ static void blend(d9 *d, int b)
         IDirect3DDevice9Ex_SetRenderState(v, D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
         IDirect3DDevice9Ex_SetRenderState(v, D3DRS_DESTBLEND, D3DBLEND_ONE);
         IDirect3DDevice9Ex_SetRenderState(v, D3DRS_BLENDOP, D3DBLENDOP_ADD);
+        break;
+    case 6:
+        IDirect3DDevice9Ex_SetRenderState(v, D3DRS_SRCBLEND, D3DBLEND_ONE);
+        IDirect3DDevice9Ex_SetRenderState(v, D3DRS_DESTBLEND, D3DBLEND_ONE);
+        IDirect3DDevice9Ex_SetRenderState(v, D3DRS_BLENDOP, D3DBLENDOP_MAX);
         break;
     default:
         IDirect3DDevice9Ex_SetRenderState(v, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
@@ -329,6 +346,187 @@ static bool get_bb(d9 *d)
     return true;
 }
 
+/* the native rectangle x, y of the VRAM, ow x oh pixels at the internal
+ * resolution, into t: supersampling averaged; MSAA resolved first */
+static void resolve_area(d9 *d, const tex9 *t, int x, int y, int ow, int oh)
+{
+    tex9 *from = &d->vram;
+    set_target(d, t->surf, ow, oh);
+    d->cbd.resolve[0] = (float)(x * d->sx);
+    d->cbd.resolve[1] = (float)(y * d->sy);
+    d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
+    if (d->ms > 1) {
+        int x1 = x + ow / d->S, y1 = y + oh / d->S;
+        op_refresh(d, x, y, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
+        from = &d->vread;
+    }
+    quad(d, d->ps_resolve, from, 0, 0, 0, ow, oh, 0, 0);
+}
+
+/* ------------------------------------------------------------ scene effects */
+
+static bool fx_program(void *ctx, int id, const char *src, char *err, size_t n)
+{
+    d9 *d = (d9 *)ctx;
+    if (d->fxp[id]) { IDirect3DPixelShader9_Release(d->fxp[id]); d->fxp[id] = NULL; }
+    if (!d->ps_scene) {
+        const char *parts[2];
+        char *full;
+        bool ok;
+        if (FAILED(IDirect3D9Ex_CheckDeviceFormat(d->d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8,
+                                                  D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_FILTER | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, D3DRTYPE_TEXTURE,
+                                                  D3DFMT_A16B16G16R16F))) {
+            snprintf(err, n, "the graphics card does not filter and blend half-float targets");
+            return false;
+        }
+        parts[0] = k_hlsl_sm3; parts[1] = k_hlsl_sm3_scene;
+        full = nr_ffx_join(parts, 2);
+        ok = full && make_ps_src(d, full, "ps_scene", &d->ps_scene, err, n);
+        free(full);
+        if (!ok) return false;
+    }
+    return make_ps_src(d, src, "ps_fx", &d->fxp[id], err, n);
+}
+
+static void fx_clear(void *ctx, int id, const float rgba[4]);
+
+static bool fx_texture(void *ctx, int id, int w, int h, int fmt, bool target)
+{
+    d9 *d = (d9 *)ctx;
+    tex9 *t = &d->fxt[id];
+    float zero[4] = { 0, 0, 0, 0 };
+    if (t->tex && t->w == w && t->h == h && t->rt == target && t->fmt == fmt) return true;
+    if (!t_make_fmt(d, t, w, h, target, fmt)) return false;
+    if (target) fx_clear(ctx, id, zero);
+    return true;
+}
+
+static void fx_upload(void *ctx, int id, int w, int h, int fmt, const void *px)
+{
+    static const size_t size[3] = { 4, 8, 16 };
+    d9 *d = (d9 *)ctx;
+    D3DLOCKED_RECT lr;
+    int y;
+    if (fmt == NR_FXF_RGBA8) { t_write(&d->fxt[id], 0, 0, w, h, (const u32 *)px, w); return; }
+    if (FAILED(IDirect3DTexture9_LockRect(d->fxt[id].tex, 0, &lr, NULL, 0))) return;
+    for (y = 0; y < h; y++) memcpy((u8 *)lr.pBits + (size_t)y * (size_t)lr.Pitch, (const u8 *)px + (size_t)y * (size_t)w * size[fmt], (size_t)w * size[fmt]);
+    IDirect3DTexture9_UnlockRect(d->fxt[id].tex, 0);
+}
+
+static void fx_clear(void *ctx, int id, const float rgba[4])
+{
+    /* Clear() takes 8-bit colours only: a quad with the values instead */
+    d9 *d = (d9 *)ctx;
+    tex9 *t = &d->fxt[id];
+    set_target(d, t->surf, t->w, t->h);
+    memcpy(d->cbd.color, rgba, sizeof(d->cbd.color));
+    quad(d, d->ps_fill, NULL, 0, 0, 0, t->w, t->h, 0, 0);
+}
+
+static void fx_samplers(d9 *d, D3DTEXTUREFILTERTYPE f, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_MINFILTER, f);
+        IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_MAGFILTER, f);
+        IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+        IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    }
+}
+
+static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const float (*k)[4], const int r[4])
+{
+    d9 *d = (d9 *)ctx;
+    tex9 *t = &d->fxt[out];
+    nr_gvtx q[6];
+    int i;
+    set_target(d, t->surf, t->w, t->h);
+    IDirect3DDevice9Ex_SetPixelShader(d->dev, d->fxp[prog]);
+    IDirect3DDevice9Ex_SetVertexShaderConstantF(d->dev, 0, (const float *)&d->cbd, 11);
+    IDirect3DDevice9Ex_SetPixelShaderConstantF(d->dev, 0, (const float *)k, NR_FX_CONSTS);
+    fx_samplers(d, D3DTEXF_LINEAR, NR_FX_INPUTS);
+    for (i = 0; i < NR_FX_INPUTS; i++) {
+        /* positions (32 bit) are only read texel by texel */
+        if (i < nin && d->fxt[in[i]].fmt == NR_FXF_RGBA32F) {
+            IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+            IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+        }
+        IDirect3DDevice9Ex_SetTexture(d->dev, (DWORD)i, i < nin ? (IDirect3DBaseTexture9 *)d->fxt[in[i]].tex : NULL);
+    }
+    blend(d, 0);
+    scissor(d, r[0], r[1], r[2], r[3]);
+    nr_gpu_quad(q, (float)r[0], (float)r[1], (float)r[2], (float)r[3], 0, 0, 0, 0);
+    IDirect3DDevice9Ex_DrawPrimitiveUP(d->dev, D3DPT_TRIANGLELIST, 2, q, sizeof(nr_gvtx));
+    /* back to the samplers of the other shaders */
+    for (i = 0; i < NR_FX_INPUTS; i++) IDirect3DDevice9Ex_SetTexture(d->dev, (DWORD)i, i == 1 ? (IDirect3DBaseTexture9 *)d->atlas.tex : NULL);
+    fx_samplers(d, D3DTEXF_POINT, 2);
+}
+
+static void fx_grab(void *ctx, int id, int x, int y, int w, int h)
+{
+    d9 *d = (d9 *)ctx;
+    resolve_area(d, &d->fxt[id], x, y, w * d->S, h * d->S);
+}
+
+static void fx_resume(void *ctx)
+{
+    d9 *d = (d9 *)ctx;
+    set_target(d, d->vram.surf, d->vram.w, d->vram.h);
+}
+
+static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int pass, int mode, const int sc[4])
+{
+    d9 *d = (d9 *)ctx;
+    const int z = what & (NR_FXD_DEPTH | NR_FXD_TEST);
+    what &= NR_FXD_KIND;
+    set_target(d, d->fxt[out].surf, d->fxt[out].w, d->fxt[out].h);
+    if (z) {
+        IDirect3DDevice9Ex_SetDepthStencilSurface(d->dev, d->fxz[d->fxz_now].surf);
+        if (d->fxz_empty) {
+            scissor(d, 0, 0, d->fxt[out].w, d->fxt[out].h);
+            IDirect3DDevice9Ex_Clear(d->dev, 0, NULL, D3DCLEAR_ZBUFFER, 0, 0.0f, 0);
+            d->fxz_empty = false;
+        }
+        IDirect3DDevice9Ex_SetRenderState(d->dev, D3DRS_ZENABLE, D3DZB_TRUE);
+        IDirect3DDevice9Ex_SetRenderState(d->dev, D3DRS_ZFUNC, D3DCMP_GREATEREQUAL);
+        IDirect3DDevice9Ex_SetRenderState(d->dev, D3DRS_ZWRITEENABLE, z & NR_FXD_DEPTH ? TRUE : FALSE);
+    }
+    d->cbd.pass[0] = (float)pass;
+    bind(d, what == NR_FXD_PRIM ? d->ps_prim : d->ps_scene, &d->vread);
+    blend(d, what == NR_FXD_PRIM && pass ? 1 + (mode & 3) : what == NR_FXD_SHADOW ? 6 : 0);
+    scissor(d, sc[0], sc[1], sc[2], sc[3]);
+    draw(d, v, n);
+    if (z) {
+        IDirect3DDevice9Ex_SetRenderState(d->dev, D3DRS_ZENABLE, D3DZB_FALSE);
+        IDirect3DDevice9Ex_SetDepthStencilSurface(d->dev, NULL);
+    }
+}
+
+static bool fx_depth(void *ctx, int id, int w, int h)
+{
+    d9 *d = (d9 *)ctx;
+    if (!d->fxz[id].surf || d->fxz[id].w != w || d->fxz[id].h != h) {
+        if (d->fxz[id].surf) IDirect3DSurface9_Release(d->fxz[id].surf);
+        d->fxz[id].surf = NULL;
+        if (FAILED(IDirect3DDevice9Ex_CreateDepthStencilSurface(d->dev, (UINT)w, (UINT)h, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0, FALSE, &d->fxz[id].surf, NULL)))
+            return false;
+        d->fxz[id].w = w; d->fxz[id].h = h;
+    }
+    d->fxz_now = id;
+    d->fxz_empty = true;
+    return true;
+}
+
+static void fx_start(d9 *d)
+{
+    nr_fx_ops o;
+    memset(&o, 0, sizeof(o));
+    o.ctx = d; o.language = NR_FXL_SM3;
+    o.program = fx_program; o.texture = fx_texture; o.upload = fx_upload; o.clear = fx_clear; o.pass = fx_pass; o.grab = fx_grab;
+    o.resume = fx_resume; o.prims = fx_prims; o.depth = fx_depth;
+    d->fx = nr_fx_new(&o);
+}
+
 static bool d9_configure(nr_vbackend *b, const nr_gfx_settings *s);
 
 static bool d9_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char *err, size_t n)
@@ -396,6 +594,7 @@ static bool d9_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char
     if (!t_make(d, &d->upload, 1024, 512, false)) { snprintf(err, n, "upload texture"); return false; }
     base_state(d);
     nr_gpu_replay_init(&d->rp);
+    fx_start(d);
     d->ops.ctx = d;
     d->ops.draw = op_draw; d->ops.upload = op_upload; d->ops.fill = op_fill; d->ops.copy = op_copy; d->ops.refresh = op_refresh;
     {
@@ -444,7 +643,11 @@ static bool d9_configure(nr_vbackend *b, const nr_gfx_settings *s)
     d->cbd.vram[2] = (float)d->sx; d->cbd.vram[3] = (float)d->sy;
     d->cbd.pass[1] = s->true_color ? 1.0f : 0.0f;
     d->cbd.pass[2] = s->dithering ? 1.0f : 0.0f;
+    d->cbd.pass[3] = s->texture_filter > 0 ? (float)s->anisotropy : 1.0f;
     ffx_prepare(d, s);
+    IDirect3DDevice9Ex_BeginScene(d->dev);
+    nr_fx_configure(d->fx, s);
+    IDirect3DDevice9Ex_EndScene(d->dev);
     return true;
 }
 
@@ -454,6 +657,7 @@ static void d9_sync(nr_vbackend *b, const u16 *vram)
     IDirect3DDevice9Ex_BeginScene(d->dev);
     set_target(d, d->vram.surf, d->vram.w, d->vram.h);
     nr_gpu_sync(&d->rp, vram, &d->ops);
+    nr_fx_reset(d->fx);
     IDirect3DDevice9Ex_EndScene(d->dev);
 }
 
@@ -476,7 +680,8 @@ static void d9_execute(nr_vbackend *b, const nr_rlist *l)
     atlas_update(d);
     IDirect3DDevice9Ex_BeginScene(d->dev);
     set_target(d, d->vram.surf, d->vram.w, d->vram.h);
-    nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
+    if (nr_fx_active(d->fx)) nr_fx_execute(d->fx, l, &d->rp, d->sx, d->sy, &d->ops);
+    else nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
     IDirect3DDevice9Ex_EndScene(d->dev);
 }
 
@@ -526,18 +731,10 @@ static void d9_present(nr_vbackend *b, const nr_vpresent *p)
     IDirect3DDevice9Ex_BeginScene(d->dev);
     if (p->use_hires && p->display && !p->display->rgb24) {
         int ow = (p->display->width > 0 ? p->display->width : 320) * d->S, oh = (p->display->height > 0 ? p->display->height : 240) * d->S;
-        if (p->display->enabled && t_make(d, &d->internal, ow, oh, true)) {
-            set_target(d, d->internal.surf, ow, oh);
-            d->cbd.resolve[0] = (float)(p->display->disp_x * (u32)d->sx);
-            d->cbd.resolve[1] = (float)(p->display->disp_y * (u32)d->sy);
-            d->cbd.resolve[2] = (float)d->ax; d->cbd.resolve[3] = (float)d->ay;
-            if (d->ms > 1) {
-                /* MSAA: the displayed area resolved into the read copy first */
-                int x0 = p->display->disp_x, y0 = p->display->disp_y;
-                int x1 = x0 + (p->display->width > 0 ? p->display->width : 320), y1 = y0 + (p->display->height > 0 ? p->display->height : 240);
-                op_refresh(d, x0, y0, x1 > 1024 ? 1024 : x1, y1 > 512 ? 512 : y1);
-                quad(d, d->ps_resolve, &d->vread, 0, 0, 0, ow, oh, 0, 0);
-            } else quad(d, d->ps_resolve, &d->vram, 0, 0, 0, ow, oh, 0, 0);
+        int id = nr_fx_picture(d->fx, p->display, &sw, &sh);   /* with the scene effects */
+        if (id >= 0) src = &d->fxt[id];
+        else if (p->display->enabled && t_make(d, &d->internal, ow, oh, true)) {
+            resolve_area(d, &d->internal, (int)p->display->disp_x, (int)p->display->disp_y, ow, oh);
             src = &d->internal; sw = ow; sh = oh;
         }
     } else if (p->picture && p->pic_w > 0 && p->pic_h > 0) {
@@ -611,10 +808,16 @@ static void d9_present(nr_vbackend *b, const nr_vpresent *p)
 static void d9_shutdown(nr_vbackend *b)
 {
     d9 *d = (d9 *)b->impl;
+    int i;
     if (!d) return;
     t_free(&d->vram); t_free(&d->vread); t_free(&d->internal); t_free(&d->upload); t_free(&d->picture); t_free(&d->overlay);
     t_free(&d->ffx_a); t_free(&d->ffx_b); t_free(&d->aa); t_free(&d->atlas);
+    nr_fx_free(d->fx);
+    for (i = 0; i < NR_FXT_COUNT; i++) t_free(&d->fxt[i]);
+    for (i = 0; i < NR_FXZ_COUNT; i++) if (d->fxz[i].surf) IDirect3DSurface9_Release(d->fxz[i].surf);
 #define REL(x, T) if (x) T##_Release(x)
+    for (i = 0; i < NR_FXP_COUNT; i++) REL(d->fxp[i], IDirect3DPixelShader9);
+    REL(d->ps_scene, IDirect3DPixelShader9);
     REL(d->capsurf, IDirect3DSurface9); REL(d->bb, IDirect3DSurface9);
     REL(d->ps_prim, IDirect3DPixelShader9); REL(d->ps_upload, IDirect3DPixelShader9); REL(d->ps_copy, IDirect3DPixelShader9);
     REL(d->ps_fill, IDirect3DPixelShader9); REL(d->ps_resolve, IDirect3DPixelShader9); REL(d->ps_present, IDirect3DPixelShader9); REL(d->ps_fxaa, IDirect3DPixelShader9);

@@ -125,6 +125,7 @@ Useful variables:
 | `NR_SANITIZE` | `ON` | AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) |
 | `NR_TEST_HOOKS` | `ON` | compile the environment-variable test hooks of `nrengine`/`nrlauncher` (never in release builds) |
 | `NR_DEB_MAINTAINER` | `"Name <you@example.org>"` | Maintainer field of the `.deb` (the default is a placeholder) |
+| `NR_DROP_UNUSED` | `ON` | leave unused functions and data out of the programs (linker garbage collection) |
 | `NR_DLSS` + `NR_DLSS_SDK_DIR` | `ON`, `C:\sdk\DLSS` | check the NVIDIA DLSS SDK kept outside the repository (Windows only); DLSS itself is not integrated yet, see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
 | `NR_CAS` + `NR_CAS_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-CAS` | embed the AMD FidelityFX CAS code kept outside the repository, see [AMD FidelityFX FSR 1.0 and CAS](#amd-fidelityfx-fsr-10-and-cas) |
 | `NR_FFX` + `NR_FFX_SDK_DIR` | `ON`, `C:\\sdk\\FidelityFX-SDK` | check the AMD FidelityFX SDK (FSR 2/3/4) kept outside the repository (Windows only); not integrated yet |

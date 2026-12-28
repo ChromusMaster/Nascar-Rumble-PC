@@ -3,8 +3,7 @@
 #include "app.h"
 #include "gamestate.h"
 #include "../audio/spatial.h"
-#include "../disc/disc.h"
-#include "../formats/formats.h"
+#include "trackmesh.h"
 #include "../common/thread.h"
 
 #include <math.h>
@@ -87,7 +86,6 @@ void nr_audio_opts_describe(const nr_audio_opts *o, const char *engine, char *ou
 
 /* ------------------------------------------------------------------ runtime */
 
-#define MAX_TRK 64
 #define JOBS 16
 #define JOB_FRAMES 4096
 #define OUT_FRAMES 65536
@@ -111,10 +109,7 @@ struct nr_audio_out {
     nr_spatial *sp;
     nr_audio_opts opt;
     int ch;
-    /* .TRK files of the disc and the one the game read last */
-    struct { u32 lba, nsec; char path[160]; } trk[MAX_TRK];
-    int ntrk, seen, loaded;
-    bool host_read;
+    int loaded;                /* track file whose mesh is in use (trackmesh.h), -1 none */
     /* the audio thread (NULL: everything on the emulation thread) */
     nr_worker *w;
     job *jobs;                 /* ring of JOBS, guarded by the worker lock */
@@ -125,14 +120,6 @@ struct nr_audio_out {
     u32 last_queued;
     s16 *tmp;                  /* the audio thread's output buffer for one job */
 };
-
-static void read_hook(void *user, u32 lba)
-{
-    nr_audio_out *o = (nr_audio_out *)user;
-    int i;
-    if (o->host_read) return;
-    for (i = 0; i < o->ntrk; i++) if (lba >= o->trk[i].lba && lba < o->trk[i].lba + o->trk[i].nsec) { o->seen = i; return; }
-}
 
 static u32 out_pending(const nr_audio_out *o) { return (o->ohead + OUT_FRAMES - o->otail) % OUT_FRAMES; }
 
@@ -182,7 +169,6 @@ nr_audio_out *nr_audio_out_create(nr_app *a)
     nr_audio_out *o;
     nr_spatial_cfg cfg;
     char err[300] = "", desc[300];
-    int i;
     if (!nr_audio_opts_active(&a->opt.audio)) return NULL;
     o = (nr_audio_out *)calloc(1, sizeof(*o));
     if (!o) return NULL;
@@ -216,19 +202,8 @@ nr_audio_out *nr_audio_out_create(nr_app *a)
     }
     nr_audio_opts_describe(&o->opt, nr_spatial_engine_name(o->sp), desc, sizeof(desc));
     NR_INFO("audio", "processed output: %s, %s", desc, o->w ? "on its own thread" : "on the emulation thread");
-    o->seen = o->loaded = -1;
-    if (a->disc && o->opt.spatial != NR_SPATIAL_OFF && o->opt.raytrace != NR_RT_OFF) {
-        for (i = 0; i < nr_iso_count(a->disc) && o->ntrk < MAX_TRK; i++) {
-            const nr_iso_entry *e = nr_iso_get(a->disc, i);
-            size_t l = strlen(e->path);
-            if (e->is_dir || l < 4 || nr_strcasecmp(e->path + l - 4, ".TRK") != 0) continue;
-            o->trk[o->ntrk].lba = e->lba;
-            o->trk[o->ntrk].nsec = (e->size + 2047) / 2048;
-            nr_strlcpy(o->trk[o->ntrk].path, e->path, sizeof(o->trk[0].path));
-            o->ntrk++;
-        }
-        nr_disc_set_read_hook(a->disc, read_hook, o);
-    }
+    o->loaded = -1;
+    if (o->opt.spatial != NR_SPATIAL_OFF && o->opt.raytrace != NR_RT_OFF && !a->tracks) nr_app_watch_tracks(a);
     return o;
 }
 
@@ -255,7 +230,6 @@ void nr_audio_out_destroy(nr_audio_out *o, nr_app *a)
                 ms_rays, rays > 0 ? st.ns_rays / 1e3 / rays : 0.0, ms_upd, ms_proc, ms_upd + ms_proc, (ms_upd + ms_proc) / (game_s * 10.0));
     }
     if (o->dropped) NR_WARN("audio", "%llu processed frames dropped (output queue full)", (unsigned long long)o->dropped);
-    if (a && a->disc) nr_disc_set_read_hook(a->disc, NULL, NULL);
     if (a && a->p) spu_render_config(a->p, false, 0, 100);
     for (i = 0; i < JOBS; i++) { free(o->jobs[i].mesh_v); free(o->jobs[i].mesh_t); free(o->jobs[i].mesh_m); }
     nr_spatial_destroy(o->sp);
@@ -268,104 +242,15 @@ void nr_audio_out_destroy(nr_audio_out *o, nr_app *a)
 int nr_audio_out_rate(const nr_audio_out *o) { return o->opt.rate; }
 int nr_audio_out_channels(const nr_audio_out *o) { return o->opt.channels; }
 
-/* Material of each texture region of the track (TTEX), from the mean colour
- * of its texels on its page (Cpag of the same file). NULL when the track
- * has no TTEX; regions whose page cannot be read stay unknown. */
-static u8 *region_materials(const u8 *file, u32 size, const u8 *ctrk, u32 clen, u32 *count, u32 *known)
-{
-    nr_track_tex *t;
-    u8 *mat;
-    int n = nr_ctrk_textures(ctrk, clen, NULL, 0), p, k;
-    *count = *known = 0;
-    if (n <= 0) return NULL;
-    t = (nr_track_tex *)malloc(sizeof(*t) * (size_t)n);
-    mat = (u8 *)calloc((size_t)n, 1);
-    if (!t || !mat) { free(t); free(mat); return NULL; }
-    nr_ctrk_textures(ctrk, clen, t, n);
-    for (p = 0; p < 32; p++) {
-        u32 rs = 0;
-        u8 *res = NULL;
-        nr_image img;
-        bool used = false;
-        for (k = 0; k < n && !used; k++) used = (t[k].page & 0xFF) == (u32)p;
-        if (!used) continue;
-        res = nr_ctrl_extract(file, size, "Cpag", p, &rs);
-        if (!res) continue;
-        if (nr_cpag_decode(res, rs, &img, NULL, NULL, NULL, 0)) {
-            for (k = 0; k < n; k++) {
-                u8 rgb[3];
-                if ((t[k].page & 0xFF) != (u32)p || !nr_track_tex_color(&img, &t[k], rgb)) continue;
-                mat[k] = nr_spatial_material(rgb[0], rgb[1], rgb[2]);
-                (*known)++;
-            }
-            nr_image_free(&img);
-        }
-        free(res);
-    }
-    free(t);
-    *count = (u32)n;
-    return mat;
-}
-
 /* the mesh of the track the game read, in metres, for the next job */
 static void load_mesh(nr_audio_out *o, nr_app *a, int idx, job *j)
 {
-    u8 *buf = NULL, *res, *regmat;
-    u32 sz = 0, rs = 0, i, nreg = 0, known = 0, per[NR_MAT_COUNT] = { 0 };
-    nr_track_mesh m;
+    nr_trackmesh m;
     o->loaded = idx;
-    o->host_read = true;
-    if (!nr_iso_read_file(a->disc, o->trk[idx].path, &buf, &sz)) { o->host_read = false; return; }
-    o->host_read = false;
-    res = nr_ctrl_extract(buf, sz, "Ctrk", 0, &rs);
-    if (!res) { free(buf); return; }
-    if (!nr_ctrk_mesh(res, rs, &m)) { free(res); free(buf); NR_WARN("audio", "%s: no track mesh", o->trk[idx].path); return; }
-    regmat = region_materials(buf, sz, res, rs, &nreg, &known);
-    free(res);
-    free(buf);
-    j->mesh_v = (float (*)[3])malloc(sizeof(*j->mesh_v) * m.nv);
-    j->mesh_t = (u32 (*)[3])malloc(sizeof(*j->mesh_t) * m.ntri);
-    j->mesh_m = (u8 *)calloc(m.ntri ? m.ntri : 1, 1);
-    if (j->mesh_m) {
-        for (i = 0; i < m.ntri; i++) {
-            u32 r = m.tex[i] & NR_TRACK_TEX_INDEX;
-            u8 mt = regmat && r < nreg ? regmat[r] : NR_MAT_UNKNOWN;
-            if (mt == NR_MAT_SOIL) {
-                /* earth-coloured faces steeper than 45 degrees are rock
-                 * (canyon walls), not loose soil */
-                const s32 *p0 = m.v[m.tri[i][0]], *p1 = m.v[m.tri[i][1]], *p2 = m.v[m.tri[i][2]];
-                double e1[3], e2[3], n[3], len;
-                int k;
-                for (k = 0; k < 3; k++) { e1[k] = (double)p1[k] - p0[k]; e2[k] = (double)p2[k] - p0[k]; }
-                n[0] = e1[1] * e2[2] - e1[2] * e2[1];
-                n[1] = e1[2] * e2[0] - e1[0] * e2[2];
-                n[2] = e1[0] * e2[1] - e1[1] * e2[0];
-                len = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-                if (len > 0 && fabs(n[1]) / len < 0.7071) mt = NR_MAT_HARD;
-            }
-            j->mesh_m[i] = mt;
-            per[mt]++;
-        }
-    }
-    free(regmat);
-    if (j->mesh_v && j->mesh_t && j->mesh_m) {
-        for (i = 0; i < m.nv; i++) {
-            j->mesh_v[i][0] = (float)m.v[i][0] / NR_GS_UNITS_PER_M;
-            j->mesh_v[i][1] = (float)m.v[i][1] / NR_GS_UNITS_PER_M;
-            j->mesh_v[i][2] = (float)m.v[i][2] / NR_GS_UNITS_PER_M;
-        }
-        memcpy(j->mesh_t, m.tri, sizeof(*j->mesh_t) * m.ntri);
-        j->mesh_nv = m.nv;
-        j->mesh_nt = m.ntri;
-        j->has_mesh = true;
-        NR_INFO("audio", "ray tracing on %s: %u triangles (hard %u, soil %u, vegetation %u, water %u, unknown %u; %u of %u texture regions read)",
-                o->trk[idx].path, m.ntri, per[NR_MAT_HARD], per[NR_MAT_SOIL], per[NR_MAT_VEGETATION], per[NR_MAT_WATER],
-                per[NR_MAT_UNKNOWN], known, nreg);
-    } else {
-        free(j->mesh_v); free(j->mesh_t); free(j->mesh_m);
-        j->mesh_v = NULL; j->mesh_t = NULL; j->mesh_m = NULL;
-    }
-    nr_track_mesh_free(&m);
+    if (!nr_trackfiles_mesh(a->tracks, idx, "audio", &m)) return;
+    j->mesh_v = m.v; j->mesh_t = m.tri; j->mesh_m = m.mat;
+    j->mesh_nv = m.nv; j->mesh_nt = m.ntri;
+    j->has_mesh = true;
 }
 
 void nr_audio_out_frame(nr_audio_out *o, nr_app *a)
@@ -396,7 +281,8 @@ void nr_audio_out_frame(nr_audio_out *o, nr_app *a)
             memset(&j->l, 0, sizeof(j->l));
             memset(j->src, 0, sizeof(j->src));
             if (o->opt.spatial != NR_SPATIAL_OFF && nr_gamestate_camera(a->p, 0, &cam) && nr_gamestate_voices(a->p, &cam, gv)) {
-                if (o->seen >= 0 && o->seen != o->loaded) load_mesh(o, a, o->seen, j);
+                int seen = o->opt.raytrace != NR_RT_OFF ? nr_trackfiles_seen(a->tracks) : -1;
+                if (seen >= 0 && seen != o->loaded) load_mesh(o, a, seen, j);
                 j->l.valid = true;
                 for (k = 0; k < 3; k++) {
                     j->l.pos[k] = (float)cam.pos[k] / NR_GS_UNITS_PER_M;

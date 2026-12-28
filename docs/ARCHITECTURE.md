@@ -74,12 +74,17 @@ replaced without touching the core.
 | `src/formats/eares.c` | `Cpag` texture pages and the `Ctrk` centre line |
 | `src/render/fsr1.c`, `cas.c`, `ffx.c` | AMD FSR 1.0 window scaling and AMD FidelityFX CAS: rules, AMD headers embedded at build time (`NR_FSR`, `NR_CAS`) and the choice of passes per frame; the passes themselves are in the GPU renderers; see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-and-amd-fidelityfx-cas) |
 | `src/render/gpu_replay.c` | command-list replay shared by the OpenGL and Direct3D renderers (mask bit included: set and check, primitives and copies) |
+| `src/render/scenefx.c`, `scenefx.fx`, `scene_settings.c`, `scene_files.c`, `dynres.c` | scene effects of the GPU renderers: the chain of passes, their shaders (one source for every API, turned into `scenefx_src.h` by `scripts/gen_scenefx.py`), the `[scene]` settings, `.hdr` and `.cube` files; dynamic resolution; see [GRAPHICS.md](GRAPHICS.md#scene-effects) |
+| `src/app/scene_track.c`, `trackmesh.c`, `scene_light.c`, `src/render/scene.h` | what the effects know of the scene: camera, objects and depth of each transform, the game's sun, surfaces; the mesh of the track (also for the audio); its light baked with rays |
+| `src/app/gamescene.c`, `scene_geom.c`, `src/render/tess.c`, `wear.c` | the 3D built again from the game's data in RAM: reader, geometry of each frame (track, models, grass, marks), curved patches, pictures of a worn road |
+| `src/render/rtgeo.c`, `src/mods/models.c` | meshes for the rays; models of the user's own (OBJ) and their dump |
+| `src/audio/ambience.c` | synthesised rain and wind of the scene effects |
 | `src/platform/video.h`, `sdl2/vb_software.c`, `sdl2/vb_opengl.c`, `gl_shaders.h`, `win32/vb_d3d9/10/11/12.c`, `win32/d3d_common.c`, `win32/d3d_shaders.h` | presentation renderers |
 | `src/input` | controllers: SDL game controller/joystick, direct HID (`hidraw.c`: Windows SetupAPI + `hid.dll`, Linux hidraw with our own descriptor parser `hidparse.c`), bindings and port configuration |
 | `src/ui` | in-game overlay: pause/quit dialog, FPS counter, messages (public-domain 8×8 font) |
 | `src/launcher` | launcher: immediate-mode UI (`lui.c`), TrueType text with the embedded NREngine Sans font and system fonts as fallback (`ltext.c`, `lfont.c`, `stb_truetype.h`), translations (`l10n.c`, `l10n_tables.inc`), tabs and engine start (`launcher.c`) |
 | `src/tools/nrtool.c` | disc inspection tool and `export-text` |
-| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_regressions.c` (fixed defects, CD audio, crash report), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
+| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_regressions.c` (fixed defects, CD audio, crash report), `test_scene.c`, `test_geometry.c` (scene effects), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
 | `packaging/` | `.desktop` entry, icon, udev rule, Debian `postinst` |
 
 ## Start-up

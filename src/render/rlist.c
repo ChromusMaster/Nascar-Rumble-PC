@@ -6,6 +6,7 @@
 /* Hard limits protect against runaway games: about 64 MB of commands. */
 #define MAX_CMDS (1u << 19)
 #define MAX_DATA (1u << 24)
+#define MAX_XTRIS (1u << 17)
 
 nr_rlist *nr_rlist_new(void)
 {
@@ -17,8 +18,10 @@ void nr_rlist_free(nr_rlist *l)
 {
     if (!l) return;
     free(l->cmd);
+    free(l->sc);
     free(l->data);
     free(l->disp24);
+    free(l->x);
     free(l);
 }
 
@@ -28,6 +31,30 @@ void nr_rlist_clear(nr_rlist *l)
     l->ndata = 0;
     l->overflow = false;
     l->sorted = 0;
+    l->scene_from = l->scene_end = 0;
+    l->nview = 0;
+    l->nx = 0;
+    memset(l->sky, 0, sizeof(l->sky));
+    memset(l->x_from, 0, sizeof(l->x_from));
+    l->xt = NULL;
+    l->pool = NULL;
+    l->nmodel[0] = l->nmodel[1] = l->nplace = 0;
+    l->depth = false;
+    l->track = NULL;
+}
+
+bool nr_rlist_room_x(nr_rlist *l, u32 n)
+{
+    if (n > l->x_cap) {
+        u32 nc = l->x_cap ? l->x_cap : 8192;
+        nr_xtri *p;
+        while (nc < n) nc *= 2;
+        p = nc > MAX_XTRIS ? NULL : (nr_xtri *)realloc(l->x, nc * sizeof(nr_xtri));
+        if (!p) return false;
+        l->x = p;
+        l->x_cap = nc;
+    }
+    return true;
 }
 
 nr_rcmd *nr_rlist_push(nr_rlist *l)
@@ -42,8 +69,17 @@ nr_rcmd *nr_rlist_push(nr_rlist *l)
         l->cmd = p;
         l->cap = nc;
     }
+    if (l->scene && l->sc_cap < l->cap) {
+        nr_rscene *p = (nr_rscene *)realloc(l->sc, l->cap * sizeof(nr_rscene));
+        if (p) { memset(p + l->sc_cap, 0xFF, (l->cap - l->sc_cap) * sizeof(nr_rscene)); l->sc = p; l->sc_cap = l->cap; }
+        else { free(l->sc); l->sc = NULL; l->sc_cap = 0; l->scene = false; }
+    }
     c = &l->cmd[l->n++];
     memset(c, 0, sizeof(*c));
+    if (l->sc) {
+        if (l->n > l->sc_cap) { free(l->sc); l->sc = NULL; l->sc_cap = 0; }   /* turned off while the list grew */
+        else { memset(&l->sc[l->n - 1], 0, sizeof(nr_rscene)); l->sc[l->n - 1].obj = l->sc[l->n - 1].view = NR_SOBJ_NONE; }
+    }
     return c;
 }
 

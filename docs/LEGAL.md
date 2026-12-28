@@ -22,8 +22,8 @@ contain no game content; captures of the running game are never committed.
   loaded by any program or script, and `check_package.py` refuses `SCPH*`
   files;
 - saves / memory cards, machine snapshots;
-- textures, sounds or music dumped from the disc (`--dump-assets`) or packs
-  made from them: asset packs shared with others must hold only your own
+- textures, sounds, music or models dumped from the disc (`--dump-assets`) or
+  packs made from them: asset packs shared with others must hold only your own
   work; CHD images of the disc are disc images too (`.chd` is in
   `.gitignore`; the only CHD in the repository is synthetic test data);
 - track meshes exported from the disc (`nrtool ctrk-obj`), RAM and

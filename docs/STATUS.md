@@ -137,6 +137,20 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
+### Validated on the branch `claude-features-v3` (2026-12-27)
+
+Scene effects, anisotropic filtering, dynamic resolution and draw batching;
+see [GRAPHICS.md](GRAPHICS.md#scene-effects).
+
+| Item | How it was validated |
+|---|---|
+| Tests | GCC 16.2 Debug and Release with warnings as errors: CTest 12/12 (new: `scene`, `geometry`); MSVC 19.52: 11/11, also with AddressSanitizer, and the four Direct3D renderers compile with `/W3 /WX`; `nrtests` 3,139 ok with the disc and `NR_TEST_GEOMETRY=1`, golden values unchanged |
+| Effects off | same pixels as the build before them, renderer by renderer: [GRAPHICS.md](GRAPHICS.md#validation-2026-12-27) |
+| Effects on | screenshots on Copper Canyon (race also on three more tracks: city at night, hills, beach): race, start, results, pause, menus, split screen, widescreen, rain, snow, `.hdr` sky, `.cube` table; the five GPU renderers compared with each other |
+| Dynamic resolution | RTX 3060: 4× with `ultra` stays at 4× (the emulation takes 12 ms of each frame, the drawing 1 ms); 8× with SSAA 2× and MSAA 8× goes down to 4× on Direct3D 12, where the drawing took 33 ms, and to 7× on Direct3D 11 |
+| The 3D built again, probe, rays | [GRAPHICS.md](GRAPHICS.md#validation-2026-12-27); AddressSanitizer found a value read before it was set in the curved patches, fixed |
+| Not run | Linux, other graphics cards, the other 17 tracks, whole races with the new geometry |
+
 ### Validated on the branch `claude-features` (2026-12-22)
 
 AMD FSR 1.0 and AMD FidelityFX CAS work on the GPU renderers in builds made
@@ -212,7 +226,7 @@ features, but they were not walked through systematically.
 | CD-DA / XA-ADPCM / multi-track CUE | synthetic tests in `tests/test_regressions.c` (the game uses none of them) |
 | Crash report | a forced access violation produced the report with version, commit, module offset, log tail and the issue address |
 | CI | every job passes on the branch (unit Linux/Windows, `windows-gui` with SDL3 and Direct3D, sanitizers with the fontconfig fix, CodeQL) |
-| Prepared features | DLSS, FSR 2/3/4, anisotropic filtering: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet (since 2026-12-22 the launcher hides the rows a build cannot run). FSR 1.0 and CAS work in builds with AMD's code; MSAA and FXAA since 2026-12-23 |
+| Prepared features | DLSS, FSR 2/3/4: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet (since 2026-12-22 the launcher hides the rows a build cannot run). FSR 1.0 and CAS work in builds with AMD's code; MSAA and FXAA since 2026-12-23 |
 | Not run yet | the game on Linux, a crash on Linux, Direct3D device loss on real hardware |
 
 ### Validated in the development version (after 0.3.2)
@@ -477,12 +491,17 @@ exit). None of these was triggered by the game in the tests.
    Windows 7/8/11, device loss) go to beta testers; Linux is tested later in
    Docker images (Debian 13, then Ubuntu 26.04) that the user will provide.
 0b. Upscalers (DLSS, FSR 2/3/4): settings, detection and launcher rows
-   exist; the renderer integration (SDKs, depth and motion vectors, jitter)
-   is open (MSAA was done on 2026-12-23), see
+   exist; the renderer integration (the SDKs) is open; the depth, motion and
+   jitter they need exist since the scene effects (MSAA was done on 2026-12-23), see
    [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
-0d. Anisotropic filtering: settings, rules and launcher rows exist; the
-   shader pass is open, see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering-prepared-not-active-yet).
-   (AMD FSR 1.0 and CAS, formerly 0c and part of 0d, work since 2026-12-22:
+0c. Scene effects and the 3D built again (branch `claude-features-v3`,
+   2026-12-27): checked on four tracks in short runs (Copper Canyon also with
+   two players, menus, pause, results). Open: the other tracks (tunnels,
+   water), whole races, other graphics cards, Linux, and the values of each
+   effect by eye while driving. Ray tracing with DXR is not done: it needs
+   the DXC compiler, and the shaders used now run on any card.
+0d. Anisotropic filtering: done on 2026-12-27
+   ([GRAPHICS.md](GRAPHICS.md#anisotropic-filtering)). (AMD FSR 1.0 and CAS, formerly 0c and part of 0d, work since 2026-12-22:
    see "Validated on the branch `claude-features`".)
 1. Walk systematically through every game mode (full race, championship,
    2 players, every track) with input scripts and regression references.

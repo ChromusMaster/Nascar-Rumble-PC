@@ -14,11 +14,14 @@ typedef struct {
     float r, g, b, a;      /* colour 0..255 */
     float u, v;            /* texel coordinates */
     float tpx, tpy, clx, cly;
-    float mode, flags, pad0, pad1;
+    float mode, flags;
+    float pad0;            /* w: distance, 0 = none (2D) */
+    float pad1;            /* clip-space z: NR_GV_NEAR / pull when there is a depth buffer, else 0. Depth grows towards the eye */
     float umin, vmin, umax, vmax;
     float twmx, twmy, twox, twoy;
 } nr_gvtx;
 
+#define NR_GV_NEAR 35.0f   /* world units */
 enum { GV_TEXTURED = 1, GV_RAW = 2, GV_SEMI = 4, GV_DITHER = 8, GV_SPRITE = 16, GV_FILTER = 32, GV_SETMASK = 64, GV_CHECKMASK = 128 };
 /* mask bit settings of a copy (GP0 E6h) */
 enum { GC_SETMASK = 1, GC_CHECKMASK = 2 };
@@ -43,6 +46,8 @@ typedef struct {
     void (*refresh)(void *ctx, int x0, int y0, int x1, int y1);
 } nr_gpu_ops;
 
+#define NR_REPLAY_SEMI 256   /* most triangles of a semi-transparent batch */
+
 typedef struct {
     nr_gvtx *v;
     int n, cap;
@@ -54,11 +59,27 @@ typedef struct {
     u32 *tmp;
     size_t tmp_cap;
     u64 draws, refreshes;
+    /* semi-transparent primitives waiting to be drawn together: their opaque
+     * texels (pass 0) and the blended ones (pass 1) */
+    nr_gvtx *s0, *s1;
+    int n0, n1, cap0, cap1;
+    int semi_mode, members;
+    float tri_of[NR_REPLAY_SEMI][6];   /* the triangles in the batch, x and y in console pixels */
+    u64 culled;            /* primitives outside the drawing area */
+    float jx, jy;          /* sub-pixel shift of what is drawn (native pixels; temporal anti-aliasing) */
 } nr_gpu_replay_state;
 
 void nr_gpu_replay_init(nr_gpu_replay_state *st);
 void nr_gpu_replay_free(nr_gpu_replay_state *st);
 void nr_gpu_replay(nr_gpu_replay_state *st, const nr_rlist *l, const nr_gfx_settings *s, int sx, int sy, const nr_gpu_ops *ops);
+/* the commands [from, to) of a list; nr_gpu_replay does all of them */
+void nr_gpu_replay_part(nr_gpu_replay_state *st, const nr_rlist *l, u32 from, u32 to, const nr_gfx_settings *s, int sx, int sy, const nr_gpu_ops *ops);
+/* vertices of one R_TRI (3) or R_LINE (6) command, as the replay draws it;
+ * returns how many. nr_gpu_triangle: the same for R_TRI only */
+int nr_gpu_primitive(const nr_rcmd *c, const nr_gfx_settings *s, int sx, int sy, float jx, float jy, nr_gvtx tri[6]);
+void nr_gpu_triangle(const nr_rcmd *c, const nr_gfx_settings *s, int sx, int sy, float jx, float jy, nr_gvtx tri[3]);
+/* the same for a triangle of our own geometry (nr_rlist.x) */
+void nr_gpu_xtriangle(const nr_rlist *l, const nr_xtri *x, const nr_gfx_settings *s, int sx, int sy, float jx, float jy, nr_gvtx tri[3]);
 /* full VRAM upload (sync) */
 void nr_gpu_sync(nr_gpu_replay_state *st, const u16 *vram, const nr_gpu_ops *ops);
 /* fills a quad (2 triangles) covering [x0,x1) x [y0,y1) in target pixels */

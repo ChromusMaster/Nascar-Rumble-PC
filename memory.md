@@ -166,8 +166,7 @@ seems to need one, stop and ask the user.
   both). The parallel-build race is the remaining explanation. Sixth
   (2026-12-23, both trees, 4–5 programs each): same; the second build
   links and CTest passes.
-- **Prepared, not active features:** DLSS, FSR 2/3/4, MSAA and anisotropic
-  filtering have settings, GPU detection (`src/render/gpucaps.c`) and
+- **Prepared, not active features:** DLSS and FSR 2/3/4 have settings, GPU detection (`src/render/gpucaps.c`) and
   launcher rows, but no renderer runs them; their SDKs stay outside the
   repository (`NR_DLSS`, `NR_FFX`).
 - **AMD FSR 1.0 and CAS (working since 2026-12-22, `claude-features`):** the
@@ -286,3 +285,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-23 — Claude (claude-features-v2) — widescreen fixes from the user's video, test build that hides unfinished features, `--verify-natives` with the trials fixed, SPU reverb FIR, mask bit on the GPU renderers, DMA CPU halt tried and reverted, P1 race position, TTEX texture regions and audio materials, launcher captures (Advanced tab left out: machine data).
 - 2026-12-23 — Claude (claude-features-v2) — AMD FSR 1.0 / CAS audit: passes in AMD's order (colour before, screen effects after), RCAS noise detection and a noise floor for the console's dither; A/B numbers in docs/GRAPHICS.md; every Markdown file refreshed.
 - 2026-12-23 — Claude (claude-features-v2) — MSAA on the five GPU renderers and FXAA (own implementation) on every renderer; the other anti-aliasing methods assessed in docs/GRAPHICS.md.
+- 2026-12-27 — Claude (claude-features-v3) — scene effects on the GPU renderers (docs/GRAPHICS.md, "Scene effects"), anisotropic filtering, dynamic resolution; after a change to scenefx.fx run scripts/gen_scenefx.py. The 3D built again from RAM (src/app/scene_geom.c; layout in docs/FORMATS.md, "In memory"), probe, ray tracing in pixel shaders, models in asset packs; race objects are found through the list at 800B5B08, never at a fixed address.

@@ -2,6 +2,7 @@
 #include "assets.h"
 #include "../formats/formats.h"
 #include "../render/texrep.h"
+#include "models.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,7 @@ void nr_assets_reset(void)
     free(g.dumped);
     memset(&g, 0, sizeof(g));
     nr_texrep_reset();
+    nr_user_models_reset();
 }
 
 void nr_assets_set_dump(const char *dir)
@@ -43,7 +45,10 @@ void nr_assets_set_dump(const char *dir)
     nr_path_join(sub, sizeof(sub), g.dump, "textures");
     nr_mkdir(sub);
     nr_texrep_set_dump(sub);
-    NR_INFO("assets", "dumping textures and sounds to %s", g.dump);
+    nr_path_join(sub, sizeof(sub), g.dump, "models");
+    nr_mkdir(sub);
+    nr_user_models_set_dump(sub);
+    NR_INFO("assets", "dumping textures, sounds and models to %s", g.dump);
 }
 
 bool nr_assets_sounds_active(void) { return g.nsnd > 0 || g.dump[0]; }
@@ -385,5 +390,9 @@ void nr_assets_load_mod(const char *moddir, const char *rel, nr_disc *disc)
     if (nr_safe_relative_path(moddir, "textures")) {
         nr_path_join(p, sizeof(p), moddir, "textures");
         if (nr_is_dir(p)) nr_texrep_load_dir(p, rel);
+    }
+    if (nr_safe_relative_path(moddir, "models")) {
+        nr_path_join(p, sizeof(p), moddir, "models");
+        if (nr_is_dir(p)) nr_user_models_load_dir(p, rel);
     }
 }

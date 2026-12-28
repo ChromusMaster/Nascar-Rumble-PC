@@ -172,8 +172,8 @@ int main(int argc, char **argv)
                 {
                     nr_gs_camera cam;
                     nr_gs_voice vs[24];
-                    nr_gs_car cars[NR_GS_OBJ_MAX];
-                    int nc = nr_gamestate_cars(a.p, cars, NR_GS_OBJ_MAX), nv = 0;
+                    nr_gs_car cars[NR_GS_CARS_MAX];
+                    int nc = nr_gamestate_cars(a.p, cars, NR_GS_CARS_MAX), nv = 0;
                     if (nr_gamestate_camera(a.p, 0, &cam)) {
                         if (nr_gamestate_voices(a.p, &cam, vs)) for (k = 0; k < 24; k++) nv += vs[k].placed;
                         NR_INFO("telemetry", "frame %llu: camera %d %d %d forward %.3f %.3f %.3f (%s), %d cars, %d placed voices",

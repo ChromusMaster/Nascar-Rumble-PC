@@ -1506,10 +1506,10 @@ static void test_data(bool update_golden)
             /* the six cars, the camera (from the game's view record) and the
              * voices the game places in the world (docs/RAM_MAP.md) */
             {
-                nr_gs_car cars[NR_GS_OBJ_MAX];
+                nr_gs_car cars[NR_GS_CARS_MAX];
                 nr_gs_camera cam;
                 nr_gs_voice vs[24];
-                int nc = nr_gamestate_cars(ra.p, cars, NR_GS_OBJ_MAX), np = 0, k, humans = 0;
+                int nc = nr_gamestate_cars(ra.p, cars, NR_GS_CARS_MAX), np = 0, k, humans = 0;
                 for (k = 0; k < nc; k++) humans += cars[k].control == 0x01;
                 CHECK_EQ(nc, 6);
                 CHECK_EQ(humans, 1);

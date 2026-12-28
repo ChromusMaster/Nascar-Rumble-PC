@@ -70,6 +70,8 @@ and the test suite verifies it.
 <p align="center">
   <img src="docs/images/launcher-general.png" width="49%" alt="Launcher, General tab: disc detected and ready">
   <img src="docs/images/launcher-graphics.png" width="49%" alt="Launcher, Graphics tab: renderer, internal resolution, SSAA, MSAA and FXAA">
+  <img src="docs/images/launcher-scene.png" width="49%" alt="Launcher, Scene tab: quality level, shadows, reflections, weather, lens effects">
+  <img src="docs/images/launcher-scene-3d.png" width="49%" alt="Launcher, second page of the Scene tab: depth buffer, curved models and track, marks, ray tracing">
   <img src="docs/images/launcher-audio.png" width="49%" alt="Launcher, Audio tab: 3D audio, ray tracing, output rate">
   <img src="docs/images/launcher-controls.png" width="49%" alt="Launcher, Controls tab: keyboard and controller buttons">
 </p>
@@ -98,29 +100,31 @@ refused native calls and frames identical to the standard engine. See the
 | Keyboard and generic USB controllers (system driver or direct HID), remapping | ✅ |
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | CHD disc images (MAME format, version 5: LZMA, deflate and FLAC CD codecs), read with the engine's own code | ✅ |
-| Mods: asset packs (textures, sound effects, music and speech, with a dump to start from), cheats, telemetry (F10) | ✅ |
+| Mods: asset packs (textures, models, sound effects, music and speech, with a dump to start from), cheats, telemetry (F10) | ✅ |
 | 3D sound: the game's sounds placed around the camera (speakers, 5.1/7.1, headphones with HRTF), ray tracing on the track mesh (occlusion, echoes, reverb; surface materials from the track's textures), 48/96 kHz output; own engine or Valve's Steam Audio ([AUDIO.md](docs/AUDIO.md)) | ✅ |
 | Crash and error reports that say where to report | ✅ |
 | PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
 | Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
 | Anti-aliasing: SSAA up to 16× (every renderer), MSAA 2x/4x/8x (GPU renderers), FXAA (every renderer) | ✅ |
 | AMD FSR 1.0 window scaling (any GPU; OpenGL, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
-| Anisotropic filtering up to 16x (GPU renderers): settings ready; shaders pending | 🔧 prepared |
+| Anisotropic filtering up to 16x and dynamic resolution (GPU renderers) | ✅ |
+| Scene effects (GPU renderers, off by default): ambient occlusion and bounced light, sun shadows, reflections, highlights by surface, fog and light shafts, clouds, rain and snow, TAA/TSR/SMAA, motion blur, depth of field, bloom and lens effects, `.hdr` sky, `.cube` colour tables; the HUD stays sharp over them ([GRAPHICS.md](docs/GRAPHICS.md#scene-effects)) | ✅ four tracks checked |
+| The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks; reflection probe and ray tracing on any card (OpenGL, Direct3D 10–12); models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ four tracks checked |
 | Two-player split screen | Two scripted runs reached racing. Full races remain open. |
 | Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
 | PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12; a 16:9/4:3 flicker on the selection screens reported by the user was not reproduced yet | ✅ |
 
-Last verification (2026-12-23, branch `claude-features-v2`, Windows, GCC
-16.2 + SDL3 and MSVC, warnings as errors): every program builds, all test
-programs pass (10 with GCC, 9 with MSVC), and the game suite with the
+Last verification (2026-12-27, branch `claude-features-v3`, Windows, GCC
+16.2 + SDL3 and MSVC, warnings as errors): every program builds with GCC, all
+test programs pass (12 with GCC, 11 with MSVC), and the game suite with the
 reference disc (3,139 checks with `NR_TEST_GEOMETRY=1`) reproduces the golden
 VRAM checksums (`boot400=9B2E1255`, `race5600=6FA475B2`,
-`race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). Every GPU renderer
-ran in a window: PGXP and widescreen in a race, the mask bit against the
-software renderer, and AMD FSR 1.0 / CAS in A/B captures at 1× and 4×
-(numbers in [GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-23-ab-captures)).
+`race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). The scene effects
+were compared between the GPU renderers in a window; with them off the
+picture is identical to the one before them (numbers in
+[GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-27)).
 The complete list of differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
@@ -281,7 +285,7 @@ problem.
 
 - [docs/BUILD.md](docs/BUILD.md) — dependencies, building on Windows and Linux, CMake options, `.deb`
 - [docs/CONFIG.md](docs/CONFIG.md) — launcher, disc selection, file locations, `nrengine.ini`, command line
-- [docs/GRAPHICS.md](docs/GRAPHICS.md) — renderers, resolution, anti-aliasing, effects, tone curves, frame rate
+- [docs/GRAPHICS.md](docs/GRAPHICS.md) — renderers, resolution, anti-aliasing, effects, scene effects, tone curves, frame rate
 - [docs/CONTROLLERS.md](docs/CONTROLLERS.md) — keyboard, controllers, remapping, Linux udev rule
 - [docs/MODS.md](docs/MODS.md) and [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md) — `mods/` folder, language packs, file replacement, asset packs, cheats
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, layers, execution flow

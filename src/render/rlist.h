@@ -13,6 +13,7 @@
 #define NR_RLIST_H
 
 #include "../common/common.h"
+#include "scene.h"
 
 enum { R_TRI = 1, R_LINE, R_FILL, R_UPLOAD, R_COPY };
 
@@ -31,6 +32,9 @@ enum {
     RF_PROJECTED_ALL = 1u << 10, /* all three did */
     RF_BILLBOARD = 1u << 11   /* rectangle placed at a projected position (widescreen) */
 };
+
+/* surfaces told apart by the mean colour of the texture */
+enum { NR_SMAT_UNKNOWN = 0, NR_SMAT_HARD, NR_SMAT_SOIL, NR_SMAT_VEGETATION, NR_SMAT_WATER, NR_SMAT_COUNT };
 
 typedef struct {
     s16 x, y;            /* native pixel coordinates (drawing offset applied) */
@@ -62,6 +66,31 @@ typedef struct {
     u16 rep_w, rep_h;
 } nr_rcmd;
 
+/* scene effects (scene.h): what goes with a triangle, kept apart from the
+ * commands so that nobody else pays for it */
+typedef struct {
+    u8 obj, view;        /* what it belongs to and its camera (index into
+                            nr_rlist.view once the frame is sorted) */
+    u8 mat;              /* surface of the texture (NR_SMAT_*) */
+    u8 fixed;            /* vertices known to stay at one place of the world */
+    u8 model;            /* 1 + the game model it belongs to, 0 = none */
+    bool ours;           /* nr_rlist.x draws what it shows */
+    s16 off_x, off_y;    /* drawing offset */
+    float vp[3][3];      /* view-space position of each vertex, world units */
+} nr_rscene;
+
+/* geometry made by the scene effects from the game's own data
+ * (app/scene_geom.h): drawn with a depth buffer instead of the console's
+ * triangles that show the same */
+typedef struct { float p[3], n[3], uv[2], c[3], sky; } nr_xvtx;   /* view space, world units; texels; colour, 128 = 1; baked light 0..1 */
+typedef struct {
+    u8 view, obj, mat;
+    bool semi;           /* only its semi-transparent texels, blended */
+    u32 tex;             /* its texture and drawing mode: nr_rlist.xt */
+    float pull;          /* times its depth: below 1 it wins over a face it lies on */
+    nr_xvtx v[3];
+} nr_xtri;
+
 typedef struct {
     u32 disp_x, disp_y;  /* display start in VRAM */
     int width, height;   /* displayed size in native pixels */
@@ -82,12 +111,36 @@ typedef struct nr_rlist {
     u32 disp24_cap;
     bool overflow;
     u32 sorted;          /* commands already sorted for PGXP/widescreen */
+    /* scene effects: commands [scene_from, scene_end) draw the 3D of the
+     * frame seen by `view`; what follows is the HUD. nview = 0: no 3D. */
+    bool scene;          /* record `sc` too (set before the commands) */
+    nr_rscene *sc;       /* one per command; NULL without scene effects */
+    u32 sc_cap;
+    u32 scene_from, scene_end;
+    int nview;
+    nr_scene_view view[2];
+    float sky[2][4];     /* mean colour of the backdrop overhead and near the horizon, linear; [3] = how much of it was seen */
+    nr_scene_model model[2][NR_SCENE_MODELS];
+    int nmodel[2];
+    nr_xtri *x;          /* made after the frame was recorded; per view the solid ones, then the blended ones */
+    u32 nx, x_cap;
+    u32 x_from[2][3];    /* view k: solid [0]..[1], blended [1]..[2] */
+    const nr_rcmd *xt;   /* only the texture fields and flags are set; the maker's */
+    struct nr_pool *pool; /* threads for the work on them (may be NULL) */
+    bool depth;          /* x is complete: draw the 3D with a depth buffer */
+    const nr_scene_mesh *track;       /* what surrounds the views, NULL = not known */
+    nr_scene_place place[NR_SCENE_MODELS];
+    int nplace;
 } nr_rlist;
 
 nr_rlist *nr_rlist_new(void);
 void nr_rlist_free(nr_rlist *l);
 void nr_rlist_clear(nr_rlist *l);
 nr_rcmd *nr_rlist_push(nr_rlist *l);
+/* what goes with a command of the list (NULL when it is not recorded) */
+static inline nr_rscene *nr_rlist_scene(const nr_rlist *l, const nr_rcmd *c) { return l->sc ? &l->sc[c - l->cmd] : NULL; }
+/* room for n triangles of our own geometry; false: no memory */
+bool nr_rlist_room_x(nr_rlist *l, u32 n);
 /* reserves space for count 16-bit values; returns their index */
 u32 nr_rlist_alloc_data(nr_rlist *l, u32 count);
 

@@ -126,7 +126,7 @@ points).
 | `0x20` | group start offsets (up to 20 bytes), `u32`, two 4-byte fields |
 | `0x44` | A records of 8 bytes, then B records of 4 bytes **[H]** |
 | then | V vertices, `u32` each: **y = bits 0–9, z = bits 10–20, x = bits 21–31**, in units of 64 world units from the origin |
-| then | F faces of 10 bytes: 4 vertex indices (`u8`; a triangle repeats one; corners in order around the face), 4 bytes (vertex shading **[H]**), `u16` (texture/mode **[H]**) |
+| then | F faces of 10 bytes: 4 vertex indices (`u8`; a triangle repeats one; corners in order around the face), 4 colour table entries, `u16` texture record and flags (["In memory"](#in-memory-the-track-and-the-models-v)) |
 
 World position of a vertex = (origin + 4 × field) × 16. Validation
 (2026-12-22): on race frames, the camera-relative vertices the game sends to
@@ -152,11 +152,74 @@ the town fall where the race shows them; every face of the track found its
 record. `nr_ctrk_textures` reads them; the 3D audio turns their colours into
 surface materials ([AUDIO.md](AUDIO.md)).
 
-#### `TCOL` — colour table **[H]**
+#### `TCOL` — colour table **[V]**
 
 Not collision: `u32` 0, then 256 colours of 4 bytes (`r, g, b, 0`). The
-four bytes of each face that sit before its texture field take any value
-from 0 to 255 and are probably indices into it (vertex colours).
+four bytes of each face that sit before its texture field are indices into
+it: the colour of each corner.
+
+### In memory: the track and the models **[V]**
+
+Found on 2026-12-27 with Ghidra 12.1 on a dump of the RAM during a race (the
+drawing routines `80015F4C`, `800162D4`, `80015B74`, `80015A14`, `80015A88`
+for the models; `8006327C`, `80062DE0`, `800637BC` for the track). Only the
+layout is recorded here. `src/app/gamescene.c` reads it; drawn from this
+description, the race looks as the console draws it on four tracks.
+
+**Track record**, pointer at `800AF8D8`:
+
+| Offset | Contents |
+|---|---|
+| `+0x00` | colour table (`TCOL`): 256 × `r, g, b, 0`, 128 = the texture as it is |
+| `+0x04`..`+0x10` | texture records (`TTEX`) for the four sizes of every page: whole, 1/2, 1/4, 1/8 |
+| `+0x18`, `+0x1C` | backdrop; grid for the collisions |
+| `+0x20`, `+0x3C` | `s16` number of stretches; pointers to them |
+
+A loaded texture record holds three words: uv of corner 0 and palette, uv of
+corner 1 and texture page (the values of a GPU packet), uv of corners 2 and
+3.
+
+**Stretch**: `+0x00` vertices, `+0x04` faces, `+0x08` origin (3 × `s32`, 16
+world units), `+0x21` and `+0x22` number of vertices and faces, `+0x25`..`+0x27`
+how many stretches to draw ahead and behind and a mask for the backdrop,
+`+0x40` two bytes per face for the collisions (edges; bits 4–5 of the second
+one = surface), `+0x48` the four surface codes of the stretch: 0 = road, rock
+and walls, 11 = loose ground, 255 = nothing drives there.
+
+**Face** (10 bytes): 4 vertices in order around it, 4 entries of the colour
+table in the same order, `u16`: bits 0–10 texture record, bit 11 one colour
+(the first) for the whole face, bit 13 drawn over the faces it lies on, bit
+15 semi-transparent. The console draws a quad as the triangles 0 1 3 and 1 2 3.
+
+**Models drawn**: the word at `800AF56C` points to a work area; `+0x984` is
+the `s16` number of models in the picture and `+0x988` the list of their
+records. The record of a car's model lies at `+0x30` of the race object. The
+wheels are models of their own.
+
+| Offset in the record | Contents |
+|---|---|
+| `+0x00` | model (the game exchanges it for a simpler one when it is far away) |
+| `+0x04`, `+0x28` | orientation 3 × 3 `s32` (1.0 = `0x10000`) and place |
+| `+0x48`, `+0x4A` | `s16` detail level; flags (bit 6: draw the reflection layer) |
+| `+0x4C`, `+0x54` | `s16` height of the ground (16 units); colour of the reflection |
+| `+0x58` | light: GTE control words 8–12 (directions) and 16–20 (colours), ambient, base colour at `+0x2C` |
+| `+0x5C`, `+0x80` | the same orientation and place seen from the camera |
+
+**Model** (starts with the bytes `IGD5`):
+
+| Offset | Contents |
+|---|---|
+| `+0x0B`, `+0x0C` | normals used for the reflection; detail levels |
+| `+0x14` | shadow: `+0x04` faces, `+0x08` and `+0x09` number of vertices and faces, `+0x0C` vertices |
+| `+0x1C`, `+0x20` | tables of vertices and normals: `s32`, then a pointer per level to `s32` count and count × 4 `s16` (x, y, z, 0). Vertices in world units, normals 4096 = 1 |
+| `+0x24` | `s32` count and the faces |
+| `+0x2C` | 12 × `u8`: vertices of the lamps, 255 = none |
+
+**Face of a model** (24 bytes): a word with the GPU command in bits 0–7 (bit
+4: a normal per corner), bit 16 reflection layer, bit 17 lit, bit 18 stronger
+reflection; three words as in a texture record; 4 vertices (a triangle
+repeats the third); 4 normals, or one normal and a colour. A stock car has
+166 vertices, 180 faces and 112 normals.
 
 ### Car roster (in the executable) **[V]**
 

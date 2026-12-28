@@ -210,6 +210,23 @@ static void modulate_color(ctx *c, bool depth)
 
 /* ----------------------------------------------------------- operations */
 
+/* Scene effects: a new matrix, translation or projection is classified once
+ * (app/scene_track.c); the vertices that follow inherit the result. */
+static void scene_transform(psx_gte *g, const s16 m[3][3], const s32 tr[3])
+{
+    nr_pgxp *c = g->pgxp;
+    u32 sig[9];
+    memcpy(sig, g->control.rotation.packed, 20);
+    memcpy(sig + 5, g->control.translation, 12);
+    sig[8] = g->control.focal;
+    if (memcmp(sig, c->sig, sizeof(sig)) == 0) return;
+    memcpy(c->sig, sig, sizeof(sig));
+    c->tag = NR_SCENE_TAG_NONE;
+    c->mul = 1.0f;
+    c->world = false;
+    if (c->classify) c->classify(c, c->classify_user, m, tr, (const u32 *)&g->control);
+}
+
 static void rtps(ctx *c, int vi, bool last)
 {
     psx_gte *g = c->g;
@@ -221,6 +238,7 @@ static void rtps(ctx *c, int vi, bool last)
     get_matrix(g, 0, m);
     get_vector(g, vi, v);
     tr[0] = (s32)g->control.translation[0]; tr[1] = (s32)g->control.translation[1]; tr[2] = (s32)g->control.translation[2];
+    if (NR_UNLIKELY(g->pgxp != NULL) && g->pgxp->scene) scene_transform(g, m, tr);
     camera = transform(c, m, v, tr);
     set_mac_ir(c, 1, acc[0], c->lm);
     set_mac_ir(c, 2, acc[1], c->lm);
@@ -279,7 +297,18 @@ static void rtps(ctx *c, int vi, bool last)
             if (fx > 1023.0) fx = 1023.0;
             if (fy < -1024.0) fy = -1024.0;
             if (fy > 1023.0) fy = 1023.0;
-            nr_pgxp_store(g->pgxp, g->data.screen[2], (float)fx, (float)fy, (float)w);
+            if (g->pgxp->scene) {
+                nr_pgxp *pc = g->pgxp;
+                u16 tag = pc->tag;
+                if (pc->world && nr_pgxp_fixed(pc, v)) pc->tag = (u16)((tag & 0xFF00u) | NR_SOBJ_WORLD);
+                pc->cur[0] = (float)((double)acc[0] / 4096.0) * pc->mul;
+                pc->cur[1] = (float)((double)acc[1] / 4096.0) * pc->mul;
+                pc->cur[2] = (float)z * pc->mul;
+                pc->cur_ok = true;
+                nr_pgxp_store(pc, g->data.screen[2], (float)fx, (float)fy, (float)w * pc->mul);
+                pc->cur_ok = false;
+                pc->tag = tag;
+            } else nr_pgxp_store(g->pgxp, g->data.screen[2], (float)fx, (float)fy, (float)w);
         }
     }
     if (NR_UNLIKELY(gte_probe != NULL)) gte_probe(g, m, v, tr);

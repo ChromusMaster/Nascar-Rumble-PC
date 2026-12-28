@@ -18,6 +18,7 @@
 #define NR_PGXP_H
 
 #include "../common/common.h"
+#include "scene.h"
 
 #define NR_PGXP_SIZE 524288u /* power of two */
 #define NR_PGXP_PROBE 64u
@@ -49,6 +50,15 @@ typedef struct {
     u8 have;
 } nr_pgxp_half;
 
+/* World vertices by their place in the world, to tell scenery (the same
+ * place with every camera position) from the backdrop (moves with it). */
+#define NR_PGXP_PLACES 16384u
+typedef struct {
+    s32 x, y, z;
+    u32 epoch;  /* camera position it was last seen with; 0 = empty */
+    bool fixed; /* seen with two camera positions */
+} nr_pgxp_spot;
+
 typedef struct nr_pgxp_s {
     nr_pgxp_entry e[NR_PGXP_SIZE];
     /* Low byte of the newest generation stored under each hash: a lookup
@@ -70,6 +80,29 @@ typedef struct nr_pgxp_s {
     nr_pgxp_reg reg[32];
     nr_pgxp_half half[NR_PGXP_HALVES];
     u64 derived; /* vertices the CPU built from projected ones */
+    /* Scene effects (scene.h): `classify` is called when the game loads
+     * another transform; it sets tag, mul and world for the vertices that
+     * follow. Without it (the default) depths stay the hardware's. */
+    bool scene;
+    bool world;            /* the transform places the world around the camera */
+    u16 tag;
+    float mul;             /* depth in world units = projected depth * mul */
+    u32 sig[9];            /* the transform and projection last classified */
+    void (*classify)(struct nr_pgxp_s *c, void *user, const s16 m[3][3], const s32 tr[3], const u32 *control);
+    void *classify_user;
+    nr_scene_view view[NR_SCENE_VIEWS];
+    u32 view_now, view_serial;
+    nr_scene_model model[NR_SCENE_VIEWS][NR_SCENE_MODELS];   /* models drawn with each view */
+    int nmodel[NR_SCENE_VIEWS];
+    u32 cam_epoch;         /* counts camera positions; never 0 once running */
+    float (*vp)[3];        /* view-space position of each entry, world units, before the
+                              hardware's clamps, and what it belongs to (NR_SCENE_TAG);
+                              allocated with the scene effects */
+    u16 *tags;
+    float cur[3];          /* the one of the vertex being stored */
+    bool cur_ok;           /* false: a vertex made by the CPU, worked out from x, y, w */
+    s32 cam_q[3];          /* the camera position as the game rounds it, in 16 units */
+    nr_pgxp_spot spot[NR_PGXP_PLACES];
     /* vertex lookups */
     u64 hits, misses, conflicts, expired, dropped;
     /* triangles: all three vertices precise, some (estimated: the missing
@@ -79,7 +112,46 @@ typedef struct nr_pgxp_s {
 
 typedef struct {
     float x, y, w;
+    u32 at;                /* entry number */
+    bool old;              /* from the generation before the newest (scene effects) */
 } nr_pgxp_vtx;
+
+/* scene effects: the view-space position that goes with entry `at` */
+static inline void nr_pgxp_place(nr_pgxp *c, u32 at, float x, float y, float w)
+{
+    if (!c->vp || !c->tags) return;
+    c->tags[at] = c->tag;
+    if (c->cur_ok) {
+        c->vp[at][0] = c->cur[0]; c->vp[at][1] = c->cur[1]; c->vp[at][2] = c->cur[2];
+    } else {
+        const nr_scene_view *v = &c->view[c->view_now];
+        float f0 = v->focal[0] > 0.0f ? v->focal[0] : 1.0f, f1 = v->focal[1] > 0.0f ? v->focal[1] : 1.0f;
+        c->vp[at][0] = (x - v->centre[0]) * w / f0;
+        c->vp[at][1] = (y - v->centre[1]) * w / f1;
+        c->vp[at][2] = w;
+    }
+}
+
+/* True when the world vertex v (relative to the camera) was at the same
+ * place of the world with another camera position: scenery. */
+static inline bool nr_pgxp_fixed(nr_pgxp *c, const s16 v[3])
+{
+    s32 x = v[0] + c->cam_q[0], y = v[1] + c->cam_q[1], z = v[2] + c->cam_q[2];
+    u32 h = ((u32)x * 0x8DA6B343u) ^ ((u32)y * 0xD8163841u) ^ ((u32)z * 0xCB1AB31Fu), i;
+    nr_pgxp_spot *put = NULL;
+    h ^= h >> 15;
+    for (i = 0; i < 4; i++) {
+        nr_pgxp_spot *e = &c->spot[(h + i) & (NR_PGXP_PLACES - 1)];
+        if (e->epoch && e->x == x && e->y == y && e->z == z) {
+            if (e->epoch != c->cam_epoch) e->fixed = true;
+            e->epoch = c->cam_epoch;
+            return e->fixed;
+        }
+        if (!put || c->cam_epoch - e->epoch > c->cam_epoch - put->epoch) put = e;
+    }
+    put->x = x; put->y = y; put->z = z; put->fixed = false; put->epoch = c->cam_epoch;
+    return false;
+}
 
 static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 13; }
 static inline u32 nr_pgxp_pres_slot(u32 key) { return (key * 0x85EBCA6Bu) >> 12; }
@@ -125,12 +197,13 @@ static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
         nr_pgxp_entry *e = &c->e[at];
         if (!nr_pgxp_live(c, e)) {
             e->key = key; e->gen = gen; e->x = x; e->y = y; e->w = w;
+            nr_pgxp_place(c, at, x, y, w);
             if (i > *reach) *reach = (u8)i;
             return;
         }
         if (e->key == key && e->gen == gen) {
             /* the same vertex again: keep it once */
-            if (nr_pgxp_same_depth(e->w, w)) { e->x = x; e->y = y; e->w = w; return; }
+            if (nr_pgxp_same_depth(e->w, w)) { e->x = x; e->y = y; e->w = w; nr_pgxp_place(c, at, x, y, w); return; }
             if (!seen) { c->conflicts++; seen = true; }
             continue;
         }
@@ -141,12 +214,13 @@ static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
     *reach = NR_PGXP_PROBE - 1;
     c->e[victim].key = key; c->e[victim].gen = gen;
     c->e[victim].x = x; c->e[victim].y = y; c->e[victim].w = w;
+    nr_pgxp_place(c, victim, x, y, w);
 }
 
 /* Candidates for a key, from the most recent frame that projected it. */
 static inline unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP_CAND])
 {
-    u32 s = nr_pgxp_slot(key), i, best = 0, reach;
+    u32 s = nr_pgxp_slot(key), i, best = 0, reach, g[NR_PGXP_CAND];
     unsigned n = 0;
     bool stale = false;
     u8 p = c->pres[nr_pgxp_pres_slot(key)];
@@ -160,8 +234,32 @@ static inline unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP
         const nr_pgxp_entry *e = &c->e[(s + i) & (NR_PGXP_SIZE - 1)];
         if (!e->gen || e->key != key) continue;
         if (!nr_pgxp_live(c, e)) { stale = true; continue; }
+        if (c->scene) {
+            /* the scene effects need the right depth even when a display flip
+             * fell between the vertices of a frame: the generation before the
+             * newest counts too (nr_pgxp_choose tells them apart) */
+            if (e->gen > best) {
+                unsigned k, m = 0;
+                for (k = 0; k < n; k++) if (g[k] + 1 >= e->gen) { out[m] = out[k]; g[m++] = g[k]; }
+                n = m;
+                best = e->gen;
+            }
+            if (e->gen + 1 >= best && n < NR_PGXP_CAND) {
+                out[n].x = e->x; out[n].y = e->y; out[n].w = e->w; out[n].at = (s + i) & (NR_PGXP_SIZE - 1);
+                g[n++] = e->gen;
+            }
+            continue;
+        }
         if (e->gen > best) { best = e->gen; n = 0; }
-        if (e->gen == best && n < NR_PGXP_CAND) { out[n].x = e->x; out[n].y = e->y; out[n].w = e->w; n++; }
+        if (e->gen == best && n < NR_PGXP_CAND) { out[n].x = e->x; out[n].y = e->y; out[n].w = e->w; out[n].at = (s + i) & (NR_PGXP_SIZE - 1); out[n].old = false; n++; }
+    }
+    if (c->scene && n) {
+        /* the newest ones first */
+        nr_pgxp_vtx t[NR_PGXP_CAND];
+        unsigned k, m = 0;
+        for (k = 0; k < n; k++) if (g[k] == best) { t[m] = out[k]; t[m++].old = false; }
+        for (k = 0; k < n; k++) if (g[k] != best) { t[m] = out[k]; t[m++].old = true; }
+        for (k = 0; k < n; k++) out[k] = t[k];
     }
     if (n) c->hits++;
     else { c->misses++; if (stale) c->expired++; }
@@ -203,6 +301,10 @@ static inline bool nr_pgxp_choose(const nr_pgxp_vtx c[3][NR_PGXP_CAND], const un
                 float lo = w0 < w1 ? (w0 < w2 ? w0 : w2) : (w1 < w2 ? w1 : w2);
                 float hi = w0 > w1 ? (w0 > w2 ? w0 : w2) : (w1 > w2 ? w1 : w2);
                 float spread = lo > 0.0f ? hi / lo : 1e30f;
+                /* an older vertex must fit much better than a current one */
+                if (c[0][a].old) spread *= 1.6f;
+                if (c[1][b].old) spread *= 1.6f;
+                if (c[2][d].old) spread *= 1.6f;
                 if (!found || spread < best) { best = spread; pick[0] = a; pick[1] = b; pick[2] = d; found = true; }
             }
     return found;

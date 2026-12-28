@@ -10,6 +10,40 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (claude-features-v3)
+
+- Scene effects on the five GPU renderers (`[scene]` in `nrengine.ini`,
+  `--scene KEY=VALUE`, the launcher's Scene tab; all off by default): SSAO and
+  SSGI, cascaded sun shadows (hard, soft, PCSS), contact shadows, light baked
+  with ray tracing, GGX highlights with clear coat, screen-space reflections,
+  fog, light shafts, god rays, clouds, rain and snow with synthesised sound,
+  `.hdr` sky, TAA, TSR, SMAA, motion blur, depth of field, bloom, lens flare
+  and dirt, chromatic aberration, vignette, grain, heat haze, camera shake,
+  automatic exposure and `.cube` colour tables. The HUD is drawn over them.
+- The 3D built again from the game's own data in RAM, while it runs: a depth
+  buffer, curved cars and track, relief on rock and soil, the stretches the
+  game leaves out, grass, tyre marks and a worn road. The physics is the
+  game's; the cars are drawn at the height of the new ground.
+- Reflections of what is not on screen: a probe around the car, or rays.
+  Ray-traced reflections, sun shadows and ambient light on any card with
+  OpenGL or Direct3D 10 to 12, with options in the launcher.
+- Models of the user's own in asset packs (`models/<id>.obj`), and a dump of
+  the game's as a starting point.
+- The layout of the models and of the track in memory is documented
+  (docs/FORMATS.md).
+- Fixed: the cars were only found on Copper Canyon (their records lie elsewhere
+  on other tracks), so the 3D sound and the motion of the cars in the scene
+  effects were wrong on the other tracks.
+- Direct3D 12 prepares a picture while the graphics card still draws the last
+  one (it waited for every one before): with `ultra` and rays the race went
+  from 0.77 of the console's pace to all of it.
+- Anisotropic filtering (2x to 16x) on the GPU renderers.
+- Dynamic resolution (`scene.dynamic_resolution`), only when the drawing is
+  what makes the frames late.
+- Semi-transparent primitives are batched and primitives outside the drawing
+  area skipped: 674 to 390 draw calls per frame in a race, same pixels.
+- Unused code is left out of the programs (`NR_DROP_UNUSED`).
+
 ## Unreleased (0.0.5-alpha; branch `claude-features`, merged into `main` on 2026-12-22)
 
 - AMD FSR 1.0 and AMD FidelityFX CAS work on the GPU renderers in builds

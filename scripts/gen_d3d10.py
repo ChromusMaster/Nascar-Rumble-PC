@@ -98,7 +98,8 @@ s=s.replace('''    if (FAILED(ID3D11Device_Map(d->dev, (ID3D11Resource *)d->stag
 s=s.replace('''    ID3D11Device_Unmap(d->dev, (ID3D11Resource *)d->staging, 0);''','''    ID3D11Texture2D_Unmap(d->staging, 0);''')
 s=s.replace('    if (d->ctx) ID3D11DeviceContext_ClearState(d->ctx);','    if (d->dev) ID3D11Device_ClearState(d->dev);')
 s=s.replace(' REL(d->ctx, ID3D11DeviceContext);','')
-s=s.replace('rd.DepthClipEnable = TRUE;','rd.DepthClipEnable = TRUE;')
+# whole numbers in the viewport of this API
+s=s.replace('vp.Width = (float)w; vp.Height = (float)h;','vp.Width = (UINT)w; vp.Height = (UINT)h;')
 # generic renames
 for a,b in [('ID3D11','ID3D10'),('D3D11_','D3D10_'),('IID_ID3D11','IID_ID3D10')]:
     s=s.replace(a,b)

@@ -232,30 +232,12 @@ static key_entry *find_key(u64 index, u64 clut)
     return NULL;
 }
 
-static int place(key_entry *k)
+/* a picture into the atlas; takes the pixels. Entry number, or -1 */
+static int add_image(u32 *rgba, int w, int h)
 {
-    char name[48], path[1200];
-    u8 *data;
-    long n;
-    u32 *rgba;
-    int w = 0, h = 0;
-    if (k->any_clut) snprintf(name, sizeof(name), "%016llx.png", (unsigned long long)k->index);
-    else snprintf(name, sizeof(name), "%016llx_%016llx.png", (unsigned long long)k->index, (unsigned long long)k->clut);
-    n = nr_read_file_under(T.dirs[k->dir], name, &data, 64u * 1024u * 1024u);
-    if (n < 0) {   /* the name may use capitals */
-        k->state = -1;
-        NR_WARN("assets", "texture %s cannot be read", name);
-        return -1;
-    }
-    rgba = nr_read_png(data, (size_t)n, &w, &h);
-    free(data);
-    nr_path_join(path, sizeof(path), T.dirs[k->dir], name);
-    if (!rgba) { k->state = -1; NR_WARN("assets", "%s: PNG not supported (8-bit, not interlaced)", path); return -1; }
-    if (w > 1024 || h > 1024) { free(rgba); k->state = -1; NR_WARN("assets", "%s: larger than 1024x1024", path); return -1; }
     if (T.shelf_x + w > NR_TEXREP_ATLAS) { T.shelf_y += T.shelf_h; T.shelf_x = 0; T.shelf_h = 0; }
     if (T.shelf_y + h > NR_TEXREP_ATLAS) {
         free(rgba);
-        k->state = -1;
         if (!T.atlas_full) NR_WARN("assets", "texture atlas full (%d pictures): the next replacements are not used", T.nimg);
         T.atlas_full = true;
         return -1;
@@ -263,7 +245,7 @@ static int place(key_entry *k)
     if (T.nimg == T.cap_img) {
         int nc = T.cap_img ? T.cap_img * 2 : 64;
         void *p = realloc(T.img, sizeof(*T.img) * (size_t)nc);
-        if (!p) { free(rgba); k->state = -1; return -1; }
+        if (!p) { free(rgba); return -1; }
         T.img = p;
         T.cap_img = nc;
     }
@@ -272,7 +254,53 @@ static int place(key_entry *k)
     T.nimg++;
     T.shelf_x += w;
     if (h > T.shelf_h) T.shelf_h = h;
-    k->state = T.nimg;
+    return T.nimg;
+}
+
+static u32 *read_picture(const char *dir, const char *name, int *w, int *h)
+{
+    char path[1200];
+    u8 *data;
+    u32 *rgba;
+    long n = nr_read_file_under(dir, name, &data, 64u * 1024u * 1024u);
+    if (n < 0) { NR_WARN("assets", "texture %s cannot be read", name); return NULL; }   /* the name may use capitals */
+    rgba = nr_read_png(data, (size_t)n, w, h);
+    free(data);
+    nr_path_join(path, sizeof(path), dir, name);
+    if (!rgba) { NR_WARN("assets", "%s: PNG not supported (8-bit, not interlaced)", path); return NULL; }
+    if (*w > 1024 || *h > 1024) { free(rgba); NR_WARN("assets", "%s: larger than 1024x1024", path); return NULL; }
+    return rgba;
+}
+
+int nr_texrep_add(const char *dir, const char *name)
+{
+    int w = 0, h = 0, k;
+    u32 *px;
+    if (!enable()) return 0;
+    px = read_picture(dir, name, &w, &h);
+    k = px ? add_image(px, w, h) : -1;
+    return k > 0 ? k : 0;
+}
+
+int nr_texrep_add_pixels(const u32 *rgba, int w, int h)
+{
+    u32 *px;
+    int k;
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || !(px = (u32 *)malloc((size_t)w * (size_t)h * 4))) return 0;
+    memcpy(px, rgba, (size_t)w * (size_t)h * 4);
+    k = add_image(px, w, h);
+    return k > 0 ? k : 0;
+}
+
+static int place(key_entry *k)
+{
+    char name[48];
+    u32 *rgba;
+    int w = 0, h = 0;
+    if (k->any_clut) snprintf(name, sizeof(name), "%016llx.png", (unsigned long long)k->index);
+    else snprintf(name, sizeof(name), "%016llx_%016llx.png", (unsigned long long)k->index, (unsigned long long)k->clut);
+    rgba = read_picture(T.dirs[k->dir], name, &w, &h);
+    k->state = rgba ? add_image(rgba, w, h) : -1;
     return k->state;
 }
 

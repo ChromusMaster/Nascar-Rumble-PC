@@ -627,3 +627,45 @@ view record's right/up/forward, or a look-at fallback),
 `nr_worker_lock`/`nr_worker_unlock` guard the data shared with `fn`;
 `nr_worker_free` lets the queued work finish and stops the thread. Used by
 the audio output; the software renderer uses the pool (`nr_pool_*`).
+
+## render/scenefx.h — scene effects
+
+### `nr_fx *nr_fx_new(const nr_fx_ops *ops)`, `void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)`, `void nr_fx_execute(...)`, `int nr_fx_picture(nr_fx *fx, const nr_rdisplay *d, int *w, int *h)`
+
+A GPU renderer gives the operations of `nr_fx_ops` (programs, textures,
+full-screen passes, triangles) and calls `nr_fx_execute` instead of
+`nr_gpu_replay` while `nr_fx_active`; `nr_fx_picture` returns the texture to
+show, or -1 for the plain picture.
+
+### `bool nr_scene_parse(nr_scene_settings *s, const char *key, const char *value)`, `bool nr_scene_format(...)`, `void nr_scene_preset(nr_scene_settings *s, int preset)`
+
+Settings of `[scene]` by name, back to text, and the quality levels
+(`render/scene_settings.h`).
+
+## app/scene_track.h, app/scene_light.h, app/trackmesh.h
+
+`nr_scene_track_attach` classifies each perspective transform (camera,
+object, scale) while it is on; `nr_trackfiles_mesh` decodes the mesh of the
+track loaded last; `nr_scene_light_at` returns the baked light of a point, or
+-1 until its thread has traced it.
+
+## render/dynres.h, audio/ambience.h
+
+`nr_dynres_frame` decides the internal resolution from the time of the
+emulation and of the drawing; `nr_ambience_mix` adds rain and wind to the
+finished sound.
+
+## app/gamescene.h, app/scene_geom.h
+
+`nr_game_track_read`, `nr_game_model_read` and `nr_game_instance_get` decode
+the track, a model and the models being drawn from the emulated RAM (checked,
+read only). `nr_scene_geom_frame` fills `nr_rlist.x` (triangles for a depth
+buffer), marks the console's triangles they replace and lists the meshes for
+shadows, probe and rays.
+
+## render/tess.h, render/rtgeo.h, mods/models.h
+
+`nr_tess_run` splits a curved patch; `nr_rtgeo_add` puts a mesh in the
+textures for the rays and `nr_rtgeo_trace` walks them like the shader;
+`nr_user_model_parse` reads an OBJ, `nr_user_model_find` gives the one that
+replaces a model.

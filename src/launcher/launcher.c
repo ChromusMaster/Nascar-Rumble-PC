@@ -42,7 +42,7 @@
 #define LW 960
 #define LH 640
 
-enum { TAB_GENERAL, TAB_GRAPHICS, TAB_EFFECTS, TAB_AUDIO, TAB_CONTROLS, TAB_ADVANCED, TAB_COUNT };
+enum { TAB_GENERAL, TAB_GRAPHICS, TAB_EFFECTS, TAB_SCENE, TAB_AUDIO, TAB_CONTROLS, TAB_ADVANCED, TAB_COUNT };
 
 typedef struct {
     nr_options o;
@@ -69,6 +69,10 @@ typedef struct {
     /* other mods: mods/<category>/<name> (packs, cheats) */
     char mods[16][96];
     int nmods;
+    /* files for the scene effects: scene/ in the data folder */
+    char skies[16][260], luts[16][260];
+    int nskies, nluts;
+    int scene_page;
     /* controllers */
     nr_input_device dev[NR_MAX_INPUT_DEVICES];
     int ndev;
@@ -171,6 +175,16 @@ static bool settings_save(const settings *s)
     put(s, "video.upscale_mode", "%s", nr_upscale_mode_name(g->upscale_mode));
     put(s, "video.dlss_model", "%s", nr_dlss_model_name(g->dlss_model));
     put(s, "video.frame_gen", "%s", nr_frame_gen_name(g->frame_gen));
+    {
+        /* [scene]: every setting by its name */
+        int k;
+        for (k = 0; nr_scene_keys[k]; k++) {
+            char key[64], v[300];
+            snprintf(key, sizeof(key), "scene.%s", nr_scene_keys[k]);
+            if (nr_scene_format(&g->scene, nr_scene_keys[k], v, sizeof(v))) put(s, key, "%s", v);
+        }
+        put(s, "scene.preset", "%s", "");     /* the settings above say it all */
+    }
     {
         static const char *const sp[] = { "off", "speakers", "headphones" }, *const rt[] = { "off", "occlusion", "full" };
         const nr_audio_opts *au = &o->audio;
@@ -293,6 +307,29 @@ static void scan_mods(launcher *L)
         c.L = L; c.cat = ""; c.dir = m;
         nr_list_dir(m, mod_cat_cb, &c);
     }
+}
+
+typedef struct { launcher *L; const char *dir; } file_ctx;
+static void scene_file_cb(void *user, const char *name, bool is_dir)
+{
+    file_ctx *c = (file_ctx *)user;
+    size_t l = strlen(name);
+    char p[1300];
+    if (is_dir) return;
+    nr_path_join(p, sizeof(p), c->dir, name);
+    if (strlen(p) >= sizeof(c->L->skies[0])) return;
+    if (l > 4 && nr_strcasecmp(name + l - 4, ".hdr") == 0 && c->L->nskies < 16) nr_strlcpy(c->L->skies[c->L->nskies++], p, sizeof(c->L->skies[0]));
+    if (l > 5 && nr_strcasecmp(name + l - 5, ".cube") == 0 && c->L->nluts < 16) nr_strlcpy(c->L->luts[c->L->nluts++], p, sizeof(c->L->luts[0]));
+}
+
+static void scan_scene_files(launcher *L)
+{
+    char d[1100];
+    file_ctx c;
+    L->nskies = L->nluts = 0;
+    nr_path_join(d, sizeof(d), nr_data_dir(), "scene");
+    c.L = L; c.dir = d;
+    nr_list_dir(d, scene_file_cb, &c);
 }
 
 /* is rel in the comma separated list? */
@@ -533,7 +570,7 @@ static void tab_general(launcher *L)
 static void upscaler_rows(launcher *L);
 
 /* The launcher offers only what this build can run: options whose renderer
- * code is not written yet (MSAA, anisotropic filtering, temporal upscalers)
+ * code is not written yet (DLSS, FSR 2/3/4)
  * or whose library is not in this build (AMD FSR 1.0 / CAS, Steam Audio)
  * stay hidden and off. NRLAUNCHER_SHOW_PREPARED=1 shows them (development). */
 static bool show_prepared(void)
@@ -869,6 +906,143 @@ static void tab_effects(launcher *L)
         }
         lui_text(u, COL2 + 20, row_y(0) + 306, 13, LUI_DIM, T(S_PREVIEW));
     }
+}
+
+/* a slider from 0 to 100 % */
+static float unit_row(launcher *L, int col, int r, const char *lab, const char *help, float v)
+{
+    char t[16];
+    snprintf(t, sizeof(t), "%d%%", (int)(v * 100.0f + 0.5f));
+    label(L, col, r, lab);
+    lui_help(&L->u, help);
+    return lui_slider(&L->u, ctrl(L, col, r), v, 0, 1, 0.05f, t);
+}
+
+/* automatic (below 0) or an angle */
+static float angle_row(launcher *L, int col, int r, const char *lab, float v, float hi, float step)
+{
+    char t[32];
+    float w;
+    if (v < 0.0f) snprintf(t, sizeof(t), "auto"); else snprintf(t, sizeof(t), "%d\xC2\xB0", (int)(v + 0.5f));
+    label(L, col, r, lab);
+    lui_help(&L->u, T(S_H_SC_SUN));
+    w = lui_slider(&L->u, ctrl(L, col, r), v < 0.0f ? -step : v, -step, hi, step, t);
+    return w < 0.0f ? -1.0f : w;
+}
+
+/* off, or one of the files found */
+static void file_row(launcher *L, int col, int r, const char *lab, char files[16][260], int n, char *cur, size_t cap)
+{
+    const char *items[18];
+    int i, c = 0, k = 1;
+    items[0] = T(S_OFF);
+    for (i = 0; i < n; i++) { items[k] = nr_path_basename(files[i]); if (strcmp(files[i], cur) == 0) c = k; k++; }
+    if (cur[0] && !c) { c = k; items[k++] = nr_path_basename(cur); }     /* typed in nrengine.ini */
+    i = combo_row(L, col, r, lab, T(S_H_SC_FILES), items, k, c);
+    if (i == c) return;
+    nr_strlcpy(cur, i == 0 ? "" : files[i - 1], cap);
+}
+
+/* scene effects (src/render/scene_settings.h) */
+static void tab_scene(launcher *L)
+{
+    nr_scene_settings *s = &L->st.o.gfx.scene;
+    int c, p;
+    if (nr_strcasecmp(L->st.o.renderer, "software") == 0) {
+        lui_text_fit(&L->u, lui_px(&L->u, COL1), lui_px(&L->u, row_y(0) + 8), lui_px(&L->u, 15), LUI_DIM, T(S_SC_NEEDS_GPU), lui_px(&L->u, 890));
+        return;
+    }
+    if (L->scene_page == 1) {
+        const char *items[3];
+        char t[32];
+        bool rays = nr_strcasecmp(L->st.o.renderer, "d3d9") != 0;
+        s->depth_buffer = toggle_row(L, COL1, 0, T(S_SC_DEPTH), T(S_H_SC_DEPTH), s->depth_buffer);
+        items[0] = T(S_SC_ORIGINAL); items[1] = T(S_SC_SMOOTH); items[2] = T(S_SC_RELIEF);
+        s->models = combo_row(L, COL1, 1, T(S_SC_MODELS), T(S_H_SC_MODELS), items, NR_SC_MODELS_COUNT, s->models);
+        s->terrain = combo_row(L, COL1, 2, T(S_SC_TERRAIN), T(S_H_SC_TERRAIN), items, NR_SC_TERRAIN_COUNT, s->terrain);
+        if (s->draw_distance <= 0.0f) snprintf(t, sizeof(t), "auto");
+        else snprintf(t, sizeof(t), "%d m", (int)(s->draw_distance * 1500.0f + 0.5f));
+        label(L, COL1, 3, T(S_SC_DISTANCE));
+        lui_help(&L->u, T(S_H_SC_DISTANCE));
+        s->draw_distance = lui_slider(&L->u, ctrl(L, COL1, 3), s->draw_distance, 0, 1, 0.05f, t);
+        s->grass = unit_row(L, COL1, 4, T(S_SC_GRASS), T(S_H_SC_GRASS), s->grass);
+        items[0] = T(S_OFF); items[1] = T(S_SC_DC_MARKS); items[2] = T(S_SC_DC_FULL);
+        s->decals = combo_row(L, COL1, 5, T(S_SC_DECALS), T(S_H_SC_DECALS), items, NR_SC_DECALS_COUNT, s->decals);
+        s->probes = toggle_row(L, COL2, 0, T(S_SC_PROBES), T(S_H_SC_PROBES), s->probes);
+        if (rays) {
+            s->rt_reflections = toggle_row(L, COL2, 1, T(S_SC_RT_REFL), T(S_H_SC_RT), s->rt_reflections);
+            s->rt_shadows = toggle_row(L, COL2, 2, T(S_SC_RT_SHADOW), T(S_H_SC_RT), s->rt_shadows);
+            s->rt_light = toggle_row(L, COL2, 3, T(S_SC_RT_LIGHT), T(S_H_SC_RT), s->rt_light);
+            items[0] = T(S_SC_LOW); items[1] = T(S_SC_MEDIUM); items[2] = T(S_SC_HIGH);
+            s->rt_quality = combo_row(L, COL2, 4, T(S_SC_RT_QUALITY), T(S_H_SC_RT_QUALITY), items, NR_SC_RT_COUNT, s->rt_quality);
+        }
+        if (lui_button(&L->u, ctrl(L, COL1, 9), T(S_SC_BACK), false)) { L->scene_page = 0; L->u.focus = 0; }
+        if (lui_button(&L->u, ctrl(L, COL2, 9), T(S_SC_MORE), false)) { L->scene_page = 2; L->u.focus = 0; }
+        return;
+    }
+    if (L->scene_page == 2) {
+        s->ao_strength = unit_row(L, COL1, 0, T(S_SC_AO_STR), T(S_H_SC_STRENGTH), s->ao_strength);
+        s->shadow_strength = unit_row(L, COL1, 1, T(S_SC_SH_STR), T(S_H_SC_STRENGTH), s->shadow_strength);
+        s->sun_azimuth = angle_row(L, COL1, 2, T(S_SC_SUN_AZ), s->sun_azimuth, 355, 5);
+        s->sun_elevation = angle_row(L, COL1, 3, T(S_SC_SUN_EL), s->sun_elevation, 90, 5);
+        s->weather_sound = toggle_row(L, COL1, 4, T(S_SC_WX_SOUND), T(S_H_SC_WX_SOUND), s->weather_sound);
+        file_row(L, COL1, 5, T(S_SC_SKY), L->skies, L->nskies, s->sky, sizeof(s->sky));
+        file_row(L, COL1, 6, T(S_SC_LUT), L->luts, L->nluts, s->lut, sizeof(s->lut));
+        s->lut_strength = unit_row(L, COL1, 7, T(S_SC_LUT_STR), T(S_H_SC_FILES), s->lut_strength);
+        s->lens_dirt = unit_row(L, COL2, 0, T(S_SC_DIRT), T(S_H_SC_DIRT), s->lens_dirt);
+        s->chromatic = unit_row(L, COL2, 1, T(S_SC_CHROMA), T(S_H_SC_CHROMA), s->chromatic);
+        s->vignette = unit_row(L, COL2, 2, T(S_SC_VIGNETTE), T(S_H_SC_LENS), s->vignette);
+        s->grain = unit_row(L, COL2, 3, T(S_SC_GRAIN), T(S_H_SC_LENS), s->grain);
+        s->heat_haze = unit_row(L, COL2, 4, T(S_SC_HAZE), T(S_H_SC_HAZE), s->heat_haze);
+        s->camera_shake = unit_row(L, COL2, 5, T(S_SC_SHAKE), T(S_H_SC_SHAKE), s->camera_shake);
+        s->dynamic_resolution = toggle_row(L, COL2, 6, T(S_SC_DYNRES), T(S_H_SC_DYNRES), s->dynamic_resolution);
+        if (lui_button(&L->u, ctrl(L, COL2, 9), T(S_SC_BACK), false)) { L->scene_page = 0; L->u.focus = 0; }
+        return;
+    }
+    {
+        const char *items[NR_SC_PRESET_COUNT + 1];
+        items[0] = T(S_OFF); items[1] = T(S_SC_LOW); items[2] = T(S_SC_MEDIUM); items[3] = T(S_SC_HIGH); items[4] = T(S_SC_ULTRA); items[5] = T(S_SC_CUSTOM);
+        c = nr_scene_preset_of(s);
+        p = combo_row(L, COL1, 0, T(S_SC_PRESET), T(S_H_SC_PRESET), items, c < 0 ? NR_SC_PRESET_COUNT + 1 : NR_SC_PRESET_COUNT, c < 0 ? NR_SC_PRESET_COUNT : c);
+        if (p != c && p < NR_SC_PRESET_COUNT) nr_scene_preset(s, p);
+    }
+    {
+        const char *items[3];
+        items[0] = T(S_OFF); items[1] = T(S_SC_SSAO); items[2] = T(S_SC_SSGI);
+        s->ao = combo_row(L, COL1, 1, T(S_SC_AO), T(S_H_SC_AO), items, 3, s->ao);
+    }
+    {
+        const char *items[4];
+        items[0] = T(S_OFF); items[1] = T(S_SC_SH_HARD); items[2] = T(S_SC_SH_SOFT); items[3] = T(S_SC_SH_PCSS);
+        s->shadows = combo_row(L, COL1, 2, T(S_SC_SHADOWS), T(S_H_SC_SHADOWS), items, 4, s->shadows);
+    }
+    s->contact_shadows = toggle_row(L, COL1, 3, T(S_SC_CONTACT), T(S_H_SC_CONTACT), s->contact_shadows);
+    s->baked_light = toggle_row(L, COL1, 4, T(S_SC_BAKED), T(S_H_SC_BAKED), s->baked_light);
+    s->materials = toggle_row(L, COL1, 5, T(S_SC_MATERIALS), T(S_H_SC_MATERIALS), s->materials);
+    s->reflections = toggle_row(L, COL1, 6, T(S_SC_REFLECT), T(S_H_SC_REFLECT), s->reflections);
+    s->fog = unit_row(L, COL1, 7, T(S_SC_FOG), T(S_H_SC_FOG), s->fog);
+    s->light_shafts = toggle_row(L, COL1, 8, T(S_SC_SHAFTS), T(S_H_SC_SHAFTS), s->light_shafts);
+    s->god_rays = toggle_row(L, COL1, 9, T(S_SC_GODRAYS), T(S_H_SC_GODRAYS), s->god_rays);
+    {
+        const char *items[3];
+        items[0] = T(S_SC_CLEAR); items[1] = T(S_SC_RAIN); items[2] = T(S_SC_SNOW);
+        s->weather = combo_row(L, COL2, 0, T(S_SC_WEATHER), T(S_H_SC_WEATHER), items, 3, s->weather);
+    }
+    s->weather_amount = unit_row(L, COL2, 1, T(S_SC_WX_AMOUNT), T(S_H_SC_WEATHER), s->weather_amount);
+    s->clouds = unit_row(L, COL2, 2, T(S_SC_CLOUDS), T(S_H_SC_CLOUDS), s->clouds);
+    {
+        const char *items[4];
+        items[0] = T(S_OFF); items[1] = "SMAA"; items[2] = T(S_SC_TAA); items[3] = T(S_SC_TSR);
+        c = s->taa == NR_SC_TAA_TSR ? 3 : s->taa == NR_SC_TAA_ON ? 2 : s->smaa ? 1 : 0;
+        p = combo_row(L, COL2, 3, T(S_SC_EDGES), T(S_H_SC_EDGES), items, 4, c);
+        if (p != c) { s->smaa = p == 1; s->taa = p == 3 ? NR_SC_TAA_TSR : p == 2 ? NR_SC_TAA_ON : NR_SC_TAA_OFF; }
+    }
+    s->motion_blur = unit_row(L, COL2, 4, T(S_SC_MBLUR), T(S_H_SC_MBLUR), s->motion_blur);
+    s->depth_of_field = unit_row(L, COL2, 5, T(S_SC_DOF), T(S_H_SC_DOF), s->depth_of_field);
+    s->bloom = unit_row(L, COL2, 6, T(S_SC_BLOOM), T(S_H_SC_BLOOM), s->bloom);
+    s->lens_flare = unit_row(L, COL2, 7, T(S_SC_FLARE), T(S_H_SC_FLARE), s->lens_flare);
+    s->auto_exposure = toggle_row(L, COL2, 8, T(S_SC_EXPOSURE), T(S_H_SC_EXPOSURE), s->auto_exposure);
+    if (lui_button(&L->u, ctrl(L, COL2, 9), T(S_SC_MORE3D), false)) { L->scene_page = 1; L->u.focus = 0; }
 }
 
 /* 3D audio, ray tracing and output quality (src/app/audio_out.h) */
@@ -1276,7 +1450,7 @@ static void frame(launcher *L)
 {
     lui *u = &L->u;
     int i;
-    static const int tab_label[TAB_COUNT] = { S_TAB_GENERAL, S_TAB_GRAPHICS, S_TAB_EFFECTS, S_TAB_AUDIO, S_TAB_CONTROLS, S_TAB_ADVANCED };
+    static const int tab_label[TAB_COUNT] = { S_TAB_GENERAL, S_TAB_GRAPHICS, S_TAB_EFFECTS, S_TAB_SCENE, S_TAB_AUDIO, S_TAB_CONTROLS, S_TAB_ADVANCED };
     for (i = 0; i < u->s.w * u->s.h; i++) u->s.px[i] = LUI_BG;
     lui_begin(u, u->s.w, u->s.h);
     draw_banner(L);
@@ -1288,12 +1462,13 @@ static void frame(launcher *L)
     if (u->key == LK_PREV_TAB) { L->tab = (L->tab + TAB_COUNT - 1) % TAB_COUNT; u->focus = 0; u->key = LK_NONE; }
     if (u->key == LK_NEXT_TAB) { L->tab = (L->tab + 1) % TAB_COUNT; u->focus = 0; u->key = LK_NONE; }
     for (i = 0; i < TAB_COUNT; i++)
-        if (lui_tab(u, lui_r(u, 16 + i * 153, 96, 149, 36), T(tab_label[i]), L->tab == i) && L->tab != i) { L->tab = i; u->focus = 0; }
+        if (lui_tab(u, lui_r(u, 16 + i * 133, 96, 130, 36), T(tab_label[i]), L->tab == i) && L->tab != i) { L->tab = i; u->focus = 0; }
     lui_fill(u, lui_r(u, 16, 132, 928, 410), LUI_PANEL);
     switch (L->tab) {
     case TAB_GENERAL: tab_general(L); break;
     case TAB_GRAPHICS: tab_graphics(L); break;
     case TAB_EFFECTS: tab_effects(L); break;
+    case TAB_SCENE: tab_scene(L); break;
     case TAB_AUDIO: tab_audio(L); break;
     case TAB_CONTROLS: tab_controls(L); break;
     default: tab_advanced(L); break;
@@ -1457,6 +1632,7 @@ int main(int argc, char **argv)
     scan_discs(L);
     scan_languages(L);
     scan_mods(L);
+    scan_scene_files(L);
     scan_devices(L);
     update_disc_status(L);
 
@@ -1464,6 +1640,7 @@ int main(int argc, char **argv)
     {
         const char *t = getenv("NRLAUNCHER_TAB"), *lg = getenv("NRLAUNCHER_LANG");
         if (t) L->tab = atoi(t) % TAB_COUNT;
+        if (t && strchr(t, '+')) L->scene_page = strstr(t, "++") ? 2 : 1;      /* "3+", "3++": the other pages of the Scene tab */
         if (lg && l10n_find(lg) >= 0) {
             int i = l10n_find(lg);
             if (lt_set_script(l10n_get(i)->script)) l10n_set(i);

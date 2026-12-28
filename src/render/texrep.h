@@ -44,6 +44,13 @@ void nr_texrep_vram_draw(int x0, int y0, int x1, int y1);
  * source rectangle (c->rep_u0..) */
 void nr_texrep_resolve(const u16 *vram, nr_rcmd *c);
 
+/* a picture of a mod's model: its entry in the atlas, 0 = cannot be used */
+int nr_texrep_add(const char *dir, const char *name);
+
+/* the same for pixels made by the engine itself (R in the low byte; copied).
+ * Does not turn the replacement of the game's textures on */
+int nr_texrep_add_pixels(const u32 *rgba, int w, int h);
+
 /* renderers: number of pictures placed in the atlas so far and each one
  * (entry numbers start at 1, in placement order) */
 int nr_texrep_placed(void);

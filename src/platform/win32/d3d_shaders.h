@@ -16,7 +16,7 @@
 "cbuffer CB : register(b0) {\n" \
 "  float4 g_target;   /* target w, h, half-pixel offset, - */\n" \
 "  float4 g_vram;     /* vram w, h, sx, sy */\n" \
-"  float4 g_pass;     /* pass, true_color, dither, - */\n" \
+"  float4 g_pass;     /* pass, true_color, dither, anisotropic taps */\n" \
 "  float4 g_quad;     /* dst origin xy (hires px), src origin xy */\n" \
 "  float4 g_color;    /* fill colour */\n" \
 "  float4 g_psize;    /* present: src w, h, dst w, h */\n" \
@@ -38,7 +38,7 @@ NR_HLSL_COMMON_DECL
 "PSIn vs_main(VSIn i) {\n"
 "  PSIn o;\n"
 "  float w = i.fl.z > 0.0 ? i.fl.z : 1.0;\n"
-"  o.pos = float4((i.pos.x / g_target.x * 2.0 - 1.0) * w, (1.0 - i.pos.y / g_target.y * 2.0) * w, 0.0, w);\n"
+"  o.pos = float4((i.pos.x / g_target.x * 2.0 - 1.0) * w, (1.0 - i.pos.y / g_target.y * 2.0) * w, i.fl.w, w);\n"
 "  o.col = i.col; o.uv = i.uv; o.tp = i.tp; o.fl = i.fl; o.rc = i.rc; o.tw = i.tw;\n"
 "  return o;\n"
 "}\n"
@@ -87,16 +87,26 @@ NR_HLSL_COMMON_DECL
 "  c = float4(acc / max(ws, 1e-6), nearest.a < 0.99 ? 1.0 : 0.0);\n"
 "  return nearest.a > 0.002 && ws > 0.0;\n"
 "}\n"
+/* anisotropic filtering (g_pass.w = most taps): bilinear taps one texel apart
+ * along the longer axis of the pixel's footprint in the texture */
+"bool aniso(PSIn i, float2 dx, float2 dy, out float4 c) {\n"
+"  bool rep = (int)i.fl.x == 3; float lx = length(dx), ly = length(dy), sc = rep ? max(i.tw.z / i.rc.z, i.tw.w / i.rc.w) : 1.0;\n"
+"  float2 ax = lx > ly ? dx : dy; float n = clamp(ceil(max(lx, ly) * sc), 1.0, g_pass.w), ws = 0, stp = 0; float3 acc = 0; int k;\n"
+"  [loop] for (k = 0; k < (int)n; k++) { float4 s; float2 u = i.uv + ax * ((k + 0.5) / n - 0.5); bool ok;\n"
+"    if (rep) ok = repl(i, u, false, s); else ok = bilinear(i, u, false, s);\n"
+"    if (ok) { acc += s.rgb; ws += 1.0; stp += s.a > 0.5 ? 1.0 : 0.0; } }\n"
+"  c = float4(acc / max(ws, 1.0), stp > ws * 0.5 ? 1.0 : 0.0); return ws >= n * 0.5; }\n"
 "static const float k_dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };\n"
 "float4 ps_prim(PSIn i) : SV_Target {\n"
 "  uint fl = (uint)i.fl.y;\n"
 "  bool textured = (fl & 1u) != 0, raw = (fl & 2u) != 0, semi = (fl & 4u) != 0, dith = (fl & 8u) != 0;\n"
 "  bool sprite = (fl & 16u) != 0, filt = (fl & 32u) != 0, setm = (fl & 64u) != 0;\n"
 "  if ((fl & 128u) != 0 && t0.Load(int3((int2)floor(i.pos.xy), 0)).a > 0.5) discard;   /* mask bit check */\n"
-"  float3 c; float stp = 0;\n"
+"  float3 c; float stp = 0; float2 duvx = ddx(i.uv), duvy = ddy(i.uv);\n"
 "  if (textured) {\n"
 "    float4 t;\n"
-"    if ((int)i.fl.x == 3) { if (!repl(i, i.uv, sprite, t)) discard; }\n"
+"    if (filt && !sprite && g_pass.w > 1.5) { if (!aniso(i, duvx, duvy, t)) discard; }\n"
+"    else if ((int)i.fl.x == 3) { if (!repl(i, i.uv, sprite, t)) discard; }\n"
 "    else if (filt) { if (!bilinear(i, i.uv, sprite, t)) discard; }\n"
 "    else { if (!texel(i, clamp((int2)floor(i.uv + (sprite ? 0.0 : 0.5)), (int2)i.rc.xy, (int2)i.rc.zw), t)) discard; }\n"
 "    stp = t.a > 0.5 ? 1.0 : 0.0;\n"
@@ -208,6 +218,17 @@ NR_HLSL_COMMON_DECL
 "  return float4(fx_bl(r), 1.0); }\n"
 "float4 ps_overlay(PSIn i) : SV_Target { return t0.Load(int3((int2)floor(i.uv), 0)); }\n";
 
+/* scene buffer and shadow maps (render/scenefx.h): the vertex colour as it
+ * is, without the transparent and semi-transparent texels */
+static const char k_hlsl_scene[] =
+"float4 ps_scene(PSIn i) : SV_Target {\n"
+"  uint fl = (uint)i.fl.y;\n"
+"  if ((fl & 1u) != 0) { float4 t; bool sprite = (fl & 16u) != 0, ok;\n"
+"    if ((int)i.fl.x == 3) ok = repl(i, i.uv, sprite, t); else if ((fl & 32u) != 0) ok = bilinear(i, i.uv, sprite, t);\n"
+"    else ok = texel(i, clamp((int2)floor(i.uv + (sprite ? 0.0 : 0.5)), (int2)i.rc.xy, (int2)i.rc.zw), t);\n"
+"    if (!ok || ((fl & 4u) != 0 && t.a > 0.5)) discard; }\n"
+"  return i.col; }\n";
+
 /* MSAA: the multisampled VRAM target averaged into the read copy, one
  * console-VRAM region at a time (NR_MS = samples, defined before
  * k_hlsl_sm4 when the program is built). Bound at t2. */
@@ -249,7 +270,7 @@ static const char k_hlsl_sm3[] =
 "  VSOut o;\n"
 "  float2 p = i.pos - g_target.z;\n"
 "  float w = i.fl.z > 0.0 ? i.fl.z : 1.0;\n"
-"  o.pos = float4((p.x / g_target.x * 2.0 - 1.0) * w, (1.0 - p.y / g_target.y * 2.0) * w, 0.0, w);\n"
+"  o.pos = float4((p.x / g_target.x * 2.0 - 1.0) * w, (1.0 - p.y / g_target.y * 2.0) * w, i.fl.w, w);\n"
 "  o.col = i.col; o.uv = i.uv; o.tp = i.tp; o.fl = i.fl; o.rc = i.rc; o.tw = i.tw;\n"
 "  return o;\n"
 "}\n"
@@ -300,12 +321,20 @@ static const char k_hlsl_sm3[] =
 "  c = float4((s00.rgb * w.x + s10.rgb * w.y + s01.rgb * w.z + s11.rgb * w.w) / max(ws, 1e-6), nearest.a < 0.99 ? 1.0 : 0.0);\n"
 "  return nearest.a > 0.002 && ws > 0.0;\n"
 "}\n"
+"bool aniso(PSIn i, float2 dx, float2 dy, out float4 c) {\n"
+"  bool rep = i.fl.x > 2.5; float lx = length(dx), ly = length(dy), sc = rep ? max(i.tw.z / i.rc.z, i.tw.w / i.rc.w) : 1.0;\n"
+"  float2 ax = lx > ly ? dx : dy; float n = clamp(ceil(max(lx, ly) * sc), 1.0, g_pass.w), ws = 0, stp = 0; float3 acc = 0;\n"
+"  [loop] for (int k = 0; k < 16; k++) { if (k < n) { float4 s; float2 u = i.uv + ax * ((k + 0.5) / n - 0.5); bool ok;\n"
+"    if (rep) ok = repl(i, u, false, s); else ok = bilinear(i, u, false, s);\n"
+"    if (ok) { acc += s.rgb; ws += 1.0; stp += s.a > 0.5 ? 1.0 : 0.0; } } }\n"
+"  c = float4(acc / max(ws, 1.0), stp > ws * 0.5 ? 1.0 : 0.0); return ws >= n * 0.5; }\n"
 "float dither_at(float2 n) { float x = fmodp(n.x, 4.0), y = fmodp(n.y, 4.0);\n"
 "  float4 r0 = float4(-4, 0, -3, 1), r1 = float4(2, -2, 3, -1), r2 = float4(-3, 1, -4, 0), r3 = float4(3, -1, 2, -2);\n"
 "  float4 r = y < 0.5 ? r0 : y < 1.5 ? r1 : y < 2.5 ? r2 : r3;\n"
 "  return x < 0.5 ? r.x : x < 1.5 ? r.y : x < 2.5 ? r.z : r.w; }\n"
 "float flag(float f, float b) { return fmodp(floor(f / b), 2.0); }\n"
 "float4 ps_prim(PSIn i) : COLOR0 {\n"
+"  float2 duvx = ddx(i.uv), duvy = ddy(i.uv);\n"
 "  i.tp = floor(i.tp + 0.5); i.fl.xy = floor(i.fl.xy + 0.5); i.rc = floor(i.rc + 0.5); i.tw = floor(i.tw + 0.5);\n"
 "  float fl = i.fl.y;\n"
 "  bool textured = flag(fl, 1) > 0.5, raw = flag(fl, 2) > 0.5, semi = flag(fl, 4) > 0.5, dith = flag(fl, 8) > 0.5;\n"
@@ -314,7 +343,8 @@ static const char k_hlsl_sm3[] =
 "  float3 c; float stp = 0;\n"
 "  if (textured) {\n"
 "    float4 t; bool ok;\n"
-"    if (i.fl.x > 2.5) ok = repl(i, i.uv, sprite, t);\n"
+"    if (filt && !sprite && g_pass.w > 1.5) ok = aniso(i, duvx, duvy, t);\n"
+"    else if (i.fl.x > 2.5) ok = repl(i, i.uv, sprite, t);\n"
 "    else if (filt) ok = bilinear(i, i.uv, sprite, t); else ok = texel(i, clamp(floor(i.uv + (sprite ? 0.0 : 0.5)), i.rc.xy, i.rc.zw), t);\n"
 "    if (!ok) discard;\n"
 "    stp = t.a > 0.5 ? 1.0 : 0.0;\n"
@@ -419,6 +449,16 @@ static const char k_hlsl_sm3[] =
 "  off = max(off, sub); float2 r = c; if (horz) r.y += off * stp; else r.x += off * stp;\n"
 "  return float4(fx_bl(r), 1.0); }\n"
 "float4 ps_overlay(PSIn i) : COLOR0 { return tload(floor(i.uv)); }\n";
+
+static const char k_hlsl_sm3_scene[] =
+"float4 ps_scene(PSIn i) : COLOR0 {\n"
+"  i.tp = floor(i.tp + 0.5); i.fl.xy = floor(i.fl.xy + 0.5); i.rc = floor(i.rc + 0.5); i.tw = floor(i.tw + 0.5);\n"
+"  float fl = i.fl.y;\n"
+"  if (flag(fl, 1) > 0.5) { float4 t; bool sprite = flag(fl, 16) > 0.5, ok;\n"
+"    if (i.fl.x > 2.5) ok = repl(i, i.uv, sprite, t); else if (flag(fl, 32) > 0.5) ok = bilinear(i, i.uv, sprite, t);\n"
+"    else ok = texel(i, clamp(floor(i.uv + (sprite ? 0.0 : 0.5)), i.rc.xy, i.rc.zw), t);\n"
+"    if (!ok || (flag(fl, 4) > 0.5 && t.a > 0.5)) discard; }\n"
+"  return i.col; }\n";
 
 /* ------------------------------------------------------- AMD FidelityFX */
 /* CAS and FSR 1.0 (see src/render/ffx.h). The AMD headers are embedded at

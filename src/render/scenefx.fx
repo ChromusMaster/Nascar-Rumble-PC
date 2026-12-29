@@ -5,6 +5,10 @@
 // read with TEX (filtered, uv) or PNT (one texel; uv, size), V3(x) for a
 // vector of equal parts, no array indexed by a variable, entry point fx_main
 // that gets the pixel centre in the target.
+// For Vulkan the programs are compiled beforehand (scripts/gen_spirv.py), one
+// for every choice of options: each "#ifdef F_..." inside a function becomes
+// "if (F_...) {" there (scenefx.c, vk_source), so what it holds must also be
+// right as a block of its own: nothing declared in it is used after it.
 //
 // scripts/gen_scenefx.py turns this file into scenefx_src.h (run it after a
 // change). "//@ name" starts a program or a shared part.
@@ -126,6 +130,17 @@ void ask(float3 o, float3 d, float tmin, uint mask, bool any) {
   while (q.Proceed()) { int i = int(q.CandidateInstanceID() + q.CandidatePrimitiveIndex()); if (picture(i, uv_of(i, q.CandidateTriangleBarycentrics())).a > 0.5) q.CommitNonOpaqueTriangleHit(); }
   if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { int k = int(q.CommittedInstanceIndex());
     rt_t = q.CommittedRayT(); rt_i = int(q.CommittedInstanceID() + q.CommittedPrimitiveIndex()); rt_b = q.CommittedTriangleBarycentrics(); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }
+void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
+  rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }
+#elif defined(RQ)
+// the same with Vulkan's ray queries
+layout(set = 2, binding = 0) uniform accelerationStructureEXT AS;
+void ask(float3 o, float3 d, float tmin, uint mask, bool any) {
+  rayQueryEXT q; rayQueryInitializeEXT(q, AS, any ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT, mask, o, tmin, d, rt_t);
+  while (rayQueryProceedEXT(q)) { if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+    int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionPrimitiveIndexEXT(q, false); if (picture(i, uv_of(i, rayQueryGetIntersectionBarycentricsEXT(q, false))).a > 0.5) rayQueryConfirmIntersectionEXT(q); } }
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT) { int k = rayQueryGetIntersectionInstanceIdEXT(q, true);
+    rt_t = rayQueryGetIntersectionTEXT(q, true); rt_i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true); rt_b = rayQueryGetIntersectionBarycentricsEXT(q, true); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }
 void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
   rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }
 #else
@@ -341,9 +356,9 @@ float4 fx_main(float2 px) {
     if (near_k > 0.0) col *= 1.0 + (tri(w, wn, 12.0) + tri(w, wn, 45.0) - 1.0) * 0.30 * near_k * near_k;
   }
 #endif
-  float3 amb = V3(1.0);
+  float3 amb = V3(1.0); float4 a = V4(0.0);
 #ifdef F_AO
-  float4 a = TEX(T2, uv); amb *= lerp(1.0, a.a, PA.x);
+  a = TEX(T2, uv); amb *= lerp(1.0, a.a, PA.x);
 #endif
 #ifdef F_BAKED
   float bk = PNT(T4, uv, GSIZE).a; if (bk > 0.0) amb *= lerp(1.0, saturate(0.25 + (bk - 0.02) * 1.15), 0.75);
@@ -426,10 +441,9 @@ float4 fx_main(float2 px) {
     float2 uh = vuv(p + r * b), ed = min(uh - RECT.xy, RECT.zw - uh) / (RECT.zw - RECT.xy);
     ok = saturate(min(ed.x, ed.y) * 12.0) * saturate(1.5 - far_ / 24.0); hit = PNT(T0, uh, OUTS).rgb; }
   float3 wr = wdir(r); float vis = saturate(dot(r, UPV.xyz) * 1.5 + 0.55);
-#ifdef F_PROBE
-  float3 sky = K[37].w > 0.5 ? surroundings(wdir(p), wr, c > 2.5 ? 0.0 : 1.0) : env(wr, c > 2.5 ? 0.0 : 1.0) * vis; vis = 1.0;
-#else
   float3 sky = env(wr, c > 2.5 ? 0.0 : 1.0);
+#ifdef F_PROBE
+  sky = K[37].w > 0.5 ? surroundings(wdir(p), wr, c > 2.5 ? 0.0 : 1.0) : sky * vis; vis = 1.0;
 #endif
 #ifdef F_RT
   if (ok < 0.98) { trace(wdir(p + n * 0.02) + K[39].xyz, wr, c > 2.5 ? 0.05 : X0.y, X0.z, c > 2.5 ? 0.25 : 0.03, false);
@@ -733,6 +747,35 @@ float4 fx_main(float2 px) {
 
 //@ copy
 float4 fx_main(float2 px) { return float4(PNT(T0, px * OUTS.zw, OUTS).rgb, 1.0); }
+
+//@ hud
+// the HUD (T1: colour to add, share of the picture that stays) over the
+// enlarged picture (T0)
+float4 fx_main(float2 px) { float2 uv = px * OUTS.zw; float4 h = TEX(T1, uv); return float4(saturate(PNT(T0, uv, OUTS).rgb * h.a + h.rgb), 1.0); }
+
+//@ fill
+float4 fx_main(float2 px) { return X0; }
+
+//@ upc
+// for the temporal upscalers: one player's part of the picture, of its depth
+// (1 at X0.x metres, 0 far away) and of its motion (pixels, towards the frame
+// before, without the shift of this one)
+float2 part(float2 px) { return lerp(RECT.xy, RECT.zw, px * OUTS.zw); }
+float4 fx_main(float2 px) { return float4(max(PNT(T0, part(px), GSIZE).rgb, V3(0.0)), 1.0); }
+
+//@ upz
+float4 fx_main(float2 px) { float4 g = PNT(T1, lerp(RECT.xy, RECT.zw, px * OUTS.zw), GSIZE); float c = cls(g); return V4(g.x > 0.0 && c > 0.5 && c < 3.5 ? saturate(X0.x / g.x) : 0.0); }
+
+//@ upm
+float4 fx_main(float2 px) {
+  float2 uv = lerp(RECT.xy, RECT.zw, px * OUTS.zw), m = V2(0.0); float c = cls(PNT(T1, uv, GSIZE)); float4 pv = PNT(T3, uv, GSIZE);
+  if (c > 0.5 && c < 4.5 && pv.z > 0.0) m = (float2((pv.x / pv.z - K[36].y) / K[36].x, (pv.y / pv.z - K[36].w) / K[36].z) - uv + TIME.zw) * GSIZE.xy;
+  return float4(m, 0.0, 1.0);
+}
+
+//@ upo
+// the result of one player back into the whole picture
+float4 fx_main(float2 px) { return float4(TEX(T0, (px * OUTS.zw - RECT.xy) / (RECT.zw - RECT.xy)).rgb, 1.0); }
 
 //@ debug
 // NR_SCENE_DEBUG: 1 depth, 2 normal, 3 class, 4 shadow map, 5 occlusion, 6 motion, 7 baked light,

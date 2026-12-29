@@ -3,7 +3,22 @@
 #include <stdio.h>
 #include <string.h>
 
-static const char *g_pending_help;
+static struct { const char *title, *help, *choices; const int *part; } g_pending;
+
+/* explanation i of "one|two|three"; false when there is none */
+static bool choice(const char *all, int i, char *out, size_t n)
+{
+    const char *e;
+    size_t l;
+    while (all && i > 0) { all = strchr(all, '|'); if (all) all++; i--; }
+    if (!all || i < 0) return false;
+    e = strchr(all, '|');
+    l = e ? (size_t)(e - all) : strlen(all);
+    if (l >= n) l = n - 1;
+    memcpy(out, all, l);
+    out[l] = 0;
+    return l > 0;
+}
 
 int lui_px(const lui *u, int v) { return (int)(v * u->k + (v >= 0 ? 0.5f : -0.5f)); }
 
@@ -17,9 +32,7 @@ lui_rect lui_r(const lui *u, int x, int y, int w, int h)
 void lui_begin(lui *u, int w, int h)
 {
     u->next_id = 0;
-    u->help = NULL;
-    u->help_from_focus = false;
-    g_pending_help = NULL;
+    memset(&g_pending, 0, sizeof(g_pending));
     (void)w; (void)h;
     if (u->focus >= u->count_last && u->count_last > 0) u->focus = u->count_last - 1;
 }
@@ -78,7 +91,49 @@ bool lui_hover(const lui *u, lui_rect r)
     return u->popup_id < 0 && u->mx >= r.x && u->my >= r.y && u->mx < r.x + r.w && u->my < r.y + r.h;
 }
 
-void lui_help(lui *u, const char *help) { (void)u; g_pending_help = help; }
+void lui_help(lui *u, const char *title, const char *help, const char *choices, const int *part)
+{
+    (void)u;
+    g_pending.title = title;
+    g_pending.help = help;
+    g_pending.choices = choices;
+    g_pending.part = part;
+}
+
+/* the explanation of the next control goes to this one, with the names of its choices */
+static void tell(lui *u, int id, lui_rect r, bool focused, bool hot, const char *const *items, int n, int cur)
+{
+    char t[8];
+    int i;
+    bool mine = hot || (focused && u->focus_visible && u->tip_seen != u->frame);
+    if (u->audit) {
+        u->audited++;
+        if (!g_pending.help || !*g_pending.help) { u->unexplained++; fprintf(stderr, "no explanation: control %d (%s)\n", id, n > 0 && items[0] ? items[0] : g_pending.title ? g_pending.title : "?"); }
+        for (i = 0; i < n && !(g_pending.choices && !*g_pending.choices); i++)     /* "": names that need no explanation */
+            if (!choice(g_pending.choices, g_pending.part ? g_pending.part[i] : i, t, sizeof(t))) { u->unexplained++; fprintf(stderr, "no explanation: %s, choice %d (%s)\n", g_pending.title ? g_pending.title : "?", i, items[i]); }
+    }
+    if (mine && g_pending.help) {
+        u->tip_next = id;
+        u->tip_seen = u->frame;
+        u->tip_at = r;
+        u->tip_title = g_pending.title;
+        u->tip_help = g_pending.help;
+        u->tip_choices = g_pending.choices;
+        u->tip_current = -1;
+        for (i = 0; i < LUI_TIP_MAX; i++) u->tip_label[i][0] = 0;
+        for (i = 0; i < n; i++) {
+            int k = g_pending.part ? g_pending.part[i] : i;
+            if (k < 0 || k >= LUI_TIP_MAX) continue;
+            if (!u->tip_label[k][0] || i == cur) nr_strlcpy(u->tip_label[k], items[i] ? items[i] : "", LUI_POPUP_TEXT);
+            if (i == cur) u->tip_current = k;
+        }
+    }
+    if (u->popup_id == id) {
+        u->popup_choices = g_pending.choices;
+        for (i = 0; i < n && i < LUI_POPUP_MAX; i++) u->popup_part[i] = (u8)(g_pending.part ? g_pending.part[i] : i);
+    }
+    memset(&g_pending, 0, sizeof(g_pending));
+}
 
 /* registers a focusable control; returns its id */
 static int control(lui *u, lui_rect r, bool *focused, bool *hot)
@@ -87,11 +142,6 @@ static int control(lui *u, lui_rect r, bool *focused, bool *hot)
     *hot = lui_hover(u, r);
     if (*hot && u->mpressed) { u->focus = id; u->focus_visible = false; }
     *focused = u->focus == id && u->popup_id < 0;
-    if (g_pending_help) {
-        if (*hot) u->help = g_pending_help;
-        else if (*focused && !u->help) { u->help = g_pending_help; u->help_from_focus = true; }
-        g_pending_help = NULL;
-    }
     if (*focused && u->scroll_to_focus) u->scroll_to_focus = 0;
     return id;
 }
@@ -121,6 +171,7 @@ int lui_combo(lui *u, lui_rect r, const char *const *items, int n, int cur)
     int px = text_px(u), arrow;
     if (u->popup_result_id == id) { cur = u->popup_result; u->popup_result_id = -1; }
     if (cur < 0 || cur >= n) cur = 0;
+    tell(u, id, r, f, hot, items, n, cur);
     if (take_key(u, f, LK_LEFT) && cur > 0) cur--;
     if (take_key(u, f, LK_RIGHT) && cur + 1 < n) cur++;
     if ((hot && u->mreleased) || take_key(u, f, LK_ENTER)) {
@@ -129,6 +180,7 @@ int lui_combo(lui *u, lui_rect r, const char *const *items, int n, int cur)
         u->popup_n = n < LUI_POPUP_MAX ? n : LUI_POPUP_MAX;
         u->popup_sel = cur;
         u->popup_scroll = 0;
+        u->popup_choices = NULL;     /* known from the next frame on */
         u->mreleased = false;
     }
     if (u->popup_id == id) {     /* refresh the copies every frame while open */
@@ -156,8 +208,10 @@ int lui_combo(lui *u, lui_rect r, const char *const *items, int n, int cur)
 bool lui_toggle(lui *u, lui_rect r, bool v, const char *yes, const char *no)
 {
     bool f, hot;
-    int px = text_px(u), half = r.w / 2, i;
-    control(u, r, &f, &hot);
+    const char *names[2];
+    int px = text_px(u), half = r.w / 2, i, id = control(u, r, &f, &hot);
+    names[0] = yes; names[1] = no;
+    tell(u, id, r, f, hot, names, 2, v ? 0 : 1);
     if (take_key(u, f, LK_LEFT)) v = true;
     if (take_key(u, f, LK_RIGHT)) v = false;
     if (take_key(u, f, LK_ENTER)) v = !v;
@@ -190,6 +244,7 @@ float lui_slider(lui *u, lui_rect r, float v, float lo, float hi, float step, co
     int px = text_px(u), vw = lui_px(u, 64);
     lui_rect track;
     float t;
+    tell(u, id, r, f, hot, NULL, 0, -1);
     track.x = r.x + lui_px(u, 6); track.w = r.w - vw - lui_px(u, 16);
     track.h = lui_px(u, 6); track.y = r.y + (r.h - track.h) / 2;
     if (take_key(u, f, LK_LEFT)) v -= step;
@@ -227,7 +282,8 @@ bool lui_button(lui *u, lui_rect r, const char *text, bool primary)
 {
     bool f, hot, hit;
     int px = lui_px(u, primary ? 17 : 15), tw = lt_width(px, text);
-    control(u, r, &f, &hot);
+    int id = control(u, r, &f, &hot);
+    tell(u, id, r, f, hot, NULL, 0, -1);
     hit = (hot && u->mreleased) || take_key(u, f, LK_ENTER);
     lui_fill(u, r, primary ? (hot || f ? 0xFF30D8FFu : LUI_ACCENT) : (hot || f ? LUI_FIELD_HOT : LUI_FIELD));
     lui_frame(u, r, primary ? 0xFF0890C0u : 0xFF5A524Cu, 1);
@@ -240,7 +296,8 @@ bool lui_cell(lui *u, lui_rect r, const char *text, bool highlight)
 {
     bool f, hot, hit;
     int px = text_px(u);
-    control(u, r, &f, &hot);
+    int id = control(u, r, &f, &hot);
+    tell(u, id, r, f, hot, NULL, 0, -1);
     hit = (hot && u->mreleased) || take_key(u, f, LK_ENTER);
     lui_fill(u, r, highlight ? 0xFF205A20u : hot || f ? LUI_FIELD_HOT : LUI_FIELD);
     lui_text_fit(u, r.x + lui_px(u, 8), r.y + (r.h - lt_line_height(px)) / 2 + 1, px, LUI_TEXT, text, r.w - lui_px(u, 12));
@@ -271,6 +328,7 @@ static void popup(lui *u)
     if (vis < 1) vis = 1;
     box.x = a.x; box.w = a.w; box.h = vis * ih;
     box.y = (a.y + a.h + box.h <= u->s.h) ? a.y + a.h : a.y - box.h;
+    u->popup_box = box;
     /* keys */
     switch (u->key) {
     case LK_UP: if (u->popup_sel > 0) u->popup_sel--; break;
@@ -320,12 +378,115 @@ static void popup(lui *u)
     lui_frame(u, box, LUI_ACCENT, 1);
 }
 
+/* ------------------------------------------------------------ tooltip */
+
+/* the longest piece of t that fits in w pixels, broken at a space when there
+ * is one (otherwise between characters: Chinese, Japanese, Korean); returns
+ * how many bytes of t it took */
+static size_t line_of(int px, const char *t, int w, char *out, size_t cap)
+{
+    size_t i, cut = 0, n = strlen(t);
+    for (i = 1; i <= n && i < cap; i++) {
+        if (i < n && ((unsigned char)t[i] & 0xC0) == 0x80) continue;
+        memcpy(out, t, i);
+        out[i] = 0;
+        if (cut && lt_width(px, out) > w) break;
+        cut = i;
+    }
+    if (cut < n) for (i = cut; i > 0; i--) if (t[i] == ' ') { cut = i; break; }
+    memcpy(out, t, cut);
+    out[cut] = 0;
+    while (t[cut] == ' ') cut++;
+    return cut;
+}
+
+/* draws (or only measures, y < 0) a paragraph; `lead` begins its first line in another colour */
+static int paragraph(lui *u, int x, int y, int w, int px, u32 c, const char *lead, u32 lead_c, const char *t)
+{
+    char line[512];
+    int h = 0, lh = lt_line_height(px) + lui_px(u, 2), in = 0;
+    if (lead && *lead) {
+        char s[LUI_POPUP_TEXT + 8];
+        snprintf(s, sizeof(s), "%s: ", lead);
+        in = lt_width(px, s);
+        if (in > w / 2) {                   /* a long name has a line of its own */
+            if (y >= 0) lui_text_fit(u, x, y, px, lead_c, lead, w);
+            h += lh;
+            in = 0;
+        } else if (y >= 0) lt_draw(&u->s, x, y, px, lead_c, s);
+    }
+    while (*t) {
+        t += line_of(px, t, w - in, line, sizeof(line));
+        if (y >= 0) lt_draw(&u->s, x + in, y + h, px, c, line);
+        h += lh;
+        in = 0;
+    }
+    return h;
+}
+
+/* the text of the box; y < 0: only its height */
+static int tip_text(lui *u, int x, int y, int w, const char *title, const char *help, bool list)
+{
+    int px = lui_px(u, 13), h = 0, k;
+    char t[600];
+    if (title && *title) {
+        if (y >= 0) lui_text_fit(u, x, y, lui_px(u, 15), LUI_ACCENT, title, w);
+        h += lt_line_height(lui_px(u, 15)) + lui_px(u, 4);
+    }
+    if (help && *help) h += paragraph(u, x, y < 0 ? -1 : y + h, w, px, LUI_TEXT, NULL, 0, help);
+    for (k = 0; list && k < LUI_TIP_MAX; k++) {
+        if (!u->tip_label[k][0] || !choice(u->tip_choices, k, t, sizeof(t))) continue;
+        h += lui_px(u, 4);
+        h += paragraph(u, x, y < 0 ? -1 : y + h, w, px, k == u->tip_current ? LUI_TEXT : LUI_DIM, u->tip_label[k], k == u->tip_current ? LUI_ACCENT : 0xFFD8D8D8u, t);
+    }
+    return h;
+}
+
+/* a box next to `at` that never covers it */
+static void tip_box(lui *u, lui_rect at, const char *title, const char *help, bool list, bool beside)
+{
+    int pad = lui_px(u, 10), gap = lui_px(u, 6), w = lui_px(u, beside ? 300 : 460), h;
+    lui_rect b, sh;
+    if (w > u->s.w - 2 * gap) w = u->s.w - 2 * gap;
+    h = tip_text(u, 0, -1, w - 2 * pad, title, help, list) + 2 * pad;
+    b.w = w; b.h = h;
+    b.x = at.x;
+    b.y = at.y + at.h + gap;
+    if (!beside && b.y + h > u->s.h - gap) {
+        b.y = at.y - gap - h;
+        beside = b.y < gap;                 /* no room below nor above */
+    }
+    if (beside) {
+        b.y = at.y;
+        b.x = at.x + at.w + gap;
+        if (b.x + w > u->s.w - gap) b.x = at.x - gap - w;
+        if (b.y + h > u->s.h - gap) b.y = u->s.h - gap - h;
+    }
+    if (b.x + w > u->s.w - gap) b.x = u->s.w - gap - w;
+    if (b.x < gap) b.x = gap;
+    if (b.y < gap) b.y = gap;
+    sh = b; sh.x += 4; sh.y += 4;
+    lui_fill(u, sh, 0x80000000u);
+    lui_fill(u, b, 0xFF14110Fu);
+    lui_frame(u, b, LUI_ACCENT, 1);
+    tip_text(u, b.x + pad, b.y + pad, w - 2 * pad, title, help, list);
+}
+
 void lui_end(lui *u)
 {
+    if (u->tip_seen != u->frame) u->tip_next = -1;
+    if (u->tip_next != u->tip_id) { u->tip_id = u->tip_next; u->tip_since = u->now; }
     if (u->popup_id >= 0) {
         popup(u);
         u->key_used = true;
+        if (u->popup_id >= 0 && u->popup_sel >= 0 && u->popup_sel < u->popup_n) {
+            char t[600];
+            if (choice(u->popup_choices, u->popup_part[u->popup_sel], t, sizeof(t))) tip_box(u, u->popup_box, u->popup_text[u->popup_sel], t, false, true);
+        }
+    } else if (u->tip_id >= 0 && !u->mdown && u->now - u->tip_since >= LUI_TIP_MS) {
+        tip_box(u, u->tip_at, u->tip_title, u->tip_help, true, false);
     }
+    u->frame++;
     if (!u->key_used && u->next_id > 0) {
         if (u->key == LK_DOWN) { u->focus = u->focus < 0 ? 0 : (u->focus + 1) % u->next_id; u->focus_visible = true; }
         else if (u->key == LK_UP) { u->focus = u->focus <= 0 ? u->next_id - 1 : u->focus - 1; u->focus_visible = true; }

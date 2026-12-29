@@ -26,7 +26,7 @@ const char *nr_fsr1_backend_note(void)
 bool nr_fsr1_renderer_ok(const char *renderer)
 {
     if (!renderer) return false;
-    return nr_strcasecmp(renderer, "auto") == 0 || nr_strcasecmp(renderer, "opengl") == 0 ||
+    return nr_strcasecmp(renderer, "auto") == 0 || nr_strcasecmp(renderer, "opengl") == 0 || nr_strcasecmp(renderer, "vulkan") == 0 ||
            nr_strcasecmp(renderer, "d3d10") == 0 || nr_strcasecmp(renderer, "d3d11") == 0 || nr_strcasecmp(renderer, "d3d12") == 0;
 }
 

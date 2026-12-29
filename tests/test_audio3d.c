@@ -35,6 +35,39 @@ static void test_panning(void)
     CHECK(itd[0] == 0 && itd[1] == 0 && NEAR(al[0], al[1], 1e-4));
 }
 
+/* the half of a player in a split screen */
+static void test_halves(void)
+{
+    static const int ch[3] = { 2, 6, 8 };
+    float g[8], h[8], prev[8];
+    int c, side, k, az;
+    for (c = 0; c < 3; c++) {
+        for (side = -1; side <= 1; side += 2) {
+            float jump = 0;
+            nr_spatial_pan_half(ch[c], -180, side, prev);
+            for (az = -179; az <= 180; az++) {
+                float power = 0, left, right;
+                nr_spatial_pan_half(ch[c], (float)az, side, g);
+                for (k = 0; k < 8; k++) { power += g[k] * g[k]; jump = fmaxf(jump, fabsf(g[k] - prev[k])); }
+                CHECK(NEAR(power, 1, 1e-3));
+                left = g[0] * g[0] + (ch[c] > 2 ? g[4] * g[4] : 0) + (ch[c] == 8 ? g[6] * g[6] : 0);
+                right = g[1] * g[1] + (ch[c] > 2 ? g[5] * g[5] : 0) + (ch[c] == 8 ? g[7] * g[7] : 0);
+                CHECK(side < 0 ? left >= right - 1e-4f : right >= left - 1e-4f);
+                memcpy(prev, g, sizeof(g));
+            }
+            CHECK(jump < 0.03f);                                   /* nothing jumps from a degree to the next */
+        }
+        /* player 1's left is the edge of the room, their right its centre; player 2 mirrors it */
+        nr_spatial_pan_half(ch[c], -90, -1, g); CHECK(g[0] + g[4] + g[6] > 0.9f && NEAR(g[1] + g[5] + g[7], 0, 1e-3));
+        nr_spatial_pan_half(ch[c], 90, -1, g);  CHECK(NEAR(g[0], g[1], 1e-3) && NEAR(g[4], g[5], 1e-3) && NEAR(g[6], g[7], 1e-3));
+        nr_spatial_pan_half(ch[c], 40, -1, g);
+        nr_spatial_pan_half(ch[c], -40, 1, h);
+        CHECK(NEAR(g[0], h[1], 1e-3) && NEAR(g[1], h[0], 1e-3) && NEAR(g[4], h[5], 1e-3) && NEAR(g[6], h[7], 1e-3));
+    }
+    nr_spatial_pan_half(8, 0, -1, g);   CHECK(g[0] > 0.9f && NEAR(g[4], 0, 1e-6) && NEAR(g[6], 0, 1e-6));       /* ahead: the front pair */
+    nr_spatial_pan_half(8, 180, -1, g); CHECK(g[4] > 0.9f && NEAR(g[0], 0, 1e-6) && NEAR(g[6], 0, 1e-6));       /* behind: the back pair */
+}
+
 static void test_rays(void)
 {
     /* a 10 m box around the origin and a wall at x = 3 between y -1..1 */
@@ -142,7 +175,7 @@ static void run_chain(int mode, float x, double *rms_l, double *rms_r, int *lag)
 {
     nr_spatial_cfg cfg;
     nr_spatial *s;
-    nr_spatial_listener l;
+    nr_spatial_listener l[NR_SPATIAL_LISTENERS];
     nr_spatial_source src[24];
     static nr_spu_frame in[735];
     static s16 out[8192 * 2];
@@ -155,14 +188,14 @@ static void run_chain(int mode, float x, double *rms_l, double *rms_r, int *lag)
     s = nr_spatial_create(&cfg, NULL, 0);
     CHECK(s != NULL);
     if (!s) return;
-    memset(&l, 0, sizeof(l));
-    l.valid = true;
-    l.right[0] = 1; l.up[1] = 1; l.fwd[2] = 1;
+    memset(l, 0, sizeof(l));
+    l[0].valid = true;
+    l[0].right[0] = 1; l[0].up[1] = 1; l[0].fwd[2] = 1;
     memset(src, 0, sizeof(src));
     src[0].placed = true; src[0].pos[0] = x;
     srand(7);
     for (f = 0; f < 60; f++) {
-        nr_spatial_update(s, &l, src);
+        nr_spatial_update(s, l, src);
         for (i = 0; i < 735; i++) {
             memset(&in[i], 0, sizeof(in[i]));
             in[i].v[0] = (s16)((rand() % 16001) - 8000);
@@ -194,14 +227,80 @@ static void test_chain(void)
     CHECK(l > r * 20);                  /* hard left on speakers */
 }
 
+/* Split screen: one sound, played for each player. Player 1 at the origin
+ * looks ahead, player 2 20 m to the side looks the other way: the sound is to
+ * player 1's right and, behind a wall or not, to player 2's right too. */
+static void run_split(int mode, int channels, int only, bool wall, double rms[8])
+{
+    static const float wv[4][3] = { { 15, -9, -9 }, { 15, 9, -9 }, { 15, 9, 9 }, { 15, -9, 9 } };
+    static const u32 wt[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+    static nr_spu_frame in[735];
+    static s16 out[8192 * 8];
+    nr_spatial_cfg cfg;
+    nr_spatial *s;
+    nr_spatial_listener l[NR_SPATIAL_LISTENERS];
+    nr_spatial_source src[24];
+    u32 n, i, f, got = 0;
+    int k, nch;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.out_rate = 44100; cfg.out_channels = channels; cfg.mode = mode; cfg.raytrace = wall ? NR_RT_OCCLUSION : NR_RT_OFF; cfg.reverb_level = 1;
+    s = nr_spatial_create(&cfg, NULL, 0);
+    CHECK(s != NULL);
+    memset(rms, 0, sizeof(double) * 8);
+    if (!s) return;
+    nch = nr_spatial_config(s)->out_channels;
+    if (wall) nr_spatial_set_mesh(s, wv, 4, wt, 2, NULL);
+    memset(l, 0, sizeof(l));
+    l[0].valid = l[1].valid = true;
+    l[0].right[0] = 1; l[0].up[1] = 1; l[0].fwd[2] = 1;
+    l[1].pos[0] = 20; l[1].right[0] = -1; l[1].up[1] = 1; l[1].fwd[2] = -1;
+    memset(src, 0, sizeof(src));
+    for (k = 0; k < 2; k++) { src[k].placed = true; src[k].listener = (u8)k; src[k].pos[0] = 10; }
+    srand(7);
+    for (f = 0; f < 40; f++) {
+        nr_spatial_update(s, l, src);
+        memset(in, 0, sizeof(in));
+        for (i = 0; i < 735; i++) in[i].v[only] = (s16)((rand() % 16001) - 8000);
+        n = nr_spatial_process(s, in, 735, 0, out, 8192);
+        if (f < 10) continue;
+        for (i = 0; i < n; i++) for (k = 0; k < nch; k++) rms[k] += (double)out[i * (u32)nch + (u32)k] * out[i * (u32)nch + (u32)k];
+        got += n;
+    }
+    for (k = 0; k < 8; k++) rms[k] = sqrt(rms[k] / got);
+    nr_spatial_destroy(s);
+}
+
+static void test_split(void)
+{
+    double a[8], b[8];
+    run_split(NR_SPATIAL_SPEAKERS, 2, 0, false, a);
+    run_split(NR_SPATIAL_SPEAKERS, 2, 1, false, b);
+    CHECK(NEAR(a[0] / a[1], 1, 0.02));      /* at player 1's right: the centre of the room */
+    CHECK(b[1] > b[0] * 20);                /* at player 2's right: the right edge */
+    run_split(NR_SPATIAL_HEADPHONES, 2, 0, false, a);
+    run_split(NR_SPATIAL_HEADPHONES, 2, 1, false, b);
+    CHECK(NEAR(a[0] / a[1], 1, 0.05) && b[1] > b[0] * 1.4);
+    run_split(NR_SPATIAL_SPEAKERS, 8, 1, false, b);
+    CHECK(b[7] > 100 && b[6] < b[7] / 20 && b[0] < b[7] / 20 && b[4] < b[7] / 20);   /* the right side speaker */
+    /* the wall stands between the sound and player 2 only */
+    run_split(NR_SPATIAL_SPEAKERS, 2, 0, false, a);
+    run_split(NR_SPATIAL_SPEAKERS, 2, 0, true, b);
+    CHECK(NEAR(b[0] / a[0], 1, 0.1));
+    run_split(NR_SPATIAL_SPEAKERS, 2, 1, false, a);
+    run_split(NR_SPATIAL_SPEAKERS, 2, 1, true, b);
+    CHECK(b[1] < a[1] * 0.4);
+}
+
 int main(void)
 {
     test_panning();
+    test_halves();
     test_rays();
     test_materials();
     test_mesh();
     test_opts();
     test_chain();
+    test_split();
     printf("audio3d: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

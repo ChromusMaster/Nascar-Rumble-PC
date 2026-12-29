@@ -13,6 +13,7 @@ Only one runs at a time on the computer; a second one waits. It prints the
 peaks of one second at the end. See "Load limit" in memory.md."""
 import ctypes as C
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -27,6 +28,8 @@ def options(a):
         sys.exit(__doc__)
     if os.path.isfile(a[0]):    # not a folder of that name, such as cmake/
         a[0] = os.path.abspath(a[0])
+    else:                       # the one of PATH: Windows itself would find WSL's bash first
+        a[0] = shutil.which(a[0]) or a[0]
     return v['--cpu'], v['--gpu'], a
 
 

@@ -20,8 +20,9 @@
  *   CAS:     picture -> present (scaling, tone mapping and colour, no
  *            effects) -> CAS -> window, or -> CAS -> present (screen
  *            effects only, 1:1) -> window when an effect is on
- * The game's HUD is part of the picture (the console draws it into the same
- * frame), so it goes through the passes too. */
+ * The game's HUD over a 3D frame does not go through the passes: it is drawn
+ * into a layer of its own and put over the result (rlist.h, split). A frame
+ * without 3D goes through them whole. */
 #ifndef NR_FFX_H
 #define NR_FFX_H
 

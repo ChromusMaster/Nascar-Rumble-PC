@@ -55,6 +55,7 @@ typedef struct {
     tex9 vram, vread, internal, upload, picture, overlay;
     tex9 ffx_a;   /* output-size picture that CAS reads */
     tex9 ffx_b;   /* CAS's result when screen effects follow it */
+    tex9 *scaled; /* the picture nr_fx_mix reads */
     tex9 aa;      /* the picture after FXAA (internal size) */
     tex9 atlas;   /* texture replacements (render/texrep.h), sampler 1 */
     int atlas_n;
@@ -155,9 +156,19 @@ static void scissor(d9 *d, int x0, int y0, int x1, int y1)
 }
 
 /* blend: 0 = opaque, 1..4 = console mode 0..3, 5 = alpha, 6 = the largest value (shadow maps) */
+/* 0 none; 1..4 the console's; 5 by alpha; 6 maximum; 10..14 into the layer of
+ * the HUD (NR_FXD_LAYER): opaque and the console's, with alpha as what is left
+ * of the picture under it */
 static void blend(d9 *d, int b)
 {
     IDirect3DDevice9Ex *v = d->dev;
+    if (b >= 10) {
+        blend(d, b > 10 ? b - 10 : 2);
+        if (b == 10) IDirect3DDevice9Ex_SetRenderState(v, D3DRS_DESTBLEND, D3DBLEND_ZERO);
+        IDirect3DDevice9Ex_SetRenderState(v, D3DRS_SRCBLENDALPHA, D3DBLEND_ZERO);
+        IDirect3DDevice9Ex_SetRenderState(v, D3DRS_DESTBLENDALPHA, b == 10 ? D3DBLEND_ZERO : b == 11 ? D3DBLEND_BLENDFACTOR : D3DBLEND_ONE);
+        return;
+    }
     if (b == 0) { IDirect3DDevice9Ex_SetRenderState(v, D3DRS_ALPHABLENDENABLE, FALSE); return; }
     IDirect3DDevice9Ex_SetRenderState(v, D3DRS_ALPHABLENDENABLE, TRUE);
     IDirect3DDevice9Ex_SetRenderState(v, D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
@@ -446,12 +457,13 @@ static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const 
     IDirect3DDevice9Ex_SetPixelShaderConstantF(d->dev, 0, (const float *)k, NR_FX_CONSTS);
     fx_samplers(d, D3DTEXF_LINEAR, NR_FX_INPUTS);
     for (i = 0; i < NR_FX_INPUTS; i++) {
+        const tex9 *x = i >= nin ? NULL : in[i] == NR_FXT_SCALED ? d->scaled : &d->fxt[in[i]];
         /* positions (32 bit) are only read texel by texel */
-        if (i < nin && d->fxt[in[i]].fmt == NR_FXF_RGBA32F) {
+        if (x && x->fmt == NR_FXF_RGBA32F) {
             IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_MINFILTER, D3DTEXF_POINT);
             IDirect3DDevice9Ex_SetSamplerState(d->dev, (DWORD)i, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
         }
-        IDirect3DDevice9Ex_SetTexture(d->dev, (DWORD)i, i < nin ? (IDirect3DBaseTexture9 *)d->fxt[in[i]].tex : NULL);
+        IDirect3DDevice9Ex_SetTexture(d->dev, (DWORD)i, x ? (IDirect3DBaseTexture9 *)x->tex : NULL);
     }
     blend(d, 0);
     scissor(d, r[0], r[1], r[2], r[3]);
@@ -492,8 +504,8 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
         IDirect3DDevice9Ex_SetRenderState(d->dev, D3DRS_ZWRITEENABLE, z & NR_FXD_DEPTH ? TRUE : FALSE);
     }
     d->cbd.pass[0] = (float)pass;
-    bind(d, what == NR_FXD_PRIM ? d->ps_prim : d->ps_scene, &d->vread);
-    blend(d, what == NR_FXD_PRIM && pass ? 1 + (mode & 3) : what == NR_FXD_SHADOW ? 6 : 0);
+    bind(d, what == NR_FXD_PRIM || what == NR_FXD_LAYER ? d->ps_prim : d->ps_scene, &d->vread);
+    blend(d, what == NR_FXD_LAYER ? 10 + (pass ? 1 + (mode & 3) : 0) : what == NR_FXD_PRIM && pass ? 1 + (mode & 3) : what == NR_FXD_SHADOW ? 6 : 0);
     scissor(d, sc[0], sc[1], sc[2], sc[3]);
     draw(d, v, n);
     if (z) {
@@ -715,6 +727,14 @@ static void capture(nr_vbackend *b, d9 *d)
     IDirect3DSurface9_UnlockRect(d->capsurf);
 }
 
+/* tone mapping and colour adjustments of the settings, or none */
+static void grade_cb(d9 *d, bool on)
+{
+    d->cbd.pfx[3] = on ? (float)d->s.tonemap : 0.0f;
+    d->cbd.pgrade[0] = on ? d->s.brightness : 0.0f; d->cbd.pgrade[1] = on ? d->s.contrast : 1.0f;
+    d->cbd.pgrade[2] = on ? d->s.saturation : 1.0f; d->cbd.pgrade[3] = on ? d->s.gamma : 1.0f;
+}
+
 static void d9_present(nr_vbackend *b, const nr_vpresent *p)
 {
     d9 *d = (d9 *)b->impl;
@@ -752,16 +772,19 @@ static void d9_present(nr_vbackend *b, const nr_vpresent *p)
     }
     if (src) {
         nr_ffx_plan fx;
-        bool effects = d->s.post_fx != GFX_FX_OFF;
+        bool effects = d->s.post_fx != GFX_FX_OFF, hud;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, false, d->ps_cas != NULL, sw, sh, w, h);
-        if (fx.cas && (!t_make(d, &d->ffx_a, w, h, true) || (effects && !t_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        /* the HUD waits in a layer: everything before it is drawn off screen,
+         * and the colour and the effects come last, over both */
+        hud = p->use_hires && nr_fx_hud(d->fx, p->display, w, h);
+        if (fx.cas && (!t_make(d, &d->ffx_a, w, h, true) || ((effects || hud) && !t_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pfx[0] = (float)(p->native_h > 0 ? p->native_h : sh);
-        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength; d->cbd.pfx[3] = (float)d->s.tonemap;
-        d->cbd.pgrade[0] = d->s.brightness; d->cbd.pgrade[1] = d->s.contrast; d->cbd.pgrade[2] = d->s.saturation; d->cbd.pgrade[3] = d->s.gamma;
+        d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength;
+        grade_cb(d, !hud);
         d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF); d->cbd.pmisc[1] = (float)d->s.scaling;
-        if (fx.cas) {
+        if (fx.cas || (hud && t_make(d, &d->ffx_a, w, h, true))) {
             /* order (src/render/ffx.h): scaling, tone mapping and colour off
              * screen, then CAS, then the screen effects on its result */
             set_target(d, d->ffx_a.surf, w, h);
@@ -770,15 +793,24 @@ static void d9_present(nr_vbackend *b, const nr_vpresent *p)
             quad(d, d->ps_present, src, 0, 0, 0, w, h, 0, 0);
             d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.color[0] = d->s.cas_sharpness;
-            if (effects) {
+            if (!fx.cas) { src = &d->ffx_a; sw = w; sh = h; d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST; }
+            else if (effects || hud) {
                 set_target(d, d->ffx_b.surf, w, h);
                 quad(d, d->ps_cas, &d->ffx_a, 0, 0, 0, w, h, 0, 0);
                 src = &d->ffx_b; sw = w; sh = h;
-                d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[3] = 0.0f;
-                d->cbd.pgrade[0] = 0.0f; d->cbd.pgrade[1] = 1.0f; d->cbd.pgrade[2] = 1.0f; d->cbd.pgrade[3] = 1.0f;
+                d->cbd.pfx[1] = (float)d->s.post_fx;
+                grade_cb(d, false);
                 d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST;
                 fx.cas = false;
             }
+        }
+        if (hud) {
+            int id;
+            d->scaled = src;
+            id = nr_fx_mix(d->fx, p->display, w, h);
+            if (id >= 0) { src = &d->fxt[id]; sw = w; sh = h; d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST; }
+            d->cbd.pfx[1] = (float)d->s.post_fx;
+            grade_cb(d, true);
         }
         set_target(d, d->bb, d->bb_w, d->bb_h);
         IDirect3DDevice9Ex_Clear(d->dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0);

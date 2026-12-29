@@ -37,6 +37,7 @@ typedef struct {
     u32 val;     /* the register value it describes */
     float x, y;  /* packed vertex halves, or x = one coordinate */
     float w;     /* depth of the vertex it comes from (0 = none) */
+    u32 gen;     /* generation of that vertex (the older one of two) */
     u8 kind;
     u8 derived;  /* computed, not a copy of a projected vertex */
 } nr_pgxp_reg;
@@ -46,6 +47,7 @@ typedef struct {
 typedef struct {
     u32 addr;
     float v[2], w;
+    u32 gen;
     u16 raw[2];
     u8 have;
 } nr_pgxp_half;
@@ -72,8 +74,12 @@ typedef struct nr_pgxp_s {
     /* The cache also tells 3D from 2D for widescreen: `render` is set only
      * when the precise positions are drawn (video.pgxp). */
     bool render, widescreen;
+    bool split;            /* tell the lists where the HUD of a race begins (nr_rlist.split) */
     bool ws_on;            /* widescreen already set up (app) */
     bool ws_pillarbox;     /* the last choice (starts 2D: the game starts in menus) */
+    bool ws_menu;          /* the last 3D was a model in a menu */
+    u32 ws_plain3d;        /* 3D vblanks in a row without the menu around it */
+    float ws_opaque;       /* share of the screen with opaque 2D in the last vblank with 3D */
     u64 ws_last3d;         /* vblank of the last 3D drawing */
     u64 ws_frames_3d, ws_frames_2d, ws_hud, ws_billboards;
     u64 overlay;           /* triangles drawn after the 3D whose match was a coincidence */
@@ -185,13 +191,17 @@ static inline bool nr_pgxp_same_depth(float a, float b)
 
 /* A vertex stays until it is NR_PGXP_MAX_AGE flips old: the GPU often draws
  * a frame while the CPU already projects the next one, so the entries of the
- * previous frame must survive the new projections. */
-static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
+ * previous frame must survive the new projections. gen: c->now + 1 for a
+ * vertex projected now; one the CPU derives has the generation of the vertex
+ * it comes from, so that a value copied over and over ages like the original
+ * instead of staying for ever. */
+static inline void nr_pgxp_store_gen(nr_pgxp *c, u32 key, float x, float y, float w, u32 gen)
 {
-    u32 s = nr_pgxp_slot(key), i, gen = c->now + 1, victim = s;
-    u8 *reach = &c->reach[gen & 7];
+    u32 s = nr_pgxp_slot(key), i, victim = s;
+    u8 *reach = &c->reach[gen & 7], *pres = &c->pres[nr_pgxp_pres_slot(key)];
     bool seen = false;
-    c->pres[nr_pgxp_pres_slot(key)] = (u8)gen;
+    if (c->now + 1 - gen > NR_PGXP_MAX_AGE) return; /* its source has expired */
+    if ((u8)(c->now + 1 - *pres) > (u8)(c->now + 1 - gen)) *pres = (u8)gen;
     for (i = 0; i < NR_PGXP_PROBE; i++) {
         u32 at = (s + i) & (NR_PGXP_SIZE - 1);
         nr_pgxp_entry *e = &c->e[at];
@@ -216,6 +226,8 @@ static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)
     c->e[victim].x = x; c->e[victim].y = y; c->e[victim].w = w;
     nr_pgxp_place(c, victim, x, y, w);
 }
+
+static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w) { nr_pgxp_store_gen(c, key, x, y, w, c->now + 1); }
 
 /* Candidates for a key, from the most recent frame that projected it. */
 static inline unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP_CAND])

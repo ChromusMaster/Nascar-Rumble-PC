@@ -39,9 +39,12 @@ The file limit is 256 KiB; a value may contain at most 4,096 bytes. Unknown IDs,
 Strings added to the launcher after a translation was made (for example
 the Audio tab, `S_TAB_AUDIO` and `S_AUD_*`, and `S_H_MODS`, added on
 2026-12-22, the Scene tab, `S_TAB_SCENE` and `S_SC_*`, added on 2026-12-27,
-and its DXR row, `S_SC_RT_DXR`, on 2026-12-28, all with English and
-Brazilian Portuguese text) show in English in the other languages until a
+and its DXR row, `S_SC_RT_DXR`, on 2026-12-28, the limits and the explanations
+of every choice, `S_CPU_LIMIT`, `S_GPU_LIMIT`, `S_LIMIT_*` and `S_C_*`, the same
+day, all with English and Brazilian Portuguese text) show in English in the other languages until a
 catalog or the built-in table translates them.
+
+The `S_C_*` texts explain the choices of a list, one after another, separated by `|`: keep their number and their order (`S_C_VSYNC = what Yes does|what No does`).
 
 Fallback is external text for the selected locale, then its built-in text, then the corresponding external/built-in parent locale, then English. Catalog strings have process lifetime, so returning to menus does not invalidate pointers. A catalog cannot load a font or execute scripts. Glyph coverage still depends on the built-in/system font chain; UTF-8 validity does not guarantee glyph availability.
 

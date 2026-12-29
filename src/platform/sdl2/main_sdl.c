@@ -13,13 +13,16 @@
 #include "../../common/paths.h"
 #include "../../common/proc.h"
 #include "../../common/crash.h"
+#include "../../common/thread.h"
 #include "../../input/input.h"
 #include "../../ui/ui.h"
+#include "../gpuload.h"
 #include "../present.h"
 #include "../video.h"
 #include "../../render/upscale.h"
 #include "../../render/scenefx.h"
 #include "../../render/dynres.h"
+#include "../../render/gpulimit.h"
 #include "../../audio/ambience.h"
 #include "../sysinfo.h"
 
@@ -44,22 +47,25 @@ static void show_error(const char *msg)
 
 static void *window_handle(SDL_Window *w, const nr_vbackend *b)
 {
-    if (strcmp(b->name, "software") == 0 || b->needs_gl_window) return w;
+    if (strcmp(b->name, "software") == 0 || b->needs_gl_window || b->needs_vk_window) return w;
     return nr_sdl_native_window(w);
 }
 
-static SDL_Window *make_window(const nr_options *o, bool gl)
+static SDL_Window *make_window(const nr_options *o, int kind)
 {
     int scale = o->scale > 0 ? o->scale : 3;
     /* a 16:9 picture (widescreen) gets a 16:9 window: no black bars */
     int w = o->gfx.aspect == GFX_AR_16_9 ? (240 * scale * 16 + 8) / 9 : 320 * scale;
-    return nr_sdl_window("NASCAR Rumble - NR Engine", w, 240 * scale, gl, o->fullscreen);
+#ifdef NR_TEST_HOOKS
+    /* test hook: the whole program without anything on the screen */
+    if (getenv("NRENGINE_TEST_HIDDEN")) return nr_sdl_hidden_window(w, 240 * scale, kind);
+#endif
+    return nr_sdl_window("NASCAR Rumble - NR Engine", w, 240 * scale, kind, o->fullscreen);
 }
 
 /* Tries the chosen renderer, then the fallbacks. The window is recreated
- * when a backend needs an OpenGL window and the current one is not (or the
- * other way round). */
-static bool open_backend(SDL_Window **win, const nr_options *o, nr_vbackend *b, const nr_sysinfo *si)
+ * when a backend needs another kind (OpenGL, Vulkan) than the current one. */
+static bool open_backend(SDL_Window **win, const nr_options *o, nr_vbackend *b, const nr_sysinfo *si, bool measure)
 {
     const char *order[8];
     int n = 0, i;
@@ -68,7 +74,7 @@ static bool open_backend(SDL_Window **win, const nr_options *o, nr_vbackend *b, 
 #ifdef _WIN32
         order[n++] = "d3d11"; order[n++] = "opengl"; order[n++] = "d3d10"; order[n++] = "d3d9";
 #else
-        order[n++] = "opengl";
+        order[n++] = "opengl"; order[n++] = "vulkan";
 #endif
     } else if (nr_strcasecmp(o->renderer, "software") != 0) {
         order[n++] = o->renderer;
@@ -78,14 +84,16 @@ static bool open_backend(SDL_Window **win, const nr_options *o, nr_vbackend *b, 
     for (i = 0; i < n; i++) {
         char lname[16];
         size_t k;
-        bool is_gl;
+        int kind, now;
         for (k = 0; k + 1 < sizeof(lname) && order[i][k]; k++) lname[k] = (char)SDL_tolower(order[i][k]);
         lname[k] = 0;
         if (!nr_video_create(lname, b)) { NR_WARN("video", "renderer '%s' is not available on this platform", lname); continue; }
-        is_gl = b->needs_gl_window;
-        if (*win && ((SDL_GetWindowFlags(*win) & SDL_WINDOW_OPENGL) != 0) != is_gl) { SDL_DestroyWindow(*win); *win = NULL; }
+        kind = b->needs_gl_window ? NR_WINDOW_GL : b->needs_vk_window ? NR_WINDOW_VULKAN : NR_WINDOW_PLAIN;
+        b->measure = measure;
+        now = !*win ? kind : SDL_GetWindowFlags(*win) & SDL_WINDOW_OPENGL ? NR_WINDOW_GL : SDL_GetWindowFlags(*win) & SDL_WINDOW_VULKAN ? NR_WINDOW_VULKAN : NR_WINDOW_PLAIN;
+        if (now != kind) { SDL_DestroyWindow(*win); *win = NULL; }
         if (!*win) {
-            *win = make_window(o, is_gl);
+            *win = make_window(o, kind);
             if (!*win) { NR_WARN("video", "cannot create the window: %s", SDL_GetError()); continue; }
         }
         err[0] = 0;
@@ -198,15 +206,150 @@ static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui
     vb->present(vb, &pr);
 }
 
+/* ------------------------------------------------------------ limit of the graphics card */
+
+typedef struct {
+    nr_gpulimit g;
+    nr_gpuload *load;          /* the system's figures; NULL: the renderer's own */
+    bool measure;              /* the renderer has to measure */
+    double next;               /* time of the next reading */
+    nr_rdisplay seen;          /* what the last picture showed */
+    double flipped;            /* when the game last showed another buffer */
+    double base;               /* work of renderers that are gone */
+    double last;
+} limiter;
+
+/* test hook NRENGINE_TEST_SLOW=N: everything N times slower, so that the card
+ * has an Nth of the work while the limit sees the whole of it */
+static double test_slow(void)
+{
+#ifdef NR_TEST_HOOKS
+    static double v;
+    if (v <= 0.0) { const char *e = getenv("NRENGINE_TEST_SLOW"); v = e && atof(e) > 1.0 ? atof(e) : 1.0; }
+    return v;
+#else
+    return 1.0;
+#endif
+}
+
+static double seconds_now(void) { return (double)nr_time_ns() / 1e9 / test_slow(); }
+
+static void limiter_open(limiter *m, const nr_app *a)
+{
+    memset(m, 0, sizeof(*m));
+    if (!a->opt.gpu_limit) return;
+    m->load = nr_gpuload_open();
+#ifdef NR_TEST_HOOKS
+    if (getenv("NRENGINE_TEST_OWN_TIMERS")) { nr_gpuload_close(m->load); m->load = NULL; }
+#endif
+    m->measure = !m->load;
+}
+
+/* a renderer started, or its window has another size: g are the settings to
+ * come back to */
+static void limiter_start(limiter *m, const nr_app *a, const nr_gfx_settings *g, const nr_vbackend *vb)
+{
+    m->base = m->last;
+    m->next = 0.0;
+    nr_gpulimit_init(&m->g, a->opt.gpu_limit, g->internal_scale, g->antialias);
+    if (!a->opt.gpu_limit) return;
+    if (m->load || strcmp(vb->name, "opengl") == 0 || strcmp(vb->name, "vulkan") == 0) NR_INFO("video", "graphics card: at most %d%% of what it can do, measured by the %s", a->opt.gpu_limit, m->load ? "system" : "renderer");
+    else NR_WARN("video", "graphics card: this system does not tell how much it is used, so the limit of %d%% cannot be kept with this renderer (OpenGL can)", a->opt.gpu_limit);
+}
+
+/* true: other settings are needed from now on */
+static bool limiter_frame(limiter *m, const nr_vbackend *vb)
+{
+    double t = seconds_now();
+    if (m->g.limit <= 0.0 || t < m->next) return false;
+    m->next = t + 0.1;
+    m->last = m->load ? nr_gpuload_worked(m->load) : m->base + vb->gpu_worked;
+#ifdef NR_TEST_HOOKS
+    {   /* test hook: a card so many times slower, to see the limit at work with little work */
+        const char *e = getenv("NRENGINE_TEST_LOAD");
+        if (e) return nr_gpulimit_reading(&m->g, t, m->last * atof(e));
+    }
+#endif
+    return nr_gpulimit_reading(&m->g, t, m->last);
+}
+
+/* does this frame show anything that is not on the screen already? */
+static bool limiter_changed(limiter *m, const nr_app *a)
+{
+    const nr_rdisplay *d = a->rec ? &a->rec->display : NULL, *s = &m->seen;
+    double t = seconds_now();
+    if (!d || d->rgb24) return true;
+    if (d->disp_x != s->disp_x || d->disp_y != s->disp_y || d->width != s->width || d->height != s->height || d->enabled != s->enabled ||
+        d->rgb24 != s->rgb24 || d->pillarbox != s->pillarbox) {
+        m->seen = *d;
+        m->flipped = t;
+        return true;
+    }
+    /* a game that is not changing buffers draws into the one that is shown */
+    return a->rec->n > 0 && t - m->flipped > 0.25;
+}
+
+/* ------------------------------------------------------------ settings as the window needs them */
+
+/* With a temporal upscaler the internal resolution follows from the size of
+ * the window. */
+typedef struct {
+    nr_gfx_settings g;         /* what the renderer was given */
+    int w, h;                  /* the window they are for */
+    int seen_w, seen_h;        /* the window now... */
+    double since;              /* ...and since when */
+} shown;
+
+/* gives the renderer the settings for the window it has. Without an upscaler
+ * it has them since it started */
+static void shown_apply(shown *s, nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui)
+{
+    int limit = nr_gfx_get_memory_scale_limit();
+    SDL_GetWindowSize(win, &s->w, &s->h);
+    s->seen_w = s->w; s->seen_h = s->h;
+    s->g = a->opt.gfx;
+    ui->upscaler[0] = 0;
+    if (s->g.upscaler == GFX_UPSCALER_OFF) return;
+    nr_upscale_plan(&s->g, s->w, s->h, limit > 0 ? limit : 8);
+    if ((strcmp(vb->name, "d3d12") == 0 || strcmp(vb->name, "vulkan") == 0) && vb->configure(vb, &s->g) && !vb->upscaler_failed) {
+        const int in = s->g.internal_scale, out_w = (int)(320.0f * s->g.upscale_out + 0.5f), out_h = (int)(240.0f * s->g.upscale_out + 0.5f);
+        NR_INFO("video", "%s (%s): %dx%d to %dx%d for a window of %dx%d", vb->upscaler, nr_upscale_mode_name(s->g.upscale_mode), 320 * in, 240 * in, out_w, out_h, s->w, s->h);
+        snprintf(ui->upscaler, sizeof(ui->upscaler), "%s: %dx%d to %dx%d", vb->upscaler, 320 * in, 240 * in, out_w, out_h);
+        return;
+    }
+    /* as if it had never been chosen */
+    NR_WARN("video", "%s not used%s%s", nr_upscaler_label(a->opt.gfx.upscaler), vb->upscaler_failed ? ": " : "", vb->upscaler_failed ? vb->upscaler : "");
+    nr_ui_message(ui, nr_sdl_ticks() + 5000u, "%s off%s%s", nr_upscaler_label(a->opt.gfx.upscaler), vb->upscaler_failed ? ": " : "", vb->upscaler_failed ? vb->upscaler : "");
+    a->opt.gfx.upscaler = GFX_UPSCALER_OFF;
+    nr_app_set_gfx(a, &a->opt.gfx);
+    s->g = a->opt.gfx;
+    vb->configure(vb, &s->g);
+}
+
+/* once per frame: true when they have to be applied again: another size of the
+ * window, kept for a moment, or an upscaler that stopped working */
+static bool shown_changed(shown *s, const nr_vbackend *vb, SDL_Window *win)
+{
+    int w, h;
+    double t = seconds_now();
+    if (s->g.upscaler == GFX_UPSCALER_OFF) return false;
+    if (vb->upscaler_failed) return true;
+    SDL_GetWindowSize(win, &w, &h);
+    if (w != s->seen_w || h != s->seen_h) { s->seen_w = w; s->seen_h = h; s->since = t; }
+    return w > 0 && h > 0 && (w != s->w || h != s->h) && t - s->since > 0.3;
+}
+
 /* The GPU device was lost (driver update or crash, GPU reset): start the
  * renderer again (or the next one that works). */
-static bool recover_backend(nr_app *a, nr_vbackend *vb, SDL_Window **win, const nr_sysinfo *si, bool *hires_synced)
+static bool recover_backend(nr_app *a, nr_vbackend *vb, SDL_Window **win, const nr_sysinfo *si, bool *hires_synced, limiter *lim, shown *sh, nr_ui *ui)
 {
     NR_ERR("video", "the %s device was lost; restarting the renderer", vb->name);
     vb->shutdown(vb);
-    if (!open_backend(win, &a->opt, vb, si)) return false;
+    if (!open_backend(win, &a->opt, vb, si, lim->measure)) return false;
     a->gpu_backend = vb->gpu_hires;
     nr_app_set_gfx(a, &a->opt.gfx);
+    shown_apply(sh, a, vb, *win, ui);
+    limiter_start(lim, a, &sh->g, vb);
     *hires_synced = false;
     return true;
 }
@@ -230,8 +373,10 @@ int main(int argc, char **argv)
     u32 presents = 0;
     double frame_ticks;
     nr_dynres dr;
+    limiter lim;
+    shown sh;
     nr_ambience amb;
-    int rc = 0, shot = 0;
+    int rc = 0, shot = 0, cpus, cpus_all;
     char shot_dir[1100];
 
     nr_utf8_args(&argc, &argv);
@@ -279,6 +424,9 @@ int main(int argc, char **argv)
     nr_config_free(cfg);
     pt.port2 = a.opt.pad2;
 
+    /* before any thread starts: all of them keep to it */
+    cpus = cpus_all = nr_cpu_count();
+    if (a.opt.cpu_limit) cpus = nr_cpu_share(a.opt.cpu_limit, false);
     if (!nr_app_start(&a)) {
         show_error("The game could not be started. The reason is written in nrengine.log; "
                    "open the launcher to choose another disc image or other settings.");
@@ -294,6 +442,7 @@ int main(int argc, char **argv)
         nr_sysinfo_query(&si);
         nr_sysinfo_describe(&si, hw, sizeof(hw));
         NR_INFO("system", "%s", hw);
+        if (a.opt.cpu_limit) NR_INFO("system", "processor: at most %d%%, %d of %d logical processors", a.opt.cpu_limit, cpus, cpus_all);
         nr_gpu_detect(si.gpu_vendor_id, si.gpu_name, &gc);
         if (gc.rtx_series) NR_INFO("system", "GPU class: NVIDIA RTX %d (%s)", gc.rtx_series, gc.rtx_arch);
         if (gc.rdna) NR_INFO("system", "GPU class: AMD RDNA %d", gc.rdna);
@@ -302,7 +451,8 @@ int main(int argc, char **argv)
             NR_WARN("video", "upscaler setting not used: %s", why);
         nr_video_fit_settings(&a.opt.gfx, a.opt.renderer);
     }
-    vb_ok = open_backend(&win, &a.opt, &vb, &si);
+    limiter_open(&lim, &a);
+    vb_ok = open_backend(&win, &a.opt, &vb, &si, lim.measure);
     if (!vb_ok) {
         show_error("No renderer could be started (see nrengine.log).");
         if (win) SDL_DestroyWindow(win);
@@ -315,6 +465,9 @@ int main(int argc, char **argv)
     ports_open(&pt);
 
     nr_ui_init(&ui);
+    memset(&sh, 0, sizeof(sh));
+    shown_apply(&sh, &a, &vb, win, &ui);
+    limiter_start(&lim, &a, &sh.g, &vb);
     ui.show_fps = a.opt.show_fps;
     nr_path_join(shot_dir, sizeof(shot_dir), nr_data_dir(), "screenshots");
 
@@ -339,7 +492,7 @@ int main(int argc, char **argv)
     }
     nr_audio_sync_init(&as, 2205);    /* ~50 ms of queued audio */
     nr_ambience_init(&amb, aout_rate);
-    nr_dynres_init(&dr, a.opt.gfx.internal_scale);
+    nr_dynres_init(&dr, sh.g.internal_scale);
     abuf = (s16 *)SDL_malloc(44100 * 4);
     rbuf = (s16 *)SDL_malloc(44100 * 4 + 64);
     if (!abuf || !rbuf) {
@@ -356,7 +509,7 @@ int main(int argc, char **argv)
     }
 
     perf_freq = SDL_GetPerformanceFrequency();
-    frame_ticks = (double)perf_freq / NTSC_FPS;
+    frame_ticks = (double)perf_freq / NTSC_FPS * test_slow();
     next_tick = SDL_GetPerformanceCounter();
     pace_origin = next_tick;
     pace_frames = 0;
@@ -452,7 +605,7 @@ int main(int argc, char **argv)
         if (paused) {
             /* simulation stopped: keep showing the last frame under the dialog */
             present_frame(&a, &vb, win, &ui, now, false);
-            if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced)) {
+            if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced, &lim, &sh, &ui)) {
                 vb_ok = false;
                 show_error("The graphics device was lost and no renderer could be started again (see nrengine.log).");
                 break;
@@ -468,6 +621,13 @@ int main(int argc, char **argv)
                 nr_pad_update(pt.pad[i]);
                 a.pad_pressed[i] = nr_port_read(&pt.cfg[i], pt.pad[i], ks);
             }
+        }
+
+        if (shown_changed(&sh, &vb, win)) {
+            shown_apply(&sh, &a, &vb, win, &ui);
+            limiter_start(&lim, &a, &sh.g, &vb);
+            nr_dynres_init(&dr, sh.g.internal_scale);
+            hires_synced = false;
         }
 
         t_emu = SDL_GetPerformanceCounter();
@@ -503,6 +663,7 @@ int main(int argc, char **argv)
         /* video (optionally capped at 20/30 presentations per second) */
         {
             bool show = a.opt.fps_mode == 20 ? (a.frame % 3) == 0 : a.opt.fps_mode == 30 ? (a.frame % 2) == 0 : true;
+            if (show && lim.g.limit > 0.0) show = nr_gpulimit_show(&lim.g, seconds_now(), limiter_changed(&lim, &a));
             if (show) {
                 for (i = 0; i < a.opt.n_screenshot_at; i++) if ((u64)a.opt.screenshot_at[i] == a.frame) vb.capture_next = true;
                 vb.cap_w = 0;
@@ -511,7 +672,7 @@ int main(int argc, char **argv)
                     present_frame(&a, &vb, win, &ui, now, true);
                     t_draw += SDL_GetPerformanceCounter() - t0;
                 }
-                if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced)) {
+                if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced, &lim, &sh, &ui)) {
                     vb_ok = false;
                     show_error("The graphics device was lost and no renderer could be started again (see nrengine.log).");
                     running = false;
@@ -537,6 +698,9 @@ int main(int argc, char **argv)
                 flips0 = a.p->gpu.flips;
                 presents = 0;
                 fps_t0 = t;
+                ui.gpu_limit = a.opt.gpu_limit;
+                ui.gpu_use = (float)(lim.g.share * 100.0);
+                if (lim.g.limit > 0.0) NR_DBG("video", "graphics card at %.1f%% (limit %d%%), %.0f pictures a second", lim.g.share * 100.0, a.opt.gpu_limit, (double)ui.vps);
             }
         }
 
@@ -547,21 +711,32 @@ int main(int argc, char **argv)
         next_tick = pace_origin + (u64)((double)pace_frames * frame_ticks);
         {
             u64 t = SDL_GetPerformanceCounter();
-            if (a.opt.gfx.scene.dynamic_resolution && vb.gpu_hires && a.rec) {
-                int was = dr.now, now_s = nr_dynres_frame(&dr, t > next_tick + perf_freq / 500, (double)t_emu * 1e3 / (double)perf_freq,
-                                                             (double)t_draw * 1e3 / (double)perf_freq, a.opt.gfx.vsync);
-                if (now_s != was) {
-                    nr_gfx_settings g = a.opt.gfx;
-                    g.internal_scale = now_s;
+            if (vb.gpu_hires && a.rec) {
+                /* both may ask for a smaller picture; the smaller one is drawn */
+                int was = dr.now, at = lim.g.at, now_s = was;
+                bool limited = limiter_frame(&lim, &vb);
+                if (a.opt.gfx.scene.dynamic_resolution)
+                    now_s = nr_dynres_frame(&dr, t > next_tick + perf_freq / 500, (double)t_emu * 1e3 / (double)perf_freq,
+                                            (double)t_draw * 1e3 / (double)perf_freq, a.opt.gfx.vsync);
+                if (now_s != was || limited) {
+                    nr_gfx_settings g = sh.g;
+                    int s = now_s;
+                    if (lim.g.limit > 0.0) {
+                        if (lim.g.step[lim.g.at].internal < s) s = lim.g.step[lim.g.at].internal;
+                        g.antialias = lim.g.step[lim.g.at].aa;
+                    }
+                    if (g.upscaler != GFX_UPSCALER_OFF) nr_upscale_lower(&g, s);
+                    else g.internal_scale = s;
                     if (vb.configure(&vb, &g)) {
                         hires_synced = false;      /* the picture is drawn again from the console's */
                         pace_origin = SDL_GetPerformanceCounter();   /* the delay so far is not the new resolution's */
                         pace_frames = 0;
                         next_tick = pace_origin;
-                        NR_INFO("video", "dynamic resolution: %dx (emulation %.1f ms, drawing %.1f ms per frame)", now_s, dr.emu_avg, dr.draw_avg);
-                    } else dr.now = was;
+                        if (limited) NR_INFO("video", "graphics card limit of %d%%: %dx, supersampling %dx (it was at %.0f%%)", a.opt.gpu_limit, g.internal_scale, g.antialias, lim.g.share * 100.0);
+                        else NR_INFO("video", "dynamic resolution: %dx (emulation %.1f ms, drawing %.1f ms per frame)", now_s, dr.emu_avg, dr.draw_avg);
+                    } else { dr.now = was; lim.g.at = at; }
                 }
-            }
+            } else limiter_frame(&lim, &vb);
             if (t < next_tick) {
                 u64 ms = (next_tick - t) * 1000 / perf_freq;
                 if (ms > 1) SDL_Delay((Uint32)(ms - 1));
@@ -584,6 +759,10 @@ int main(int argc, char **argv)
     if (a.p && a.p->halted) rc = 3;
     if (a.opt.gfx.scene.dynamic_resolution)
         NR_INFO("video", "dynamic resolution: %dx of %dx at the end (emulation %.1f ms, drawing %.1f ms per frame)", dr.now, dr.max, dr.emu_avg, dr.draw_avg);
+    if (lim.g.limit > 0.0)
+        NR_INFO("video", "graphics card limit of %d%%: %dx, supersampling %dx, one of %d new pictures shown at the end; last second at %.0f%%", a.opt.gpu_limit,
+                lim.g.step[lim.g.at].internal, lim.g.step[lim.g.at].aa, lim.g.every, lim.g.share * 100.0);
+    nr_gpuload_close(lim.load);
     if (audio && !a.aout) NR_INFO("audio", "audio sync: %llu emulated samples, %llu sent, %llu dropped, final ratio %.4f",
                        (unsigned long long)as.consumed, (unsigned long long)as.produced, (unsigned long long)as.dropped, as.ratio);
     SDL_free(abuf);

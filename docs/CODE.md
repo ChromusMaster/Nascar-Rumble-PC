@@ -107,6 +107,11 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 - Purpose: advance the generation and count how the finished frame was
   shown (widescreen). Called by the GPU on every display flip.
 
+### `void nr_pgxp_store_gen(nr_pgxp *c, u32 key, float x, float y, float w, u32 gen)`
+
+- Purpose: `nr_pgxp_store` with a generation: the CPU tracking stores a
+  derived vertex with the one of its source, so both expire together.
+
 ### `void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w)`
 
 - Purpose: records the unrounded projection of a GTE RTPS/RTPT result, or a
@@ -157,7 +162,8 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 - `pgxp_sort_frame` (at every vblank with a recorder): commands after the
   last fully projected polygon are drawn at the game's integer positions;
   in widescreen, decides 3D or 4:3 for the frame
-  (`nr_rdisplay.pillarbox`), narrows the HUD around the screen centre and
+  (`nr_rdisplay.pillarbox`; `ws_menu`: 3D inside an opaque 2D picture),
+  narrows the HUD around the screen centre and
   billboards (`RF_BILLBOARD`) around their own centre, and sets the GTE
   narrowing (`gte.ws_num`/`ws_den`) for the next frame.
 - `nr_video_frame_rect` (`src/platform/video.c`): every presenter uses it to
@@ -305,21 +311,29 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 ### `void nr_gpu_detect(u32 vendor_id, const char *gpu_name, nr_gpu_caps *out)`
 
 - Purpose: NVIDIA RTX series (20/30/40/50, with GeForce, TITAN, Quadro RTX,
-  RTX A, Ada Generation and RTX PRO Blackwell names) and AMD RDNA 4 (Radeon
-  RX 9000, Radeon AI PRO R9000) from the PCI vendor and the adapter name.
+  RTX A, Ada Generation and RTX PRO Blackwell names) and AMD RDNA 2, 3 and 4
+  (Radeon RX 6000 to 9000, Radeon AI PRO R9000, Ryzen with that graphics) from
+  the PCI vendor and the adapter name.
 - Tests: `test_upscale` in `tests/test_regressions.c`.
 
-## render/upscale.h — temporal upscalers and frame generation (preparation)
+## render/upscale.h — temporal upscalers: the rules
 
 ### `bool nr_upscaler_gpu_ok(...)`, `bool nr_upscaler_renderer_ok(...)`, `bool nr_upscale_mode_ok(...)`, `nr_gfx_frame_gen nr_frame_gen_max(...)`
 
-- Purpose: the rules of the table in GRAPHICS.md (DLSS: RTX, Direct3D 11/12;
-  FSR 2/3: any GPU, Direct3D 12; FSR 4: RDNA 4, Direct3D 12; no Native AA for
-  FSR 2; frame generation only with Direct3D 12).
+- Purpose: the rules of the table in GRAPHICS.md (Direct3D 12 or Vulkan; DLSS: RTX;
+  FSR 2/3: any GPU; FSR 4: RDNA 2 and newer; no Native AA for FSR 2; frame
+  generation: none, it is not implemented).
 
 ### `void nr_upscale_input_size(nr_gfx_upscaler u, nr_gfx_upscale_mode m, int out_w, int out_h, int *in_w, int *in_h)`
 
 - Purpose: render size per mode, with each SDK's published ratios.
+
+### `void nr_upscale_plan(nr_gfx_settings *s, int win_w, int win_h, int max_scale)` / `void nr_upscale_lower(nr_gfx_settings *s, int internal_scale)`
+
+- Purpose: for a window of this size, the internal resolution (a whole number
+  of times the console's) and `upscale_out`, the size of the result; turns
+  supersampling and MSAA off. `nr_upscale_lower` follows a resolution lowered
+  while playing (dynamic resolution, limit of the graphics card).
 
 ### `bool nr_upscale_sanitize(nr_gfx_settings *s, const nr_gpu_caps *gpu, const char *renderer, char *why, size_t n)`
 
@@ -328,8 +342,41 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 ### `bool nr_upscaler_backend_available(nr_gfx_upscaler u)` / `const char *nr_upscaler_backend_note(nr_gfx_upscaler u)`
 
-- Purpose: whether a renderer runs the upscaler (false until integrated) and
-  why not.
+- Purpose: whether this build can run the upscaler (made with its SDK's
+  declarations) and why not. `nr_upscaler_library` and
+  `nr_upscaler_library_present` name the player's file and look for it next to
+  the program.
+
+## platform/upscalers.h — DLSS and FSR 2/3/4 on Direct3D 12 and Vulkan
+
+### `nr_ups *nr_ups_open(const nr_ups_device *device, nr_gfx_upscaler which, nr_gfx_dlss_model model, char *err, size_t n)`
+
+- Purpose: loads the player's library and starts it. NULL with the reason when
+  the build, the file, the driver or the card does not allow it. DLSS is
+  started by the driver's NGX library, found through the registry.
+
+### `bool nr_ups_run(nr_ups *u, void *list, const nr_ups_frame *f, char *err, size_t n)`
+
+- Purpose: records one picture (one per player in split screen, each with its
+  history) into the command list. The list's descriptor heaps, root signature
+  and pipeline are lost. `nr_ups_resizes` says before it whether the card
+  must be idle, because the sizes changed.
+
+## platform/vulkan/vk_glsl.h — shaders of the Vulkan renderer
+
+### `char *nr_vk_source(int which)`
+
+- Purpose: complete GLSL of program `which` (`NR_VKS_*`): the OpenGL shaders with
+  Vulkan's places for what they read, the scene effects with all options in one
+  program (`nr_fx_source` with `NR_FXL_VK`, or `NR_FXL_VKRQ` with rays by the
+  card), and AMD's passes in builds that have them. malloc'd.
+- Tests: `test_spirv` in `tests/test_scene.c`.
+
+### `u32 nr_fx_flags(int prog, const nr_scene_settings *s)` (render/scenefx.h)
+
+- Purpose: the options of a scene effect that the settings turn on: `#define F_...`
+  for the renderers that compile at run time, specialisation constants for
+  Vulkan.
 
 ## render/gfx.h — MSAA (preparation)
 
@@ -349,7 +396,7 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 ### `bool nr_cas_renderer_ok(const char *renderer)` / `float nr_cas_clamp_sharpness(float s)` / `bool nr_cas_sanitize(...)`
 
-- Purpose: CAS on OpenGL and Direct3D 9/10/11/12; strength 0..1; off with
+- Purpose: CAS on OpenGL, Vulkan and Direct3D 9/10/11/12; strength 0..1; off with
   FSR 1.0 (RCAS already sharpens) and in builds without the AMD code
   (`nr_cas_backend_available()` is true only with `-DNR_CAS=ON`).
 
@@ -396,7 +443,7 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 ### `bool nr_fsr1_renderer_ok(const char *renderer)`
 
-- Purpose: FSR 1.0 is offered with OpenGL, Direct3D 10/11/12 and `auto`;
+- Purpose: FSR 1.0 is offered with OpenGL, Vulkan, Direct3D 10/11/12 and `auto`;
   not with Direct3D 9 or the software renderer.
 
 ### `bool nr_fsr1_applies(int in_w, int in_h, int out_w, int out_h)`
@@ -552,12 +599,13 @@ Output rate (44.1/48/96 kHz), channels (2/6/8; headphones 2), mode (off,
 speakers, headphones), ray tracing (off, occlusion, full), engine (own or
 Steam Audio; falls back to own with a message), upmix, reverb level.
 
-### `void nr_spatial_set_mesh(...)`, `void nr_spatial_update(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24])`
+### `void nr_spatial_set_mesh(...)`, `void nr_spatial_update(nr_spatial *s, const nr_spatial_listener l[2], const nr_spatial_source src[24])`
 
 The track mesh in metres with a material per triangle (`NR_MAT_*`, from
 `u8 nr_spatial_material(r, g, b)`; absorptions in `nr_spatial_absorption`)
-builds the ray tracing scene; once per frame the listener (position,
-right/up/forward) and where each of the 24 voices is (placed or not). Rays
+builds the ray tracing scene; once per frame the listeners (position,
+right/up/forward; the second one valid only in a split screen), where each of
+the 24 voices is (placed or not) and which listener hears it. Rays
 for occlusion, reflections and the reverb run here; echoes keep what the
 surface hit does not absorb and the reverb time follows the mean absorption
 of the surfaces around the listener.
@@ -568,10 +616,11 @@ SPU output frames (44.1 kHz: stereo bed + 24 mono voices) to device frames;
 `queued` drives the clock drift correction (0 offline). Processing in
 blocks of 512 samples, soft knee above -1 dB.
 
-### `void nr_spatial_pan_speakers(int channels, float azimuth, float g[8])` / `void nr_spatial_itd_ild(float azimuth, float itd[2], float alpha[2])`
+### `void nr_spatial_pan_speakers(int channels, float azimuth, float g[8])` / `void nr_spatial_pan_half(int channels, float azimuth, int side, float g[8])` / `void nr_spatial_itd_ild(float azimuth, float itd[2], float alpha[2])`
 
 The panning law (constant power in stereo, pairwise between neighbouring
-speakers in SDL's 5.1/7.1 channel order) and the head model (Woodworth's
+speakers in SDL's 5.1/7.1 channel order), the same inside the half of the room
+of one player of a split screen, and the head model (Woodworth's
 time difference, Brown-Duda head-shadow alpha per ear).
 
 ## audio/rtscene.h — rays
@@ -589,7 +638,7 @@ ini and `--audio`). `nr_audio_out_create` returns NULL when every setting is
 at its default (the console's stereo output is then used as before);
 otherwise it configures the SPU's output path and a `nr_spatial`, watches
 the disc reads for the `.TRK` the game loads and builds its mesh.
-`nr_audio_out_frame` (after each emulated frame) reads cars, camera and sound
+`nr_audio_out_frame` (after each emulated frame) reads cars, cameras and sound
 records and queues the frame's samples for the audio thread;
 `nr_audio_out_pull` returns the device frames finished so far;
 `nr_audio_out_sync` waits for the audio thread (used before writing the end
@@ -658,6 +707,18 @@ finished sound.
 `nr_fx_ops.program_dxr` and `rays` are set by a renderer whose card traces
 rays itself: it finds the compiled program by the CRC32 of its
 `NR_FXL_SM6` source and builds the trees from `nr_rtgeo` and the instances.
+`program_vk` is set by the Vulkan renderer instead: its programs are compiled
+already, and the options (`nr_fx_flags`) are given as specialisation constants.
+
+## render/gpulimit.h, platform/gpuload.h, common/thread.h
+
+`nr_gpulimit_init` lists the steps from the player's supersampling and
+resolution down to the console's; `nr_gpulimit_reading` takes a measurement and
+tells when `step[at]` changed; `nr_gpulimit_show` says whether a frame is shown.
+Decisions only. `nr_gpuload_open` / `nr_gpuload_worked` give the seconds of work
+at the card's highest clock (NULL when the system does not tell; the OpenGL
+renderer then measures itself, `nr_vbackend.measure`). `nr_cpu_share` keeps the
+program to part of the logical processors.
 
 ## app/gamescene.h, app/scene_geom.h
 

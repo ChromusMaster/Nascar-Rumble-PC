@@ -32,6 +32,8 @@ void nr_rtgeo_free(nr_rtgeo *g);
 void nr_rtgeo_clear(nr_rtgeo *g);
 /* adds a mesh unless it is there; its number, or -1 (full, or no memory) */
 int nr_rtgeo_add(nr_rtgeo *g, const nr_scene_mesh *m);
+/* the way back of a turn and a move (rows of a 3 x 4 matrix); false: there is none */
+bool nr_rtgeo_inverse(const float (*m)[4], float o[3][4]);
 /* the walk of the shader, for tests: distance of the nearest triangle on the
  * ray, or below 0 */
 float nr_rtgeo_trace(const nr_rtgeo *g, int mesh, const float o[3], const float d[3], float tmin, float tmax, int *steps);

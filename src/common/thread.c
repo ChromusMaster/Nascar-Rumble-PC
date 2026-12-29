@@ -74,7 +74,7 @@ int nr_cpu_count(void)
 #endif
 }
 
-int nr_cpu_limit(int percent)
+int nr_cpu_share(int percent, bool last)
 {
 #ifdef _WIN32
     DWORD_PTR mine = 0, all = 0, bit;
@@ -83,28 +83,44 @@ int nr_cpu_limit(int percent)
         for (bit = all; bit; bit &= bit - 1) n++;
         want = n * percent / 100;
         if (want < 1) want = 1;
-        /* the last ones: neighbours share a core, which heats fewer of them */
+        /* side by side: neighbours share a core, which heats fewer of them */
         for (n = 0, bit = mine; bit; bit &= bit - 1) n++;
-        for (; n > want; n--) mine &= mine - 1;
+        if (last) for (; n > want; n--) mine &= mine - 1;
+        else {
+            DWORD_PTR keep = 0;
+            for (bit = mine; want > 0 && bit; want--, bit &= bit - 1) keep |= bit & (~bit + 1);
+            mine = keep;
+        }
         SetProcessAffinityMask(GetCurrentProcess(), mine);
     }
-    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-#else
-#ifdef __linux__
+#elif defined(__linux__)
     cpu_set_t set;
     long all = sysconf(_SC_NPROCESSORS_ONLN);
     if (sched_getaffinity(0, sizeof(set), &set) == 0) {
         int want = (int)(all * percent / 100), n = CPU_COUNT(&set), i;
         if (want < 1) want = 1;
-        for (i = 0; i < CPU_SETSIZE && n > want; i++) if (CPU_ISSET(i, &set)) { CPU_CLR(i, &set); n--; }
+        for (i = 0; i < CPU_SETSIZE && n > want; i++) {
+            int c = last ? i : CPU_SETSIZE - 1 - i;
+            if (CPU_ISSET(c, &set)) { CPU_CLR(c, &set); n--; }
+        }
         sched_setaffinity(0, sizeof(set), &set);
     }
 #else
     (void)percent;
-#endif
-    if (nice(5) == -1) { /* no matter */ }
+    (void)last;
 #endif
     return nr_cpu_count();
+}
+
+int nr_cpu_limit(int percent)
+{
+    int n = nr_cpu_share(percent, true);
+#ifdef _WIN32
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+#else
+    if (nice(5) == -1) { /* no matter */ }
+#endif
+    return n;
 }
 
 void nr_sleep_ms(int ms)

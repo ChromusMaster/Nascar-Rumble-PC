@@ -8,7 +8,7 @@ Engine"). The launcher is the only place where settings are changed:
 | Tab | Settings |
 |---|---|
 | General | disc image, window/full screen, window size, frame rate, FPS counter, game language (translation mods), launcher language, memory cards |
-| Graphics | renderer (OpenGL, Direct3D 9/10/11/12 on Windows, software), VSync, internal resolution, anti-aliasing, colour depth, dithering, texture filtering, scaling, aspect ratio, PGXP, widescreen — see [GRAPHICS.md](GRAPHICS.md) |
+| Graphics | renderer (OpenGL, Vulkan, Direct3D 9/10/11/12 on Windows, software), VSync, internal resolution, anti-aliasing, colour depth, dithering, texture filtering, scaling, aspect ratio, PGXP, widescreen — see [GRAPHICS.md](GRAPHICS.md) |
 | Effects | post-processing, strength, tone mapping, brightness, contrast, saturation, gamma, with a live preview |
 | Controls | device, bindings and port 2 for each player — see [CONTROLLERS.md](CONTROLLERS.md) |
 | Audio | 3D sound (speakers / headphones), ray tracing, engine (own / Steam Audio), output rate, speakers, upmix, interpolation, reverb levels ([AUDIO.md](AUDIO.md)) |
@@ -98,6 +98,10 @@ executables and in the current folder. The launcher lists everything it found
 
 The launcher's Advanced tab shows the folders in use and opens them.
 
+Every option of the launcher explains itself: rest the pointer on it (or reach
+it with the keyboard or the controller) and a box says what it is for and what
+each of its choices does; an open list explains the item that is lit.
+
 ## 4. `nrengine.ini`
 
 Written by the launcher; a commented template is in `nrengine.ini.example`.
@@ -115,18 +119,21 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `audio.spatial`, `audio.raytracing`, `audio.engine`, `audio.output_rate`, `audio.channels`, `audio.upmix`, `audio.interpolation`, `audio.game_reverb`, `audio.reverb`, `audio.thread` | see [AUDIO.md](AUDIO.md) | 3D sound, ray tracing and output quality (launcher: Audio tab) |
 | `memcard.slot1` | `memcard1.mcd` | memory card in slot 1 (empty = no card) |
 | `memcard.slot2` | — | memory card in slot 2 |
-| `video.renderer` | `auto` | `auto`, `opengl`, `d3d12`, `d3d11`, `d3d10`, `d3d9`, `software` |
+| `video.renderer` | `auto` | `auto`, `opengl`, `vulkan`, `d3d12`, `d3d11`, `d3d10`, `d3d9`, `software` |
 | `video.scale` | 3 | initial window size (320×240 × N) |
 | `video.fullscreen` | 0 | 1 = full screen |
 | `video.fps` | `original` | `original`, `20`, `30`, `60` |
 | `video.show_fps` | 0 | 1 = frame-rate counter |
 | `video.internal_resolution` … `video.widescreen` | — | picture enhancements: see [GRAPHICS.md](GRAPHICS.md) |
-| `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (OpenGL, Direct3D 10/11/12; builds with `NR_FSR`): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10) |
+| `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (OpenGL, Vulkan, Direct3D 10/11/12; builds with `NR_FSR`): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10) |
 | `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 on the GPU renderers, with `video.texture_filter` 1 or 2: see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering) |
-| `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (OpenGL, Direct3D 9/10/11/12; builds with `NR_CAS`): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas) |
+| `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (OpenGL, Vulkan, Direct3D 9/10/11/12; builds with `NR_CAS`): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas) |
 | `video.msaa` | `1` | MSAA 2/4/8 on the GPU renderers: see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
 | `video.fxaa` | `0` | FXAA on the picture (every renderer): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
-| `video.upscaler`, `video.upscale_mode`, `video.frame_gen`, `video.dlss_model` | `off`, `quality`, `off`, `transformer` | DLSS / FSR 2 / FSR 3 / FSR 4 (prepared, not active yet): see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
+| `video.upscaler` | `off` | `dlss`, `fsr2`, `fsr3`, `fsr4`: NVIDIA DLSS and AMD FSR on the Direct3D 12 and Vulkan renderers; the library is yours to supply, see [below](#dlss-and-fsr-the-file-you-supply) and [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4) |
+| `video.upscale_mode` | `quality` | `native` (edges only; not with `fsr2`), `quality`, `balanced`, `performance`, `ultra_performance`: how small the 3D is drawn |
+| `video.dlss_model` | `default` | the network DLSS uses: `default` (NVIDIA's choice), `k`, `l`, `m` |
+| `video.frame_gen` | `off` | frame generation is not implemented; the key is kept and has no effect |
 | `input.<button>` | see [CONTROLLERS.md](CONTROLLERS.md) | player 1 key (SDL key name) |
 | `input2.<button>` | — | player 2 keys |
 | `input.port2` | 0 | 1 = a controller is plugged into port 2 (2 players) |
@@ -138,7 +145,10 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `engine.gpu_timing_model` | 1 | 0 = instant GPU (diagnostics; changes the game's pace) |
 | `engine.cpu_overclock` | 0 | emulated CPU multiplier (0 = automatic: 1, or 3–4 in the 60 fps mode) |
 | `engine.physics_step` | `auto` | `auto`, `original`, `30`, `60` — see section 5 |
+| `engine.physics_parts` | `original` | `original`, `fine`: how often springs, walls and contact between cars are worked out — see section 5 |
 | `engine.threads` | 0 | software renderer threads (0 = automatic) |
+| `engine.cpu_limit` | 0 | most of the processor the game may use: `25`, `50`, `75` percent of its logical processors, `0` = no limit |
+| `engine.gpu_limit` | 0 | most of what the graphics card can do that the game may use: `25`, `50`, `75`, `0` = no limit; see [GRAPHICS.md](GRAPHICS.md#limit-of-the-graphics-card) |
 | `debug.log_level` | 2 | 0 error, 1 warning, 2 info, 3 debug, 4 trace |
 | `debug.log_file` | — | log file; the launcher always writes the engine log to `nrengine.log` in the settings folder |
 | `launcher.language` | `en-US` | launcher language (BCP 47 code) |
@@ -146,6 +156,31 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 Buttons: `up`, `down`, `left`, `right`, `cross`, `circle`, `square`,
 `triangle`, `l1`, `r1`, `l2`, `r2`, `start`, `select`. Comments start with `;`
 or `#`.
+
+### DLSS and FSR: the file you supply
+
+NR Engine carries no NVIDIA or AMD file. To use DLSS or FSR 2/3/4:
+
+1. use the Direct3D 12 or the Vulkan renderer (launcher, or
+   `video.renderer = d3d12` or `vulkan`); on Linux Vulkan, which has DLSS only;
+2. get the file from its maker and accept its licence:
+   - DLSS (GeForce RTX): `nvngx_dlss.dll`, from
+     [NVIDIA's DLSS SDK](https://github.com/NVIDIA/DLSS), folder
+     `lib/Windows_x86_64/rel` (Linux: `libnvidia-ngx-dlss.so.<version>`, folder
+     `lib/Linux_x86_64/rel`);
+   - FSR 2, 3 and 4: `amd_fidelityfx_upscaler_dx12.dll` for Direct3D 12 or
+     `amd_fidelityfx_upscaler_vk.dll` for Vulkan, from
+     [AMD's FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)
+     2.x, folder `Kits/FidelityFX/signedbin`;
+3. put it in the folder of `nrengine.exe`;
+4. choose the upscaler in the launcher (Graphics) or in `nrengine.ini`.
+
+Take these files from their makers only, never from a site that collects
+DLLs; Windows shows the signature of NVIDIA or AMD in the file's properties.
+Without the file the game says so and runs without the upscaler. Developed
+and tested with DLSS 310.9.16 and the FSR SDK 2.4.0 on a GeForce RTX 3060 with
+Windows, on both renderers; DLSS on Linux was never run, and FSR 4 could not be tested, because that card does not run it
+([results](GRAPHICS.md#validation-2026-12-28-1)).
 
 ## 5. Physics step (handling and collisions)
 
@@ -175,6 +210,24 @@ longer depends on the frame rate. The game's code and data are not changed:
 the engine waits inside the game's own frame-timing loop (the same way the
 game's replay mode already does) and hands the game a fixed step. It is an
 enhancement: choose `original` for console-exact timing.
+
+`engine.physics_parts` (launcher: Advanced, "Collision checks") says how the
+cars move within a step:
+
+| Value | Behaviour |
+|---|---|
+| `original` (default) | in one piece (steps of 1/19 s and longer in two), and walls, ground and other cars are looked at once, where the car ends up |
+| `fine` | in parts of at most 1/60 s, with everything looked at in every part |
+| `2` to `15` | the longest part in ticks of 1/300 s (`fine` is 5); shorter parts cost more |
+
+With `fine` the cars bounce off walls closer to what very short parts give
+([measured](NATIVE.md#the-cars-2026-12-28)), and the handling changes a little,
+as it does between the 30 and the 60 Hz step. The emulated processor needs up
+to a tenth more time, so with `engine.cpu_overclock = 0` and a steady step it
+runs at 2×; at 1× busy moments slow down.
+
+The game's replays are the recorded controls driven again: watch one with the
+choice it was recorded with.
 
 ## 6. Memory cards
 
@@ -215,9 +268,10 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--scene KEY=VALUE` | a `[scene]` setting, e.g. `preset=high`, `weather=rain` (GPU renderers) |
 | `--msaa N`, `--fxaa` | MSAA (GPU renderers) and FXAA (every renderer); ignored by the headless runner |
 | `--anisotropy N` | anisotropic filtering 2/4/8/16 with `--filter 1` or `2` (GPU renderers); ignored by the headless runner |
-| `--upscaler U`, `--upscale-mode M`, `--frame-gen N`, `--dlss-model M` | prepared features (not active yet; ignored by the headless runner) |
+| `--upscaler U`, `--upscale-mode M`, `--dlss-model M` | DLSS and FSR 2/3/4 (Direct3D 12, Vulkan; ignored by the headless runner) |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
-| `--overclock N`, `--physics-step S`, `--threads N` | emulated CPU, physics step, renderer threads |
+| `--overclock N`, `--physics-step S`, `--physics-parts P`, `--threads N` | emulated CPU, physics step and its parts, renderer threads |
+| `--cpu-limit N`, `--gpu-limit N` | limits of the game window: 25, 50, 75 or 0 |
 | `--verify`, `--allow-modified` | disc checks |
 | `--no-native`, `--verify-natives`, `--native-trials`, `--gpu-instant` | engine internals ([NATIVE.md](NATIVE.md)) |
 | `--log-level N`, `--log-file FILE` | logging |
@@ -280,9 +334,9 @@ change one effect each. Values marked 0..1 are strengths.
 | `shadows`, `shadow_strength` | `off`, `hard`, `soft`, `pcss`; 0..1 |
 | `contact_shadows`, `baked_light`, `materials`, `reflections` | 0/1 |
 | `reflection_probes` | 0/1: what surrounds the car, in its paint and glass |
-| `rt_reflections`, `rt_shadows`, `rt_light` | 0/1: rays traced by the graphics card (OpenGL, Direct3D 10–12) |
+| `rt_reflections`, `rt_shadows`, `rt_light` | 0/1: rays traced by the graphics card (OpenGL, Vulkan, Direct3D 10–12) |
 | `rt_quality` | `low`, `medium`, `high` |
-| `rt_dxr` | 0/1 (default 1): on Direct3D 12, rays by the ray tracing units of the card where it has them (DXR 1.1); the same picture (within 7 of 255 steps, 2026-12-28), less work |
+| `rt_dxr` | 0/1 (default 1): on Direct3D 12 and Vulkan, rays by the ray tracing units of the card where it has them (DXR 1.1, `VK_KHR_ray_query`); the same picture (within 7 of 255 steps, 2026-12-28), less work |
 | `depth_buffer` | 0/1: the 3D drawn with a depth per pixel; the next five turn it on by themselves |
 | `models` | `original`, `smooth`: curved cars and objects |
 | `terrain` | `original`, `smooth`, `relief`: curved track; with bumps on rock, soil and grass |

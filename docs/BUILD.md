@@ -44,6 +44,7 @@ compiler. No game file is needed to build or to run the unit tests.
 | SDL3 | 3.2 or newer (validated 3.4.22 on Windows) | preferred; only for `nrlauncher` and `nrengine` |
 | SDL2 | 2.0.18 or newer | still supported (`-DNR_SDL_VERSION=2`) |
 | OpenGL headers | none | OpenGL functions are loaded at run time through SDL; no GLEW/GLAD/libGL development package is needed |
+| Vulkan headers | 1.2.162 or newer | optional, for the Vulkan renderer: `libvulkan-dev` (Debian, Ubuntu), `vulkan-headers` (Fedora, Arch), `mingw-w64-ucrt-x86_64-vulkan-headers` (MSYS2) or the Vulkan SDK. Its library is part of the graphics driver and loaded at run time. CMake says whether it found them |
 | Direct3D SDK | none | Direct3D 9/10/11/12 headers come with MinGW-w64 and the Windows SDK; the DLLs are loaded at run time |
 | dpkg-dev | any | only to build the `.deb` package |
 
@@ -80,16 +81,16 @@ they are not part of the source tree.
 ```sh
 # Debian, Ubuntu, Linux Mint, Pop!_OS, elementary, Raspberry Pi OS
 sudo apt update
-sudo apt install build-essential cmake libsdl3-dev     # libsdl2-dev on older releases
+sudo apt install build-essential cmake libsdl3-dev libvulkan-dev     # libsdl2-dev on older releases
 
 # Fedora / RHEL / CentOS Stream
-sudo dnf install gcc make cmake SDL3-devel             # or SDL2-devel
+sudo dnf install gcc make cmake SDL3-devel vulkan-headers             # or SDL2-devel
 
 # openSUSE
-sudo zypper install gcc make cmake SDL3-devel          # or libSDL2-devel
+sudo zypper install gcc make cmake SDL3-devel vulkan-headers          # or libSDL2-devel
 
 # Arch Linux / Manjaro
-sudo pacman -S --needed base-devel cmake sdl3
+sudo pacman -S --needed base-devel cmake sdl3 vulkan-headers
 ```
 
 ### 3.2 Build with the helper script
@@ -131,9 +132,11 @@ Useful variables:
 | `NR_TEST_HOOKS` | `ON` | compile the environment-variable test hooks of `nrengine`/`nrlauncher` (never in release builds) |
 | `NR_DEB_MAINTAINER` | `"Name <you@example.org>"` | Maintainer field of the `.deb` (the default is a placeholder) |
 | `NR_DROP_UNUSED` | `ON` | leave unused functions and data out of the programs (linker garbage collection) |
-| `NR_DLSS` + `NR_DLSS_SDK_DIR` | `ON`, `C:\sdk\DLSS` | check the NVIDIA DLSS SDK kept outside the repository (Windows only); DLSS itself is not integrated yet, see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet) |
+| `NR_VULKAN` | `AUTO` (default), `ON`, `OFF` | the Vulkan renderer; `AUTO` builds it when Khronos' headers are found, `ON` stops without them |
+| `NR_VULKAN_INCLUDE_DIR` | `C:\sdk\Vulkan-Headers\include` | the folder with `vulkan/vulkan_core.h`, when CMake does not find it |
+| `NR_DLSS` + `NR_DLSS_SDK_DIR` | `ON`, `C:\sdk\DLSS` | DLSS on the Direct3D 12 and Vulkan renderers, with the declarations of the NVIDIA DLSS SDK kept outside the repository, see [NVIDIA DLSS and AMD FSR 2/3/4](#nvidia-dlss-and-amd-fsr-234) |
 | `NR_CAS` + `NR_CAS_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-CAS` | embed the AMD FidelityFX CAS code kept outside the repository, see [AMD FidelityFX FSR 1.0 and CAS](#amd-fidelityfx-fsr-10-and-cas) |
-| `NR_FFX` + `NR_FFX_SDK_DIR` | `ON`, `C:\\sdk\\FidelityFX-SDK` | check the AMD FidelityFX SDK (FSR 2/3/4) kept outside the repository (Windows only); not integrated yet |
+| `NR_FFX` + `NR_FFX_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-SDK` | FSR 2, 3 and 4 on the Direct3D 12 and Vulkan renderers, with the declarations of the AMD FSR SDK 2.x kept outside the repository (Windows only), see [NVIDIA DLSS and AMD FSR 2/3/4](#nvidia-dlss-and-amd-fsr-234) |
 | `NR_FSR` + `NR_FSR_SDK_DIR` | `ON`, `C:\sdk\FidelityFX-FSR` | embed the AMD FSR 1.0 code kept outside the repository, see [AMD FidelityFX FSR 1.0 and CAS](#amd-fidelityfx-fsr-10-and-cas) |
 | `NR_ISSUES_URL` | `https://github.com/you/fork/issues/new` | where crash/error reports send users (default: from `git remote origin`) |
 | `NR_UDEV_DIR` | `lib/udev/rules.d` | where the controller udev rule is installed (relative to the prefix) |
@@ -207,7 +210,7 @@ linked against, which is why the package is built on Debian 13.
 ### 4.2 One command on Debian or Ubuntu
 
 ```sh
-sudo apt install build-essential cmake libsdl3-dev dpkg-dev file
+sudo apt install build-essential cmake libsdl3-dev libvulkan-dev dpkg-dev file
 scripts/build_deb.sh
 ```
 
@@ -262,7 +265,7 @@ Package details:
 | Section / priority | `games` / `optional` |
 | Depends | computed by `dpkg-shlibdeps` (libc6, libsdl3-0) |
 | Recommends | `fontconfig`, `fonts-noto-cjk` |
-| Suggests | `libgl1` (OpenGL driver) |
+| Suggests | `libgl1` (OpenGL driver), `libvulkan1`, `mesa-vulkan-drivers` (Vulkan) |
 | Maintainer | `NR_DEB_MAINTAINER` (set a real "Name <e-mail>" before distributing) |
 | Maintainer scripts | `postinst` reloads the udev rules and the icon cache |
 
@@ -356,7 +359,8 @@ the Platform Update (KB2670838); without it the engine uses another renderer.
 
 - Direct3D 9/10/11/12, DXGI and `d3dcompiler_47.dll` are loaded at run time;
   a missing component only disables that renderer.
-- OpenGL comes from the graphics driver (`opengl32.dll`).
+- OpenGL and Vulkan come from the graphics driver (`opengl32.dll`,
+  `vulkan-1.dll`).
 - Direct USB controller reading uses `hid.dll` and `setupapi.dll`, part of
   every Windows version since XP. No driver installation is needed.
 - Files: portable mode when the folder of the executables is writable and not
@@ -426,6 +430,22 @@ and notices (`THIRDPARTY.md` of the SDK). Without the option, or without the
 library at run time, `engine = steam` falls back to the engine's own
 processing with a message in the log.
 
+## Shaders of the Vulkan renderer
+
+They are kept compiled in `src/platform/vulkan/spirv.h`. Only after a change to
+`src/platform/gl_shaders.h` or `src/render/scenefx.fx` a maintainer needs
+`glslangValidator`, `spirv-opt` and `spirv-val` (packages `glslang-tools` and
+`spirv-tools`; `mingw-w64-ucrt-x86_64-glslang` and `-spirv-tools`):
+
+```
+python scripts/gen_scenefx.py                                  # scenefx.fx only
+cmake --build build --target nr_scene_tests
+python scripts/gen_spirv.py build/nr_scene_tests
+python scripts/gen_dxr.py build/nr_scene_tests.exe             # Windows: the rays of Direct3D 12
+```
+
+The test `scene` says when one of the two is out of date.
+
 ## AMD FidelityFX FSR 1.0 and CAS
 
 The FSR 1.0 window scaling and the CAS sharpening of the GPU renderers use
@@ -449,7 +469,8 @@ CMake checks for `ffx-fsr/ffx_a.h` + `ffx-fsr/ffx_fsr1.h` and
 (embedded)` / `AMD CAS code: ... (embedded)` and writes
 `<build>/generated/nr_ffx_src.c`, which holds those headers as byte arrays
 (do not commit it). The GPU renderers compile them at start; nothing else is
-needed at run time. The FidelityFX SDK 1.x is not accepted for these two: its
+needed at run time. For the Vulkan renderer the build compiles them itself, with
+`glslangValidator`; without it that renderer goes without the two passes. The FidelityFX SDK 1.x is not accepted for these two: its
 headers are a different set (`ffx_core.h`).
 
 The licence of the AMD code applies to builds made this way: its text is in
@@ -457,6 +478,40 @@ The licence of the AMD code applies to builds made this way: its text is in
 also installs AMD's licence files next to the documentation. Builds without
 these options are complete; they only log "FSR 1.0 not used" / "CAS not used"
 when the setting is on.
+
+## NVIDIA DLSS and AMD FSR 2/3/4
+
+The Direct3D 12 and Vulkan renderers run them through the vendors' own libraries
+([GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4)). The build takes the declarations from
+their SDKs; nothing of them is linked, embedded, installed or committed. Get
+the SDKs once, in a folder **outside** the source tree, and accept their
+licences:
+
+```
+git clone --depth 1 --branch v310.9.16 https://github.com/NVIDIA/DLSS.git
+git clone --depth 1 --branch v2.4.0 https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
+```
+
+Then add to the CMake command line:
+
+```
+-DNR_DLSS=ON -DNR_DLSS_SDK_DIR=<folder>/DLSS
+-DNR_FFX=ON -DNR_FFX_SDK_DIR=<folder>/FidelityFX-SDK
+```
+
+Each works without the other. CMake checks for `include/nvsdk_ngx.h` and
+`Kits/FidelityFX/upscalers/include/ffx_upscale.h`; `NR_FFX` is for Windows only.
+Built and run with GCC; with MSVC the files compile without a warning, but no
+whole engine was linked with it (the MSVC build here has no SDL).
+To run them, copy `lib/Windows_x86_64/rel/nvngx_dlss.dll` and, from
+`Kits/FidelityFX/signedbin`, `amd_fidelityfx_upscaler_dx12.dll` (Direct3D 12)
+and `amd_fidelityfx_upscaler_vk.dll` (Vulkan) next to `nrengine.exe`. The release packages do not hold these files: the player
+supplies them ([CONFIG.md](CONFIG.md#dlss-and-fsr-the-file-you-supply)).
+Who distributes a build together with NVIDIA's file takes on NVIDIA's terms
+(credit with NVIDIA's marks in the program, notice before a commercial
+release).
+
+Builds without these options are complete and hide the rows in the launcher.
 
 ## Private race diagnostics
 

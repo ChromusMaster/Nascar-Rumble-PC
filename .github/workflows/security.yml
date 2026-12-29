@@ -18,7 +18,7 @@ jobs:
       - run: cmake --build build-ci --config Debug --parallel 2
       - run: ctest --test-dir build-ci -C Debug --output-on-failure
   windows-gui:
-    # the launcher, nrengine and the Direct3D 9/10/11/12 + OpenGL backends
+    # the launcher, nrengine and the Direct3D 9/10/11/12, OpenGL and Vulkan backends
     # (MinGW-w64 GCC with SDL3 from MSYS2)
     runs-on: windows-latest
     defaults:
@@ -35,7 +35,8 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-sdl3
-      - run: cmake -S . -B build-gui -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON -DNR_BUILD_TESTS=ON
+            mingw-w64-ucrt-x86_64-vulkan-headers
+      - run: cmake -S . -B build-gui -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON -DNR_VULKAN=ON -DNR_BUILD_TESTS=ON
       - run: cmake --build build-gui
       - run: ctest --test-dir build-gui --output-on-failure
   sanitizers:
@@ -56,13 +57,13 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libvulkan-dev
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: c-cpp
           build-mode: manual
           queries: security-and-quality
-      - run: cmake -S . -B build-codeql -DNR_BUILD_SDL2=ON -DNR_BUILD_TESTS=ON -DNR_WERROR=ON -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake -S . -B build-codeql -DNR_BUILD_SDL2=ON -DNR_VULKAN=ON -DNR_BUILD_TESTS=ON -DNR_WERROR=ON -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build-codeql --parallel 2
       # The repository also uses CodeQL "default setup", which already uploads
       # its results to the Security tab; GitHub refuses a second (advanced)

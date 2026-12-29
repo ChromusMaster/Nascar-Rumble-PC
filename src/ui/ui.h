@@ -21,6 +21,9 @@ typedef struct {
     char telemetry[2][48];    /* lines filled by the frontend */
     float fps;                /* measured game frames per second */
     float vps;                /* presented frames per second */
+    int gpu_limit;            /* percent; 0 = none */
+    float gpu_use;            /* percent of what the graphics card can do, with a limit */
+    char upscaler[260];       /* second line of the counter: the upscaler and its sizes; empty = none */
     bool quit_open;           /* "Do you want to close the Engine?" */
     int quit_sel;             /* 0 = Yes (default), 1 = No */
 } nr_ui;

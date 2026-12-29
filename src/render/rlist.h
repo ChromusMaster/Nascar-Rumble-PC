@@ -118,6 +118,11 @@ typedef struct nr_rlist {
     u32 sc_cap;
     u32 scene_from, scene_end;
     int nview;
+    /* a race without scene effects, for what has to leave the HUD out: the 3D
+     * goes to `area` (inclusive) and ends before command hud_from */
+    bool split;
+    u32 hud_from;
+    s16 area[4];
     nr_scene_view view[2];
     float sky[2][4];     /* mean colour of the backdrop overhead and near the horizon, linear; [3] = how much of it was seen */
     nr_scene_model model[2][NR_SCENE_MODELS];

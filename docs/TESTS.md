@@ -19,7 +19,7 @@ they do not need more:
 
 | Tool | How it keeps to it | Why it is not slower |
 |---|---|---|
-| `nrtests` with `NR_DISC` | limits itself to a quarter of the processors, below normal priority (not on a CI machine; `NR_NO_LIMIT=1` turns it off) | the checks with the game's data are seven runs that do not depend on each other: they run side by side, each in a program of its own (`--serial`: one after another in one program). The longest one, drawn in software, uses all the processors allowed |
+| `nrtests` with `NR_DISC` | limits itself to a quarter of the processors, below normal priority (not on a CI machine; `NR_NO_LIMIT=1` turns it off) | the checks with the game's data are eight runs that do not depend on each other: they run side by side, each in a program of its own (`--serial`: one after another in one program). The longest one, drawn in software, uses all the processors allowed |
 | `nr_render_check` | the same; a frame waits until it fits into the share of the card of the last second (`--gpu N`, default 20) | the game runs once and every renderer draws the same frames, only those that lead to the picture, from a snapshot |
 | Direct3D renderers | — | compiled shaders are kept in `shaders/` in the settings folder, so only the first start compiles them |
 | `python scripts/limit.py COMMAND` | for everything else: builds (`limit.py ninja -j 4 -C build`), `ctest`, and with `--gpu 25` programs that draw | — |
@@ -38,8 +38,40 @@ allows (8 of 255; the APIs round a few edges differently), when the
 console's VRAM depends on what is drawn, or, with `--ref DIR`, when a picture
 differs at all from the one another build wrote with `--save DIR`. The times
 it prints are measured at the same clock of the card for all of them, so they
-can be compared with each other. The first run makes the snapshots in
+can be compared with each other. A renderer can carry settings of its own
+(`d3d12+antialiasing=16`). The first run makes the snapshots in
 `NR_TEST_CACHE`: they hold the game's memory, keep them private.
+
+`tests/upscale_cases.txt` is the list for DLSS and FSR 2/3. It needs Windows,
+a build with `NR_DLSS` and `NR_FFX` and the vendors' two libraries next to the
+program; run it with small pictures (`--height 480`). An upscaled picture is
+never the same as another one, so the limit there is a closeness in decibels:
+the last picture against the same moment drawn at the full size with 16
+samples per pixel ([results](GRAPHICS.md#validation-2026-12-28-1)).
+
+### Texture packs
+
+A case may load a pack (`--mod NAME`, a folder under `mods/` where the program
+runs). It then starts from power-on, without snapshots: a texture is recognised
+when the game uploads it. No case of this kind is in the repository, because a
+pack that matches the game is made of the game's own pictures
+(`--dump-assets`); make one on your computer and keep it there.
+
+### Linux
+
+Ready since 2026-12-28 and not run yet (the user has a test phase planned for
+it). `scripts/test_linux.sh` builds with warnings as errors, runs the unit tests,
+and with `NR_DISC` the suite with the game's data and `nr_render_check`, which
+leaves the Direct3D renderers out and compares OpenGL with Vulkan, Khronos'
+validation layer on. `scripts/test_linux_docker.sh` does it in a container
+(`debian:13`, or `NR_TEST_IMAGE=ubuntu:26.04`) with a quarter of the processors:
+
+```sh
+NR_DISC=/path/game.cue NR_TEST_CACHE=/private/folder scripts/test_linux_docker.sh
+```
+
+Without a graphics card Mesa draws with the processor, rays included
+(lavapipe): slow, but the pictures count.
 
 ### Measured (2026-12-28)
 
@@ -52,9 +84,19 @@ Peaks are of one second.
 | `nrtests` with the disc and `NR_TEST_GEOMETRY=1` | 500 s (about 16 minutes before) | average 19%, peak 25% | — |
 | `nr_render_check`, 15 scenes, 63 pictures | 144 s (15 to 25 s per picture before, each in a window of its own) | within its quarter | average 6%, peak 16% |
 | The same with `--fresh 1` | 148 s | within its quarter | average 5%, peak 19% |
+| `nr_render_check`, 20 scenes with the HUD apart and Vulkan, one program per scene (`--gpu 10`, 720 lines) | 19 minutes | within its quarter | peak 13% |
+| The same with `tests/upscale_cases.txt`, 8 scenes, Direct3D 12 and Vulkan (`--gpu 5`, 480 lines) | 10 minutes | within its quarter | peak 13% |
 
 The 500 s are those of the longest run, the race drawn in software at 2x with
-16x anti-aliasing; the six others end within the first 50 s.
+16x anti-aliasing; the seven others end within the first 80 s. The scenes of
+`nr_render_check` were run apart, with a second program that stops them should
+the card pass 24% for a second; it did so twice, and those scenes were
+run again.
+
+The check of the instruction-level models failed once on that day: an
+instruction with an odd offset (`lw v0,-15(s0)`) never met an aligned address
+in 32 random trials. The test aims at one now, and keeps its random addresses
+away from the device registers, where it could wait forever for the SPU.
 
 The first runs found and fixed: `limit.py` took the folder `cmake/` for the
 program `cmake`; one second of the card reached 26% when frames were long
@@ -67,10 +109,10 @@ renderers started again for every scene or kept.
 | Test program (CTest name) | What it covers |
 |---|---|
 | `nrtests` (`unit`) | the groups below; the game group with `NR_DISC` |
-| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the prepared features (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, frame generation, MSAA, anisotropic filtering); FSR 1.0 and CAS rules, embedded AMD sources (present only in builds with `NR_FSR`/`NR_CAS`), the choice of passes per frame and when the grading pass is neutral (`test_ffx`); MSAA allowed on the GPU renderers only; FXAA smooths a staircase edge and leaves flat areas and the console's dither alone (`test_fxaa`) |
+| `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the picture (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, the sizes they draw for a window, MSAA, anisotropic filtering); FSR 1.0 and CAS rules, embedded AMD sources (present only in builds with `NR_FSR`/`NR_CAS`), the choice of passes per frame and when the grading pass is neutral (`test_ffx`); MSAA allowed on the GPU renderers only; FXAA smooths a staircase edge and leaves flat areas and the console's dither alone (`test_fxaa`) |
 | `nr_chd_tests` (`chd`) | CHD reader with `tests/data/chd_synth.chd` (synthetic: LZMA, FLAC, Mode 1 ECC, padding, stored pregap), deflate vectors (stored, fixed, dynamic, zlib), CRC-16, ECC, damaged and wrong-version files |
-| `nr_audio3d_tests` (`audio3d`) | panning laws (stereo, 5.1, 7.1), the head model (ITD, head shadow), ray queries on a box and a wall (with the material of the triangle hit), surface materials from colours, the `TTEX` records and a region's mean colour, the `TSEG` decoder (synthetic chunk, bad index, truncated), the `[audio]` settings, the processing chain (a voice to the right is louder and earlier in the right ear; to the left on speakers it comes out of the left speaker) |
-| `nr_scene_tests` (`scene`) | scene effects without a GPU: settings and quality levels written and read back, damaged `.hdr` and `.cube` files, the shader sources of every API, the programs compiled for DXR against their sources, batching of semi-transparent primitives (the same result as one by one), scenery told from the backdrop, baked light, weather sound, dynamic resolution |
+| `nr_audio3d_tests` (`audio3d`) | panning laws (stereo, 5.1, 7.1), the head model (ITD, head shadow), ray queries on a box and a wall (with the material of the triangle hit), surface materials from colours, the `TTEX` records and a region's mean colour, the `TSEG` decoder (synthetic chunk, bad index, truncated), the `[audio]` settings, the processing chain (a voice to the right is louder and earlier in the right ear; to the left on speakers it comes out of the left speaker), and split screen: the half of the room of each player, every voice relative to its own listener, a wall that hides the sound from one of them only |
+| `nr_scene_tests` (`scene`) | scene effects without a GPU: settings and quality levels written and read back, damaged `.hdr` and `.cube` files, the shader sources of every API, the programs compiled for DXR against their sources, batching of semi-transparent primitives (the same result as one by one), scenery told from the backdrop, baked light, weather sound, dynamic resolution, the limit of the graphics card against a simulated one |
 | `nr_geometry_tests` (`geometry`) | the 3D built again, on a made-up track and model in RAM: the reader (damaged memory included), curved patches without cracks, the tree for the rays against every triangle, OBJ files (damaged ones included), pictures of the worn road, whole frames that leave RAM and VRAM untouched |
 | `nr_render_check` (not in CTest: needs the disc and a graphics card) | the renderers against each other and against an earlier build ([below](#renderers-against-each-other-nr_render_check)) |
 | `nr_asset_tests` (`assets`) | PNG write/read, WAV reading, SPU-ADPCM encoding, re-encoding of the streams of a synthetic `.AV`, sample hash, texture identification, dump and replacement (palette, any palette, GPU-drawn areas), named cheat values |
@@ -107,9 +149,11 @@ packaging.
 | `hid` | HID report-descriptor parser and report decoding: "PC Twin Shock"-style pad (5 axes, hat, 12 buttons, vendor padding) and a game pad with report IDs |
 | `session` | launcher session token: 32 hex digits, unique, accepted only when the command line and the environment match |
 | `color` | sRGB round trip; every tone curve keeps black and white, is monotonic and neutral on greys, keeps the hue of saturated yellow and does not crush dark purple; colour grade keeps grey luminance, does not clip saturated yellow and cyan, and is the identity at strength 0 |
+| `physics parts` | `engine.physics_parts`: values read, not enabled without the game's code, every step from 1 to 25 ticks handed out whole in parts no longer than asked |
 | `pgxp` | precision cache hit/miss, one entry for the same vertex, several depths kept on one pixel and chosen per polygon, 20 000 vertices without replacement, expiry after `NR_PGXP_MAX_AGE` flips |
+| `pgxp cpu` | vertices the CPU derives: a corner next to a projected point, through words and through halves; no vertex out of a loop counter, out of two plain integers, or out of a copy older than `NR_PGXP_MAX_AGE` flips |
 | `widescreen view` | the lens calculation of the widescreen view tests and the camera observer, which changes nothing while the GTE is not narrowed |
-| `pgxp frame` | one recorded frame: projected polygons precise, a rectangle at a projected position among the 3D narrowed around its centre (billboard), 2D after the 3D narrowed around the screen centre at the game's integer positions despite chance matches, a full-screen 2D frame shown at 4:3, a vblank of overlapping 2D pieces covering under half the screen kept at 16:9 (race results panel) |
+| `pgxp frame` | one recorded frame: projected polygons precise, a rectangle at a projected position among the 3D narrowed around its centre (billboard), 2D after the 3D narrowed around the screen centre at the game's integer positions despite chance matches, a full-screen 2D frame shown at 4:3, a vblank of overlapping 2D pieces covering under half the screen kept at 16:9 (race results panel), a menu with a model at 4:3 with nothing narrowed, also when it takes two vblanks and two corners match by chance, and a fade over the 3D kept at 16:9 |
 | `gfx budget` | memory budget → per-axis limit, render budget for GPU/software, `nr_gfx_fit` lowering AA first and then the internal resolution under a memory limit |
 
 ### With the user's data (`NR_DISC`)
@@ -122,10 +166,11 @@ packaging.
 | native routines | 1 500 frames with `--verify-natives`: zero mismatches and at least one check per replaced routine |
 | regression (boot) | VRAM CRC32 at frame 400 = reference |
 | regression (race) | scripted input through the menus into the race with the accelerator pressed; VRAM CRC32 at frame 5 600 = reference; more than 100 000 primitives drawn; RAM map (`docs/RAM_MAP.md`): the player's car at `800C0B54`, 39 mph, first lap, race position 4 (the screen shows `4/6`), no player 2, six cars with one human, the camera at its recorded position with the view record's orientation, at least one voice placed in the world |
-| regression (2 players) | two scripts choose "2 Players" and drive both controllers into split screen; they differ only in when the input starts; VRAM CRC32 at frame 5 600 = reference for each; more than 100 000 primitives drawn |
+| regression (2 players) | two scripts choose "2 Players" and drive both controllers into split screen; they differ only in when the input starts; VRAM CRC32 at frame 5 600 = reference for each; more than 100 000 primitives drawn; each camera looks at its own player's car, and the placed voices are panned to the side of the player they are played for |
 | native progress | only with `NR_TEST_GEOMETRY=1`: in the single-player race and both two-player races, interpreted instructions and refused native calls stay at or below the ceilings recorded in `tests/test_main.c` |
 | memory card | Game Options > Load and Save > Save on a new card image: the image holds the `MC` header and the directory entry `BASLUS-01068` in use (0x51) |
 | RAM reserved for mods | 0x6000–0xBFFF stays zero up to the race without mods (neither the game nor the HLE kernel uses it) |
+| short parts of the cars' step | the scripted race with the steady step and `engine.physics_parts = fine`: two parts per step, the bodies tested in every one, the CPU at 2x, six cars in the race and at least four of them moving |
 | picture enhancements | the same race with 2× + AA 16x + 24-bit + bilinear + PGXP + CRT + ACES produces the same console VRAM |
 
 The data tests run with `engine.physics_step = original`, so the reference
@@ -135,8 +180,8 @@ intended, validated change alters the output, update them with
 `build/nrtests --update-golden` (with `NR_DISC` set) and record the reason in
 `docs/STATUS.md`.
 
-The native progress ceilings were measured on 2026-12-21 (unchanged on
-2026-12-22, when the race paths moved to the instruction-level models) and match
+The native progress ceilings were measured on 2026-12-28, when the cars moved
+to the instruction-level models, and match
 [the native race checkpoint](STATUS.md#native-race-checkpoint). A change that
 raises either count fails. When a validated conversion lowers them, lower the
 ceilings in the same change.
@@ -147,6 +192,15 @@ rendering) within a quarter of the computer. Last result on the branch
 `claude-features-v3` (2026-12-28, with DXR): 986 ok without the disc and 3,139
 ok with `NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest
 12/12 (GCC Release and Debug) and 11/11 (MSVC, also with AddressSanitizer).
+With the checks of the split-screen sound, the limits and the launcher's
+explanations, and of the menus with a model in widescreen
+(`claude-features-v4`, 2026-12-28): 1,027 ok without the disc and 3,224 ok
+with it, the rest the same. With the upscalers, the HUD apart and the cars in
+short parts, the same day: 4,351 ok without the disc (most of the new ones
+are cases of `physics parts`) and 6,555 ok with it, zero failures, the same regression
+images; CTest 12/12 (GCC, three builds with and without the vendors' kits) and
+11/11 (MSVC, also with AddressSanitizer; that build has no SDL and so no
+renderers: their files were compiled with MSVC apart, without a warning).
 Before that, on `claude-features-v2` (2026-12-23): 986 ok without the disc and 3,139 ok with
 `NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest
 10/10 (GCC Debug and Release with FSR, CAS and Steam Audio) and 9/9 (both
@@ -217,7 +271,9 @@ done locally.
 | Compare the GPU renderers with the software one on the mask bit | `NR_TEST_MASK=1` turns both mask settings on for everything drawn; window captures (`--screenshot-at`) at `video.scale = 1`, `internal_resolution = 1`, `scaling = nearest`, one run per `--renderer` (keep them local) |
 | Isolate the GPU model / natives | `--gpu-instant`, `--no-native` |
 | Compare physics settings | `--save-state-at N:FILE` once, then several `--load-state FILE` runs with different `--overclock` / `--physics-step` and `--screenshot-at` (snapshots hold game memory: keep them local) |
+| Complaints of Vulkan | `NR_VK_DEBUG=1` with Khronos' validation layer installed: they go to the log. `NR_VK_DEVICE=n` takes another card, `NR_VK_NO_RAYS=1` leaves its ray tracing out |
 | Look inside the scene effects | `NR_SCENE_DEBUG=N` shows a buffer instead of the picture (1 depth, 2 normal, 3 class, 5 occlusion, 6 motion, 8 probe, 9 ray-traced sun, 11 the view by rays with `rt_light`; list in `scenefx.fx`); `NR_GPU_TIME=1` logs the drawing time including the graphics card (OpenGL) or the time the card itself worked, with the passes with rays apart (Direct3D 12) |
-| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`; `NRLAUNCHER_TAB`, `NRLAUNCHER_LANG` and `NRLAUNCHER_SHOW_PREPARED=1` (rows of features this build cannot run) work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
+| Reproduce a launcher UI problem | build with `-DNR_TEST_HOOKS=ON` (the hooks are not compiled otherwise), then `NRLAUNCHER_TEST_CLICKS="x,y;x,y"` (window pixels, one click every 8 frames), `NRLAUNCHER_SCREENSHOT=out.png NRLAUNCHER_SCREENSHOT_FRAME=N`, `NRLAUNCHER_AUTOPLAY`, `NRLAUNCHER_TEST_POINTER="x,y"` (the pointer rests there), `NRLAUNCHER_TEST_AUDIT=1` (lists every control or choice without an explanation, in every language, and ends; works with `SDL_VIDEO_DRIVER=dummy`); `NRLAUNCHER_TAB`, `NRLAUNCHER_LANG` and `NRLAUNCHER_SHOW_PREPARED=1` (rows of features this build cannot run) work in every build; add `-DNR_SANITIZE=ON` to catch memory errors |
+| Look at the limits at work with little load | with `-DNR_TEST_HOOKS=ON`: `NRENGINE_TEST_HIDDEN=1` (no window), `NRENGINE_TEST_SLOW=N` (everything N times slower), `NRENGINE_TEST_LOAD=N` (the limit sees N times the work), `NRENGINE_TEST_OWN_TIMERS=1` (OpenGL measures); `log_level = 3` writes the figure once a second |
 | Engine log of a launcher session | `nrengine.log` in the settings folder (the previous one is `nrengine.log.1`) |
 | After a crash | `<program>-crash-<date>.txt` in the settings folder: version, commit, cause, last log lines and where to report |

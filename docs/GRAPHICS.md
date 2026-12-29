@@ -27,7 +27,7 @@ widescreen). The implementation is this engine's own.
 
 | Option (`[video]`) | Values | Effect |
 |---|---|---|
-| `renderer` | `auto`, `opengl`, `d3d9`, `d3d10`, `d3d11`, `d3d12`, `software` | API used (see below) |
+| `renderer` | `auto`, `opengl`, `vulkan`, `d3d9`, `d3d10`, `d3d11`, `d3d12`, `software` | API used (see below) |
 | `internal_resolution` | 1–8 | draws the scene at 320×240 × N |
 | `antialiasing` | 1, 2, 4, 8, 16 | real supersampling: 2 = 2×1, 4 = 2×2, 8 = 4×2, 16 = 4×4 samples per pixel, resolved by averaging |
 | `true_color` | 0/1 | Gouraud shading, blending and texture modulation in 24-bit instead of 15-bit |
@@ -102,6 +102,7 @@ limit:
 | Renderer | Maximum per axis (N × grid) | Valid examples |
 |---|---|---|
 | `opengl` | `GL_MAX_TEXTURE_SIZE` / 1024 (16384 → 16) | 4× + AA 16x; 8× + AA 2x |
+| `vulkan` | `maxImageDimension2D` / 1024, up to 16 | as `d3d12` |
 | `d3d12`, `d3d11` (feature level 11_0+) | 16 (16384×8192) | 4× + AA 16x; 8× + AA 2x |
 | `d3d11` at level 10_x, `d3d10` | 8 (8192×4096) | 4× + AA 4x; 2× + AA 16x |
 | `d3d9` | the card's `MaxTextureWidth/Height`, up to 16 | usually 4–16 |
@@ -119,13 +120,14 @@ windows, the console's four semi-transparency modes and dithering. They share
 the replay logic in `src/render/gpu_replay.c`.
 
 `auto` tries, in this order: Windows — Direct3D 11 → OpenGL → Direct3D 10 →
-Direct3D 9 → software; Linux and other systems — OpenGL → software. When a
+Direct3D 9 → software; Linux and other systems — OpenGL → Vulkan → software. When a
 renderer chosen explicitly fails, the engine falls back to the next one and
 logs why.
 
 | API | Platforms | Features used | Notes |
 |---|---|---|---|
 | **OpenGL 3.3 core** | Windows, Linux, BSD | GLSL 3.30 with integer textures (exact palette and 15-bit decoding), framebuffer objects up to `GL_MAX_TEXTURE_SIZE`, blend equations with reverse subtract; functions loaded with `SDL_GL_GetProcAddress` (no GLEW/GLAD needed) | default on Linux; validated with Mesa (llvmpipe) |
+| **Vulkan** | Windows, Linux | Vulkan 1.0 (ray tracing: 1.2 with `VK_KHR_ray_query`); SPIR-V compiled beforehand; its library belongs to the graphics driver and is loaded at run time | since 2026-12-28; everything Direct3D 12 does, and the only one that does it on Linux ([below](#vulkan)) |
 | **Direct3D 12** | Windows 10+ | pre-built PSOs for every blend combination, root constants, 64 MB upload ring (a larger upload is skipped with one warning), explicit barriers, flip-discard swap chain | see validation |
 | **Direct3D 11** | Windows 7+ | Shader Model 4/5 with integers, 16384² render targets, staging copies | default on Windows |
 | **Direct3D 10/10.1** | Windows Vista+ | same SM4 shaders as D3D11 | 8192² limit |
@@ -136,6 +138,52 @@ The Direct3D libraries and the shader compiler (`d3dcompiler_47.dll`, part of
 Windows 8.1+ and of an updated Windows 7) are loaded at run time. OpenGL needs
 a driver that offers a 3.3 core profile (any GPU from about 2010 onwards;
 Mesa 10+ on Linux).
+
+### Vulkan
+
+`src/platform/vulkan/vb_vulkan.c` does what the Direct3D 12 renderer does, on
+Windows and Linux: the replay with MSAA and the mask bit, FXAA, FSR 1.0 and CAS,
+the HUD in a layer, every scene effect, rays traced by the card, DLSS and (on
+Windows) FSR 2/3/4.
+
+- **Shaders.** They are the OpenGL renderer's and `scenefx.fx`, compiled to
+  SPIR-V by `scripts/gen_spirv.py` and kept packed in `spirv.h` (143 KB): who
+  plays or builds needs no shader compiler. The options of a scene effect are
+  specialisation constants, so one program holds all of them and the driver
+  drops what is off. `src/platform/vulkan/vk_glsl.c` gives the text; the test
+  `scene` fails while the compiled programs are not of the current sources.
+  AMD's FSR 1.0 and CAS cannot be kept like this (their code is not in the
+  repository): the build compiles them when it has the code and
+  `glslangValidator`.
+- **Rays by the card** (`rt_dxr`, the same setting as DXR): one tree per mesh and
+  one over the cars, asked with ray queries from the same pixel shaders. Cards
+  without `VK_KHR_ray_query` use the shaders. Whatever Vulkan driver has the
+  extension will do, on Linux too.
+- **Window.** The picture is finished in an image of the window's size and copied
+  to the swap chain at the end, because the formats of swap chains differ.
+- **Diagnosis.** `NR_VK_DEBUG=1` turns on Khronos' validation layer when it is
+  installed and writes its complaints to the log; `NR_VK_DEVICE=n` takes another
+  graphics card; `NR_VK_NO_RAYS=1` leaves the card's ray tracing out;
+  `NR_GPU_TIME=1` measures the card's work.
+
+Checked on 2026-12-28 on Windows 10 with a GeForce RTX 3060 (driver 621.47):
+
+| Check | Result |
+|---|---|
+| The 20 cases of `tests/render_cases.txt` against Direct3D 11 (`rays_high`: Direct3D 12), 960×720 | none failed. Without scene effects within 1/255 (3/255 with FSR 1.0); with them at most 26/255, on one or two pixels of 691,200, and on six in the city at night, as many as Direct3D 12 |
+| Rays by the card and by the shaders | both 12/255 at most from Direct3D 11, on one pixel |
+| DLSS, FSR 2 and FSR 3 | as close to the 16-sample picture as on Direct3D 12, within 0.1 dB ([below](#validation-2026-12-28-1)) |
+| A texture pack (259 pictures, two and three times larger) | drawn; within 1/255 of Direct3D 11, and with scene effects and rays 28/255 at most, on four pixels |
+| Khronos' validation layer over the cases | no complaint about this project's code; AMD's library draws notes about its storage formats |
+| Window | six sizes, VSync on and off, MSAA changed, the renderer closed and opened three times: no fault. In the program itself, hidden: `medium`, and DLSS Quality with widescreen |
+
+The largest load of the card in one second was 13%: no whole race was driven at
+full speed.
+
+
+**Not run yet: Linux.** The code was only compiled there-like (GCC with Unix
+headers); `scripts/test_linux.sh` and `scripts/test_linux_docker.sh` are ready
+for it ([TESTS.md](TESTS.md#linux)). Nor any other graphics card.
 
 **Lighting and shading.** In NASCAR Rumble lighting is computed by the game
 itself (CPU + GTE) and reaches the GPU as per-vertex colours; the console has
@@ -241,6 +289,15 @@ render").
   shadow is valid only while the register still holds the value it
   describes, so code that does not report (routine-level natives, HLE) only
   makes it stale. Instruction-level models report like the interpreter.
+  Vertices are found by value, so three rules keep other numbers out (since
+  2026-12-28): a word between -65536 and 65535 is never a vertex (loop
+  counters became "vertices" after one landed on pixel 0,0), two plain
+  integers written to a word do not take the depth left there by an earlier
+  vertex, and a derived vertex expires with the one it comes from (a 2D
+  corner copied every frame stayed for ever). Before, most derived vertices
+  were false: some 2D pictures were bent or moved (a dark wedge in the cup
+  selection, the second player's HUD drawn away from its place in split
+  screen).
 - **Recorder** (`src/psx/gpu.c`). A polygon with its three vertices found
   gets precise positions and perspective-correct texturing. With only some
   found, it keeps the precise positions within one pixel of the integer
@@ -252,12 +309,13 @@ render").
   sometimes falls on one by chance: everything drawn after the last
   projected polygon is drawn where the game placed it.
 
-Measured on the 5 600-frame single-player race (`--pgxp`): 1 413 742
-polygons precise (444 470 after choosing among same-pixel depths), 2 849
-partial (2 596 with an estimated depth), 2.50 million vertices built by the
-CPU, 33 254 entries replaced for lack of room (0.8 % of the 4.25 million
-hits); 99.87 % of the textured 3D area is drawn with precise positions and
-perspective. The log prints these figures on exit.
+Measured on the 5 600-frame single-player race (`--pgxp`, 2026-12-28):
+1 413 490 polygons precise (445 853 after choosing among same-pixel depths),
+792 partial (552 with an estimated depth), 108 708 vertices built by the CPU
+(2.50 million before the three rules above, nearly all false: only 252
+polygons fewer are precise), no entry replaced for lack of room (33 254
+before). Measured earlier: 99.87 % of the textured 3D area is drawn with
+precise positions and perspective. The log prints these figures on exit.
 
 Cost: a presence filter (one byte per hash) lets most lookups miss without
 touching the table, lookups scan only as far as the stores of the live
@@ -292,6 +350,17 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   Fixed on 2026-12-22: the race results panel switched between 16:9 and
   4:3 every other vblank (the panel's pieces overlap and counted 112 % of
   the screen while covering under half of it).
+- **Menus with a model** (car, cup and track selection). 3D whose vblank also
+  has opaque 2D over 90 % of the screen, behind the model or around it, is a
+  menu and is shown at 4:3 as well; in a race the opaque 2D is the HUD (under
+  1 % for one player, 4 to 7 % in split screen), and fades are not opaque.
+  The drawing of a menu may take two vblanks, the first with the model alone,
+  so 4:3 ends only after three 3D vblanks in a row without that picture.
+  Fixed on 2026-12-28 (reported by the user, seen in a recording): these
+  screens were shown at 16:9 with the menu narrowed piece by piece, and every
+  90 vblanks one triangle of the background was taken for 3D and not
+  narrowed, so the logo and the arrow next to the cars jumped to the right
+  for two pictures; in the cup selection the thumbnails and names did too.
 - **Proportion**. Widescreen needs a 16:9 picture: with `video.widescreen =
   1` the engine shows 16:9 whatever `video.aspect` says (a 4:3 picture
   squeezed the wider view) and opens a 16:9 window; in the launcher,
@@ -312,9 +381,10 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   and, through the extra drawing, the pace): a scripted race diverges from
   the 4:3 run, so it is not used for fidelity tests.
 
-Measured on the same race (`--widescreen`): 714 frames shown at 16:9, 2 003
-at 4:3 (menus and loading), 119 125 HUD primitives and 10 898 billboards
-narrowed; no holes at the edges (29.5 % of the pixels in the outer eighths
+Measured on the same race (`--pgxp --widescreen`, 2026-12-28): 526 frames
+shown at 16:9, 2 191 at 4:3 (menus, selection screens and loading), one switch
+between them in the whole run (the start of the race), 33 564 HUD primitives
+and 10 898 billboards narrowed; two players: one switch as well; no holes at the edges (29.5 % of the pixels in the outer eighths
 filled in compared with the 4:3 view tests, and a test 4.5 times as wide
 adds nothing).
 
@@ -327,14 +397,14 @@ comes from the GPU memory (see "Memory limit" above).
 
 **MSAA** (multisampling, "Anti-aliasing (MSAA)", `video.msaa` 2/4/8; since
 2026-12-23) smooths only polygon edges (not textures) and is cheaper than
-SSAA; the two combine. GPU renderers (OpenGL, Direct3D 9/10/11/12): the
+SSAA; the two combine. GPU renderers (OpenGL, Vulkan, Direct3D 9/10/11/12): the
 high-resolution VRAM target is multisampled, and every time the replay needs
 to read it (a texture drawn from VRAM, a VRAM copy, the mask bit test, the
 displayed area) the region is resolved (samples averaged) into the read copy:
 Direct3D 9 and OpenGL with a blit (`StretchRect`, `glBlitFramebuffer`),
 Direct3D 10/11 with a small shader that reads the samples
-(`Texture2DMS`), Direct3D 12 with `ResolveSubresourceRegion` (its VRAM
-pipelines are rebuilt for the sample count). Each renderer takes the
+(`Texture2DMS`), Vulkan with `vkCmdResolveImage`, Direct3D 12 with
+`ResolveSubresourceRegion` (the VRAM pipelines of both are rebuilt for the sample count). Each renderer takes the
 largest count up to the setting that the device offers, and runs without
 MSAA (with a message) when the multisampled VRAM does not fit in memory. The
 software renderer ignores it.
@@ -366,14 +436,15 @@ than 1/255).
 
 ### What the launcher shows
 
-The launcher offers only what the running build can do. The temporal
-upscalers (DLSS, FSR 2/3/4, frame generation) have no renderer code yet, so
-their rows are hidden and the settings are kept off; MSAA shows on the GPU renderers since 2026-12-23; AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and the
-Steam Audio engine only when its library is next to the programs. The rows
-come back by themselves once the code exists. Developers can show every row
-with the environment variable `NRLAUNCHER_SHOW_PREPARED=1`. The settings in
-`nrengine.ini` and on the command line are unchanged (and ignored by the
-renderers where there is no code).
+The launcher offers only what the running build, the graphics card and the
+renderer can do. DLSS and FSR 2/3/4 appear in builds made with the vendors'
+declarations, on Direct3D 12; a choice whose library is not in the folder is
+marked. AMD FSR 1.0 and CAS appear only in builds made with AMD's code, and
+the Steam Audio engine only when its library is next to the programs.
+Developers can show every row with the environment variable
+`NRLAUNCHER_SHOW_PREPARED=1`. The settings in `nrengine.ini` and on the
+command line are the same in every build (and ignored where there is no
+code).
 
 ## Anisotropic filtering
 
@@ -478,8 +549,9 @@ of the drawing. Frames late because of the emulation leave it alone.
 | Motion blur, depth of field, bloom, lens flare and dirt, chromatic aberration, vignette, grain, heat haze, camera shake, automatic exposure, colour tables | done |
 | Anisotropic filtering, dynamic resolution, draw batching, culling of what is off screen | done |
 | Synthesised sound | done: rain and wind |
-| DLSS, FSR 2/3/4, XeSS | not done: their SDKs are needed |
-| Ray-traced reflections, shadows and global illumination | done: `rt_*`, in pixel shaders or with DXR (Direct3D 12) |
+| DLSS, FSR 2, FSR 3, FSR 4 | done on Direct3D 12 with the vendor's library, which the player supplies ([below](#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4)); FSR 4 not tested |
+| Frame generation, XeSS | not done |
+| Ray-traced reflections, shadows and global illumination | done: `rt_*`, in pixel shaders or by the card (DXR on Direct3D 12, ray queries on Vulkan) |
 | Reflection probes | done: `reflection_probes`, one around the player's car |
 | Tessellation, displacement, terrain, levels of detail | done on the processor: `models`, `terrain`, `draw_distance` |
 | Vegetation, decals | done: `grass`, `decals` |
@@ -540,52 +612,134 @@ field; without brackets, none. "—": not in that scene.
 - With the effects off, Direct3D 12 gives the pixels of Direct3D 11 (within 1
   with MSAA): its new root signature for DXR shows no difference there.
 
-## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4 (prepared, not active yet)
+## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4
 
-One **Upscaler** row lists only what the detected GPU and the chosen renderer
-support; below it come the mode, the frame generation (only when available)
-and, for DLSS, the model. No renderer runs an upscaler yet: the setting is
-saved, logged at start ("upscaler setting not used: ...") and ignored.
+The 3D is drawn small and the vendor's library makes the large picture out
+of it and of the pictures before, with the depth and the motion of every
+pixel. The HUD does not go through it: it is drawn over the result, as sharp
+as the console's pixels allow ([below](#the-hud-apart-from-the-3d)). They run
+on the **Direct3D 12** and **Vulkan** renderers. On Linux only DLSS exists, on
+Vulkan: AMD makes its library for Windows.
 
-| Upscaler | GPUs | Renderer | Modes | Frame generation |
-|---|---|---|---|---|
-| NVIDIA DLSS | GeForce RTX / RTX professional (RTX 20 and newer) | Direct3D 11 or 12 | Native (DLAA), Quality 2/3, Balanced 0.58, Performance 1/2, Ultra Performance 1/3; model CNN (DLSS 2/3) or transformer (DLSS 4) | 2x on RTX 40+, 3x/4x on RTX 50+ (Direct3D 12) |
-| AMD FSR 2 (2.2) | any | Direct3D 12 | Quality 1/1.5, Balanced 1/1.7, Performance 1/2, Ultra Performance 1/3 | none |
-| AMD FSR 3 (3.1) | any | Direct3D 12 | Native AA + the FSR 2 modes | 2x (Direct3D 12) |
-| AMD FSR 4 | AMD RDNA 4 (Radeon RX 9000, Radeon AI PRO R9000) | Direct3D 12 | Native AA + the FSR 2 modes | 2x (Direct3D 12) |
+| Upscaler | Graphics cards | Modes (part of the lines drawn) |
+|---|---|---|
+| NVIDIA DLSS | GeForce RTX and RTX professional (RTX 20 and newer) | Native (DLAA), Quality 0.67, Balanced 0.58, Performance 0.5, Ultra Performance 0.33 |
+| AMD FSR 2 | any | Quality 0.67, Balanced 0.59, Performance 0.5, Ultra Performance 0.33 |
+| AMD FSR 3 | any | Native AA and the modes of FSR 2 |
+| AMD FSR 4 | Radeon RX 6000 to 9000 (RDNA 2 to 4) and the Ryzen with the same graphics; AMD's library decides | Native AA and the modes of FSR 2 |
 
-Settings: `video.upscaler = off | dlss | fsr2 | fsr3 | fsr4`,
+### The library is the player's
+
+The engine carries nothing of NVIDIA's or AMD's. A build made with their
+declarations (`-DNR_DLSS=ON`, `-DNR_FFX=ON`, see
+[BUILD.md](BUILD.md#nvidia-dlss-and-amd-fsr-234)) loads the library from the
+folder of `nrengine.exe`, and **the player puts it there**:
+
+| File | For | Where it comes from |
+|---|---|---|
+| `nvngx_dlss.dll` | DLSS, both renderers | NVIDIA's DLSS SDK, [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS), folder `lib/Windows_x86_64/rel` |
+| `libnvidia-ngx-dlss.so.<version>` | DLSS on Linux | the same, folder `lib/Linux_x86_64/rel` |
+| `amd_fidelityfx_upscaler_vk.dll` | FSR 2, 3 and 4 with Vulkan | as the next one |
+| `amd_fidelityfx_upscaler_dx12.dll` | FSR 2, 3 and 4 with Direct3D 12 | AMD's FSR SDK 2.x, [github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), folder `Kits/FidelityFX/signedbin` |
+
+Their licences are the player's to accept. Without the file the launcher
+marks the choice, and the game says so on the screen, draws without the
+upscaler and goes on. DLSS also needs the NVIDIA driver, which starts it.
+
+### Settings
+
+`video.upscaler = off | dlss | fsr2 | fsr3 | fsr4`,
 `video.upscale_mode = native | quality | balanced | performance |
-ultra_performance`, `video.frame_gen = off | 2x | 3x | 4x`,
-`video.dlss_model = cnn | transformer`.
+ultra_performance`, `video.dlss_model = default | k | l | m` (the network
+DLSS uses; `default` leaves it to NVIDIA).
 
-Not offered: DLSS 1.0 (it never had a public SDK; NVIDIA trained one network
-per game) and Ray Reconstruction (it needs ray tracing). FSR 2/3/4 need
-Direct3D 12 because the FidelityFX SDK targets Direct3D 12 and Vulkan and this
-engine has no Vulkan renderer; for the same reason nothing is offered on Linux
-(OpenGL). FSR 1.0 is a separate window scaling filter, already working (next
-section).
+The size of the 3D follows the window: the internal resolution is the
+smallest whole multiple of the console's 320×240 that is not below the
+mode's part. Quality in a 1280×960 window needs 640 lines, so it draws 720.
+Native keeps the size and only smooths the edges. The row of the internal
+resolution, supersampling, MSAA and FSR 1.0 are left out while an upscaler is
+on; CAS, the scene effects, the screen effects and widescreen work with it.
+With **FPS counter** on, a second line tells which library runs and the two
+sizes. In split screen each player's view is upscaled by itself.
 
-**Detection** (`src/render/gpucaps.c`): PCI vendor (NVIDIA `0x10DE`, AMD
-`0x1002`, from DXGI on Windows and sysfs on Linux) and adapter name — GeForce
-RTX 20/30/40/50, TITAN RTX and Quadro RTX (Turing), RTX A-series (Ampere),
-"Ada Generation" and "Blackwell" professional cards; Radeon RX 9000 and
-Radeon AI PRO R9000 (RDNA 4). Once an SDK is integrated, its own capability
-query (NVIDIA NGX, AMD FidelityFX) becomes the authority, because it also
-checks the driver. The engine applies the same rules as the launcher
-(`nr_upscale_sanitize`).
+A picture that was drawn for the console has few details to win back. What
+the upscalers give here is smooth, steady edges and distant scenery for less
+work of the card than the same picture drawn large.
 
-**What the integration still needs.**
+### Not done
 
-1. The SDKs, kept **outside** the repository: NVIDIA DLSS
-   (`-DNR_DLSS=ON -DNR_DLSS_SDK_DIR=...`) and AMD FidelityFX
-   (`-DNR_FFX=ON -DNR_FFX_SDK_DIR=...`). The DLSS DLL is proprietary and ships
-   next to the executables under NVIDIA's licence, never in git.
-2. The dispatch in the Direct3D 11/12 renderers with a lower-resolution
-   target (`nr_upscale_input_size`). The per-pixel depth, the motion and the
-   sub-pixel jitter they need exist since the scene effects
-   (`src/render/scenefx.c`). Frame generation is limited by the game's own
-   frame rate (about 30–40 fps in a race).
+- **Frame generation** (DLSS 3/4 and FSR 3/4). `video.frame_gen` is read and
+  turned off. It needs the vendors' other libraries and a presentation of its
+  own, and the game's pace of 20 to 30 pictures a second is below what both
+  vendors ask as a start.
+- DLSS on Direct3D 11, and FSR 2/3/4 on Linux: AMD's Vulkan library is a
+  Windows DLL.
+- DLSS 1.0 (one network per game, never public) and Ray Reconstruction.
+- XeSS (Intel's SDK).
+
+### How it works
+
+`src/render/upscale.c` holds the rules (which card, which size),
+`src/platform/upscalers.c` talks to the libraries, and
+`src/render/scenefx.c` makes what they ask for: the 3D without the HUD in
+linear light, the depth, the motion in pixels and the shift of the picture,
+a different one for every frame, that lets several pictures add up to a finer
+one. The upscaler takes the place of the engine's own TAA/TSR, before the
+lens effects. A cut of the camera, a new race or a change of size starts the
+history again.
+
+### Validation (2026-12-28)
+
+GeForce RTX 3060, driver of the machine, DLSS 310.9.16, FSR 2.3.4 and 3.1.6
+(SDK 2.4.0). `nr_render_check` with `tests/upscale_cases.txt`
+([TESTS.md](TESTS.md#renderers-against-each-other-nr_render_check)): the 3D is
+drawn at 320×240 and enlarged to 640×480 (Performance), and compared with the
+same moment drawn at 640×480 with 16 samples per pixel. Higher is closer.
+
+| Moment | DLSS | FSR 3 | FSR 2 |
+|---|---:|---:|---:|
+| Paused race (nothing moves; 70 fields) | 36.0 dB | 30.9 dB | 29.6 dB |
+| Race (40 fields) | 28.8 dB | 26.1 dB | 25.5 dB |
+| Race in split screen | 29.9 dB | 27.1 dB | not run |
+
+The numbers are those of Direct3D 12; Vulkan gave the same within 0.1 dB.
+
+In an earlier run of the same kind the plain picture enlarged gave 28.7 dB
+in the pause and 27.9 dB in the race, and the engine's own TSR 24.8 dB in
+the race. So the upscalers win clearly where the picture holds still, DLSS
+also in motion; FSR in motion is smoother than the plain picture but not
+closer to the reference. With the shift or the motion given the wrong way
+round every number falls (DLSS 31.6 and 27.2, FSR 3 30.4 and 23.7), which
+checks the signs.
+
+| Check | Result |
+|---|---|
+| The program itself, Direct3D 12 | DLSS Quality, FSR 3 Performance, DLSS with `preset = high`, widescreen, split screen: pictures correct, HUD sharp |
+| Library missing, wrong renderer, card not supported | a message on the screen and in the log, the game goes on without it |
+| **Not tested** | FSR 4 (the RTX 3060 cannot run it: AMD's library does not offer it there), any Radeon or Arc card, other RTX cards, whole races at full speed |
+
+## The HUD apart from the 3D
+
+With an upscaler, FSR 1.0 or CAS on, the 2D that the game draws after the 3D
+(speedometer, map, position, messages, the pause menu) goes to a picture of
+its own and is put over the finished one. Upscaling and sharpening see the
+3D only: no halos around the digits, no smear of the last pictures.
+
+The game draws both into the same frame, with the console's blending. The
+command list tells where the last projected polygon of the frame is
+(`split` in `src/render/rlist.h`). What comes after it goes into a transparent
+layer as fine as the window asks for, which keeps for every pixel a colour to
+add and the share of the picture that stays: every blending mode of the
+console can be written that way. The layer is put over the enlarged picture.
+In split screen the 2D of player 1 comes before the 3D of player 2 and has its
+part of the same layer.
+
+A frame without 3D (menus, loading, videos) goes through FSR 1.0 and CAS
+whole, as before. With all three off nothing changes: the frame is drawn in
+one piece.
+
+Compared with the frame drawn in one piece, on the same renderer, and between
+the GPU renderers: see the `hud_*` cases of `tests/render_cases.txt`.
 
 ## AMD FSR 1.0 and AMD FidelityFX CAS
 
@@ -616,12 +770,9 @@ what EASU and RCAS expect; CAS squares its inputs and takes the square root
 of its result (AMD's gamma 2.0 approximation for 8-bit pictures). Tone
 mapping itself converts to linear and back (`nr_gfx_grade_pixel`).
 
-The game's HUD (speedometer, map, position, messages) is not a separate
-layer: the console draws it into the same frame as the 3D, with the same
-blending, so it goes through FSR and CAS like the rest. Drawing it after
-the upscaling would need the 2D primitives of each frame rendered apart and
-composited at the window resolution (the widescreen code already tells them
-apart); it is not done.
+Since 2026-12-28 the HUD of a race does not go through FSR and CAS: it is
+drawn apart and put over the result ([above](#the-hud-apart-from-the-3d)). It
+gets the same tone mapping and colour. The measurements below are from before.
 
 **Noise floor (ours).** Around CAS and RCAS the engine leaves pixels whose
 3×3 neighbourhood spans less than about one 15-bit step unsharpened
@@ -642,7 +793,7 @@ to the window, then RCAS sharpens it.
 | Setting | `video.scaling = fsr1`, `video.fsr1_sharpness = 0.2` (0 sharpest … 2 softest); `--scaling fsr1 --fsr-sharpness S` |
 | Renderers | OpenGL 3.3, Direct3D 10/11/12 (and `auto`); not Direct3D 9 (AMD's code needs integer shader operations) nor software |
 | Applies | only when the window area is larger than the picture on one axis and smaller on none; otherwise the bilinear filter is used for that frame |
-| With an upscaler | independent: an upscaler (or DLAA / Native AA) would produce the picture, FSR 1.0 scales it to the window |
+| With an upscaler | left out: the upscaler already makes the picture as large as the window |
 
 Details of this integration:
 
@@ -742,6 +893,43 @@ Run in a window on Windows 10 with an NVIDIA GeForce RTX 3060 (driver
 | `original` | console pace (≈59.82 Hz video; the game decides how many frames it draws) |
 | `30`, `20` | limits **presentation** to 30/20 frames per second; the game keeps its original pace (sound and gameplay unchanged) |
 | `60` | unlocked: turns off the GPU timing model and runs the emulated CPU 3× faster so the game can produce up to 60 frames per second. Combine it with the 60 Hz physics step (`engine.physics_step = 60`) for constant handling |
+
+## Limit of the graphics card
+
+`engine.gpu_limit` (launcher: General > **Graphics card limit**) = 75, 50 or 25
+percent, for less heat and noise; `engine.cpu_limit` does the same with the
+processor, by running the game on that part of its logical processors only.
+
+**What is measured** (`src/platform/gpuload.c`, ten times a second): the time
+the card worked for the game, from the counters behind the Task Manager, each
+stretch counted at the clock the card had. A card with little to do slows its
+clock down and is then busy most of the time with very little work: an RTX 3060
+at 210 of its 2,130 MHz took 15 to 18 of its 170 W while it was "busy" from 30
+to over 100% of the time (engines added up). Counted by time alone, a limit of
+25% would leave a race at the console's resolution with a few pictures a
+second, for a card that is cold already. So 25% means a quarter of the work the
+card can do, and **the Task Manager may show more**. The FPS counter shows the
+figure the limit goes by. Without the clock (drivers from before 2018, Linux)
+the time counts as it is, which is stricter; on Linux it comes from the
+kernel's drivers, or from OpenGL's own timers with NVIDIA's.
+
+**What it does** (`src/render/gpulimit.c`), in this order, over any second:
+
+1. only pictures that differ from the one on the screen are shown;
+2. the supersampling and then the internal resolution go down, as far as the
+   measurement says is needed;
+3. fewer of the new pictures are shown.
+
+It takes one to three seconds to act when a heavy scene begins, does not judge
+the first second and a half of a renderer, and gives everything back when there
+has been room for five seconds (longer each time that proves too early). The
+game keeps its own pace throughout. Other programs that use the card at the
+same time make the game's own share look larger.
+
+Checked on 2026-12-28: against a simulated card at the three limits
+(`nr_scene_tests`), and with Direct3D 12 and OpenGL on the RTX 3060 in slow
+motion (the game five times slower, the load scaled up for the limiter), so
+that the card stayed below a quarter of its time.
 
 ## Intro and FMV playback speed
 

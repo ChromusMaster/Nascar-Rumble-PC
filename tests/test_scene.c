@@ -4,11 +4,15 @@
 #include "render/scenefx.h"
 #include "render/scene_files.h"
 #include "render/dynres.h"
+#include "render/gpulimit.h"
 #include "render/pgxp.h"
 #include "render/gpu_replay.h"
 #include "app/scene_light.h"
 #include "audio/ambience.h"
 #include "platform/win32/d3d12_dxil.h"
+#include "platform/vulkan/vk_glsl.h"
+#include "platform/vulkan/spirv.h"
+#include "common/inflate.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -308,6 +312,61 @@ static void test_dynres(void)
     CHECK(d.now == 3);
 }
 
+/* a card for which a new picture takes `ms` at the player's settings: half a
+ * minute of a game that draws 30 pictures a second; the largest share of a
+ * second after the first ones, and how many pictures a second were shown */
+static double limited_card(nr_gpulimit *g, double ms, double from, double seconds, double *shown)
+{
+    static double work[4000];
+    double worst = 0.0, total = 0.0, n = 0.0;
+    int i, k, frames = (int)(seconds * 60.0);
+    for (i = 0; i < frames && i < 4000; i++) {
+        double t = from + i / 60.0, c = g->step[g->at].cost / g->step[0].cost * ms / 1e3, second = 0.0;
+        work[i] = 0.0;
+        if (i % 2 == 0) work[i] += c * 0.8;                              /* drawing the game's frame */
+        if (nr_gpulimit_show(g, t, i % 2 == 0)) { work[i] += c * 0.2; n += 1.0; }
+        total += work[i];
+        if (i % 6 == 5) nr_gpulimit_reading(g, t, from + total);
+        if (i >= 330) { for (k = i - 59; k <= i; k++) second += work[k]; if (second > worst) worst = second; }
+    }
+    if (shown) *shown = n / seconds;
+    return worst;
+}
+
+static void test_gpulimit(void)
+{
+    nr_gpulimit g;
+    double shown;
+    int i, low;
+    nr_gpulimit_init(&g, 0, 4, 16);
+    CHECK(g.limit == 0.0 && nr_gpulimit_show(&g, 1.0, false) && !nr_gpulimit_reading(&g, 1.0, 1.0));
+    /* the steps go down to the console's own size, each one lighter */
+    nr_gpulimit_init(&g, 25, 4, 16);
+    CHECK(g.step[0].internal == 4 && g.step[0].aa == 16 && g.step[g.nstep - 1].internal == 1 && g.step[g.nstep - 1].aa == 1);
+    for (i = 1; i < g.nstep; i++) CHECK(g.step[i].cost < g.step[i - 1].cost);
+    /* room enough: nothing changes, and every new picture is shown once */
+    CHECK(limited_card(&g, 4.0, 10.0, 30.0, &shown) < 0.25 && g.at == 0 && shown > 29.0 && shown < 31.0);
+    /* too much work: kept below the limit, whatever it takes */
+    nr_gpulimit_init(&g, 25, 4, 16);
+    CHECK(limited_card(&g, 30.0, 10.0, 30.0, &shown) <= 0.25 && g.at > 0 && shown > 25.0);
+    nr_gpulimit_init(&g, 50, 4, 16);
+    low = 0;
+    CHECK(limited_card(&g, 30.0, 10.0, 30.0, NULL) <= 0.50);
+    low = g.at;
+    nr_gpulimit_init(&g, 75, 4, 16);
+    CHECK(limited_card(&g, 30.0, 10.0, 30.0, NULL) <= 0.75 && g.at <= low);
+    /* the same card with nothing left to give up: fewer pictures */
+    nr_gpulimit_init(&g, 25, 1, 1);
+    limited_card(&g, 60.0, 10.0, 30.0, &shown);
+    CHECK(g.at == 0 && g.every > 1 && shown < 20.0 && shown > 4.0);
+    /* the settings come back when there is room again */
+    nr_gpulimit_init(&g, 25, 3, 1);
+    limited_card(&g, 30.0, 10.0, 10.0, NULL);
+    CHECK(g.at > 0);
+    limited_card(&g, 1.0, 100.0, 60.0, NULL);
+    CHECK(g.at == 0 && g.every == 1);
+}
+
 /* The programs with DXR are compiled beforehand (scripts/gen_dxr.py): the
  * compiled ones must be of the sources as they are now. */
 static void test_dxr(const char *dir)
@@ -337,19 +396,52 @@ static void test_dxr(const char *dir)
     }
 }
 
+/* the programs of the Vulkan renderer are of the current sources */
+static void test_spirv(const char *dir)
+{
+    u8 *all = dir ? NULL : (u8 *)malloc(NR_SPIRV_SIZE);
+    size_t n = 0;
+    int k;
+    if (!dir) CHECK(all && nr_inflate_raw((const u8 *)k_spirv_packed, NR_SPIRV_PACKED, all, NR_SPIRV_SIZE, &n, NULL) && n == NR_SPIRV_SIZE);
+    CHECK(dir || NR_SPIRV_COUNT == NR_VKS_COUNT);
+    for (k = 0; k < NR_VKS_COUNT; k++) {
+        char *t = nr_vk_source(k);
+        u32 crc = t ? nr_crc32(0, t, strlen(t)) : 0;
+        CHECK(t != NULL);
+        if (t && dir) {
+            char p[600];
+            FILE *f;
+            snprintf(p, sizeof(p), "%s/%d.%s", dir, k, k == NR_VKS_VS ? "vert" : "frag");
+            f = fopen(p, "wb");
+            if (f) { fputs(t, f); fclose(f); }
+            printf("%d %08x %d\n", k, (unsigned)crc, k >= NR_VKS_RAYS);
+        } else if (t && all && k < NR_SPIRV_COUNT) {
+            u32 magic = 0;
+            CHECK(k_spirv[k].crc == crc && k_spirv[k].size > 100 && (size_t)k_spirv[k].at + k_spirv[k].size <= n);
+            if ((size_t)k_spirv[k].at + 4 <= n) memcpy(&magic, all + k_spirv[k].at, 4);
+            CHECK(magic == 0x07230203u);
+        }
+        free(t);
+    }
+    free(all);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "--dump-spirv") == 0) { test_spirv(argv[2]); return g_failed ? 1 : 0; }
     if (argc == 3 && strcmp(argv[1], "--dump-dxr") == 0) { test_dxr(argv[2]); return 0; }
     nr_log_set_level(NR_LOG_ERROR);
     test_settings();
     test_files();
     test_sources();
     test_dxr(NULL);
+    test_spirv(NULL);
     test_batching();
     test_places();
     test_light();
     test_ambience();
     test_dynres();
+    test_gpulimit();
     printf("scene tests: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

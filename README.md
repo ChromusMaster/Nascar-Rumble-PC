@@ -69,6 +69,7 @@ and the test suite verifies it.
 
 <p align="center">
   <img src="docs/images/launcher-general.png" width="49%" alt="Launcher, General tab: disc detected and ready">
+  <img src="docs/images/launcher-tips.png" width="49%" alt="Launcher: the explanation of an option and of each of its choices">
   <img src="docs/images/launcher-graphics.png" width="49%" alt="Launcher, Graphics tab: renderer, internal resolution, SSAA, MSAA and FXAA">
   <img src="docs/images/launcher-scene.png" width="49%" alt="Launcher, Scene tab: quality level, shadows, reflections, weather, lens effects">
   <img src="docs/images/launcher-scene-3d.png" width="49%" alt="Launcher, second page of the Scene tab: depth buffer, curved models and track, marks, ray tracing">
@@ -96,34 +97,37 @@ refused native calls and frames identical to the standard engine. See the
 | 3D race with AI cars, HUD, music and sound effects | ✅ |
 | Memory card saving and loading | ✅ |
 | Steady physics step (handling independent of frame drops) | ✅ |
-| Renderers: Direct3D 9/10/11/12, OpenGL 3.3, software; up to 8× resolution, 16× supersampling | ✅ |
+| Collisions, ground and springs worked out twice as often, off by default ([CONFIG.md](docs/CONFIG.md#5-physics-step-handling-and-collisions)) | ✅ measured; whole races by hand pending |
+| Renderers: Vulkan and OpenGL 3.3 (Windows, Linux), Direct3D 9/10/11/12, software; up to 8× resolution, 16× supersampling | ✅ |
 | Keyboard and generic USB controllers (system driver or direct HID), remapping | ✅ |
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | CHD disc images (MAME format, version 5: LZMA, deflate and FLAC CD codecs), read with the engine's own code | ✅ |
 | Mods: asset packs (textures, models, sound effects, music and speech, with a dump to start from), cheats, telemetry (F10) | ✅ |
-| 3D sound: the game's sounds placed around the camera (speakers, 5.1/7.1, headphones with HRTF), ray tracing on the track mesh (occlusion, echoes, reverb; surface materials from the track's textures), 48/96 kHz output; own engine or Valve's Steam Audio ([AUDIO.md](docs/AUDIO.md)) | ✅ |
+| 3D sound: the game's sounds placed around the camera (speakers, 5.1/7.1, headphones with HRTF; in split screen around each player's own camera), ray tracing on the track mesh (occlusion, echoes, reverb; surface materials from the track's textures), 48/96 kHz output; own engine or Valve's Steam Audio ([AUDIO.md](docs/AUDIO.md)) | ✅ |
+| Limit of the processor and of the graphics card (25, 50, 75% or none), for less heat; an explanation of every option and choice in the launcher | ✅ |
 | Crash and error reports that say where to report | ✅ |
 | PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
-| Upscalers: NVIDIA DLSS (RTX), AMD FSR 2/3 (any GPU), FSR 4 (RDNA 4), with frame generation: detection, settings and launcher options ready; renderer integration pending | 🔧 prepared |
+| Upscalers on Direct3D 12 and Vulkan: NVIDIA DLSS (GeForce RTX), AMD FSR 2 and 3 (any card), FSR 4 (Radeon RX 6000 to 9000). NVIDIA's and AMD's libraries are not included: **you supply the file** ([how](docs/CONFIG.md#dlss-and-fsr-the-file-you-supply)). Developed and tested with DLSS 310.9.16, FSR 2.3.4 and 3.1.6 on a GeForce RTX 3060 | ✅ FSR 4 not tested; no frame generation |
+| HUD drawn apart from the 3D with an upscaler, FSR 1.0 or CAS, so it stays sharp and clean (GPU renderers) | ✅ |
 | Anti-aliasing: SSAA up to 16× (every renderer), MSAA 2x/4x/8x (GPU renderers), FXAA (every renderer) | ✅ |
-| AMD FSR 1.0 window scaling (any GPU; OpenGL, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
+| AMD FSR 1.0 window scaling (any GPU; OpenGL, Vulkan, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Vulkan, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
 | Anisotropic filtering up to 16x and dynamic resolution (GPU renderers) | ✅ |
 | Scene effects (GPU renderers, off by default): ambient occlusion and bounced light, sun shadows, reflections, highlights by surface, fog and light shafts, clouds, rain and snow, TAA/TSR/SMAA, motion blur, depth of field, bloom and lens effects, `.hdr` sky, `.cube` colour tables; the HUD stays sharp over them ([GRAPHICS.md](docs/GRAPHICS.md#scene-effects)) | ✅ four tracks checked |
-| The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks; reflection probe and ray tracing on any card (OpenGL, Direct3D 10–12), by its ray tracing units with DXR on Direct3D 12; models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ four tracks checked |
+| The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks; reflection probe and ray tracing on any card (OpenGL, Vulkan, Direct3D 10–12), by its ray tracing units on Direct3D 12 and Vulkan; models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ four tracks checked |
 | Two-player split screen | Two scripted runs reached racing. Full races remain open. |
 | Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
-| PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12; a 16:9/4:3 flicker on the selection screens reported by the user was not reproduced yet | ✅ |
+| PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12 | ✅ |
 
-Last verification (2026-12-28, branch `claude-features-v3`, Windows, GCC
+Last verification (2026-12-28, branch `claude-features-v4`, Windows, GCC
 16.2 + SDL3 and MSVC, warnings as errors): every program builds with GCC, all
 test programs pass (12 with GCC, 11 with MSVC), and the game suite with the
-reference disc (3,139 checks with `NR_TEST_GEOMETRY=1`) reproduces the golden
+reference disc (6,555 checks with `NR_TEST_GEOMETRY=1`) reproduces the golden
 VRAM checksums (`boot400=9B2E1255`, `race5600=6FA475B2`,
 `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). The GPU renderers
-were compared with each other in 15 scenes, ray tracing with DXR included,
-without a failure (numbers in
+were compared with each other in 20 scenes, Vulkan and ray tracing by the card
+included, without a failure (numbers in
 [GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-28)). All of it ran within a
 quarter of the processor and of the graphics card
 ([TESTS.md](docs/TESTS.md#measured-2026-12-28)).
@@ -135,7 +139,7 @@ and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 |---|---|
 | Windows 10 (x86-64) | built with MinGW-w64 GCC and SDL3; boot to race verified; every renderer starts |
 | Windows 7 SP1 / 8.x / 11 | supported by the code (Windows 7 API level); not tested on real hardware |
-| Linux (x86-64) | GCC and Clang, SDL3 or SDL2; unit tests and sanitizers pass in CI (2026-12-15); boot to race verified with OpenGL (Mesa) in earlier builds |
+| Linux (x86-64) | GCC and Clang, SDL3 or SDL2; unit tests and sanitizers pass in CI (2026-12-15); boot to race verified with OpenGL (Mesa) in earlier builds; the Vulkan renderer not run there yet |
 | Debian 13 / Ubuntu 26.04 | `.deb` built for both; not yet installed on a clean system |
 | macOS | not supported |
 
@@ -173,7 +177,7 @@ src/
   psx/                  # PlayStation core: CPU, GTE, GPU, SPU, MDEC, CD-ROM, DMA, timers, SIO, HLE kernel
   native/               # native reimplementations of game routines
   render/               # render command list, software renderer, PGXP, post-processing
-  platform/             # SDL frontend, OpenGL and Direct3D backends, system information
+  platform/             # SDL frontend, OpenGL, Vulkan and Direct3D backends, system information
   launcher/             # nrlauncher, localisation, embedded font
   app/                  # options, game start, frame loop, headless runner, game state in RAM, audio output
   audio/                # 3D sound: placement, head model, ray tracing on the track, optional Steam Audio
@@ -203,10 +207,10 @@ docs/                   # documentation (English)
 **1. Install the tools.** Windows, with [MSYS2](https://www.msys2.org/) (UCRT64):
 
 ```sh
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-sdl3
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-vulkan-headers
 ```
 
-Debian/Ubuntu: `sudo apt install build-essential cmake libsdl3-dev`.
+Debian/Ubuntu: `sudo apt install build-essential cmake libsdl3-dev libvulkan-dev`.
 
 **2. Build.** Development builds treat warnings as errors:
 
@@ -254,7 +258,7 @@ flowchart LR
         cpu <--> native
     end
     core --> rlist["Render command list"]
-    rlist --> render["Renderers<br/>D3D9/10/11/12 · OpenGL · software"]
+    rlist --> render["Renderers<br/>D3D9/10/11/12 · Vulkan · OpenGL · software"]
     core --> audio["Audio output<br/>(console stereo, or 3D sound<br/>with ray tracing)"]
     audio --> sdl["SDL audio"]
     launcher["nrlauncher<br/>(settings)"] --> engine["nrengine<br/>(window)"]

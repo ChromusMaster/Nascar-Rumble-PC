@@ -35,6 +35,11 @@ MODEL_ONLY += [(0x80065B84, 204), (0x8009E1F0, 1380), (0x80059510, 28), (0x8001C
                (0x8009F010, 32), (0x80065A08, 920), (0x80076BC8, 200), (0x80076D10, 120),
                (0x80058AC0, 384), (0x80016190, 208), (0x80090984, 260), (0x800447B8, 396),
                (0x80094510, 2240), (0x8009FD20, 256), (0x8009AB20, 636)]
+# The cars: the update of all of them once per frame (steering, engine, springs,
+# walls, ground, contact between cars) and what the two kinds of car, the
+# player's and the computer's, answer to the game's messages. Everything they
+# call comes with them.
+MODEL_ONLY += [(0x80030CAC, 728), (0x80030F84, 936), (0x80060190, 944), (0x8002C894, 424)]
 
 
 def routine_ranges():

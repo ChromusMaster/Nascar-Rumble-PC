@@ -35,18 +35,29 @@ struct nr_vbackend {
     char description[160];        /* adapter / API details for the log */
     bool gpu_hires;               /* rasterises the render command list itself */
     bool needs_gl_window;         /* the SDL window must be created with SDL_WINDOW_OPENGL */
+    bool needs_vk_window;         /* ... with SDL_WINDOW_VULKAN (not when offscreen) */
     int max_vram_scale;           /* largest supported scale per axis (internal x AA) */
     bool offscreen;               /* set before init: the window is never shown, only capture_next sees it */
+    /* set before init: measure how long the card works for this renderer, in
+     * seconds (gpu_worked). Only OpenGL does; for systems that do not tell it
+     * themselves (gpuload.h) */
+    bool measure;
+    double gpu_worked;
     void *impl;
     /* set by the frontend before present(): the backend then copies the
      * presented image (window contents) into cap_px (RGBA, owned by it) */
     bool capture_next;
     u32 *cap_px;
     int cap_w, cap_h;
+    /* the temporal upscaler at work ("NVIDIA DLSS 310.9.16"), empty without
+     * one; upscaler_failed: the settings ask for one that does not work here,
+     * and this says why */
+    char upscaler[200];
+    bool upscaler_failed;
     /* set by present() when the GPU device was lost or removed (driver
      * update/crash, GPU reset): the frontend then recreates the renderer */
     bool device_lost;
-    /* window: platform handle (HWND for Direct3D, SDL_Window* for OpenGL and software) */
+    /* window: platform handle (HWND for Direct3D, SDL_Window* for OpenGL, Vulkan and software) */
     bool (*init)(nr_vbackend *b, void *window, const nr_gfx_settings *s, char *err, size_t errlen);
     /* settings changed; returns false if they cannot be applied (kept old) */
     bool (*configure)(nr_vbackend *b, const nr_gfx_settings *s);
@@ -67,6 +78,9 @@ void nr_video_frame_rect(const nr_gfx_settings *s, const nr_vpresent *p, int win
 
 bool nr_vb_software_create(nr_vbackend *b);
 bool nr_vb_opengl_create(nr_vbackend *b);
+#ifdef NR_VULKAN
+bool nr_vb_vulkan_create(nr_vbackend *b);
+#endif
 #ifdef _WIN32
 bool nr_vb_d3d9_create(nr_vbackend *b);
 bool nr_vb_d3d10_create(nr_vbackend *b);

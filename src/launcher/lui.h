@@ -15,6 +15,8 @@ typedef enum { LK_NONE = 0, LK_UP, LK_DOWN, LK_LEFT, LK_RIGHT, LK_ENTER, LK_BACK
 
 #define LUI_POPUP_MAX 64
 #define LUI_POPUP_TEXT 160
+#define LUI_TIP_MAX 16
+#define LUI_TIP_MS 450           /* the pointer rests this long before the explanation shows */
 
 typedef struct { int x, y, w, h; } lui_rect;
 
@@ -44,9 +46,24 @@ typedef struct {
     int popup_result_id;
     /* slider drag */
     int drag_id;
-    /* help text of the hovered/focused row */
-    const char *help;
-    bool help_from_focus;
+    /* explanation (tooltip) of the hovered control, or of the one chosen with
+     * the keyboard or the controller */
+    u32 now;                    /* milliseconds; the caller sets it every frame */
+    int tip_id;                 /* control it is of, -1 none */
+    int tip_next;
+    u32 frame, tip_seen;
+    u32 tip_since;
+    lui_rect tip_at;
+    const char *tip_title, *tip_help, *tip_choices;
+    char tip_label[LUI_TIP_MAX][LUI_POPUP_TEXT];   /* the choices, "" = not in this list */
+    int tip_current;
+    /* the open list explains its items */
+    lui_rect popup_box;
+    const char *popup_choices;
+    u8 popup_part[LUI_POPUP_MAX];
+    /* checks that nothing is left unexplained (test hook) */
+    bool audit;
+    int audited, unexplained;
 } lui;
 
 /* colours (RGBA, R in the low byte) */
@@ -74,8 +91,11 @@ int lui_text_w(const lui *u, int size, const char *t);
 void lui_text_fit(lui *u, int x, int y, int px, u32 c, const char *t, int max_w);
 
 bool lui_hover(const lui *u, lui_rect r);
-/* sets the help line when the next control is hovered or focused */
-void lui_help(lui *u, const char *help);
+/* What the next control is for: shown next to it after a moment. choices: one
+ * explanation per item of the list (or for yes and no), in order, separated
+ * by '|'; part, when not NULL, gives the explanation that belongs to each
+ * item. The texts must outlive the frame. choices "": the names say it all. */
+void lui_help(lui *u, const char *title, const char *help, const char *choices, const int *part);
 
 /* controls (rectangles in logical units); return the new value */
 int lui_combo(lui *u, lui_rect r, const char *const *items, int n, int cur);

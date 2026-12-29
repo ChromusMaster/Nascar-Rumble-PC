@@ -15,6 +15,7 @@
 #include "../src/render/ffx.h"
 #include "../src/render/fxaa.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -280,7 +281,10 @@ static void test_upscale(void)
         { 0x1002, "AMD Radeon RX 9070 XT", 0, 4 },
         { 0x1002, "AMD Radeon RX 9060 XT", 0, 4 },
         { 0x1002, "AMD Radeon AI PRO R9700", 0, 4 },
-        { 0x1002, "AMD Radeon RX 7900 XTX", 0, 0 },
+        { 0x1002, "AMD Radeon RX 7900 XTX", 0, 3 },
+        { 0x1002, "AMD Radeon RX 6600", 0, 2 },
+        { 0x1002, "AMD Radeon RX 5700 XT", 0, 0 },
+        { 0x1002, "AMD Radeon(TM) 890M Graphics", 0, 3 },
         { 0x1002, "AMD Radeon RX 580", 0, 0 },
         { 0x8086, "Intel(R) Arc(TM) A770 Graphics", 0, 0 },
         { 0x1002, "RTX 4090 (name of another vendor)", 0, 0 },
@@ -303,6 +307,10 @@ static void test_upscale(void)
     CHECK(!nr_upscaler_gpu_ok(&g, GFX_UPSCALER_DLSS) && nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR3));
     nr_gpu_detect(0x1002, "AMD Radeon RX 9070 XT", &g);
     CHECK(nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR4) && !nr_upscaler_gpu_ok(&g, GFX_UPSCALER_DLSS));
+    nr_gpu_detect(0x1002, "AMD Radeon RX 6600", &g);
+    CHECK(nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR4));
+    nr_gpu_detect(0x1002, "AMD Radeon RX 5700 XT", &g);
+    CHECK(!nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR4) && nr_upscaler_gpu_ok(&g, GFX_UPSCALER_FSR3));
     /* modes and ratios */
     CHECK(!nr_upscale_mode_ok(GFX_UPSCALER_FSR2, GFX_UPSCALE_NATIVE) && nr_upscale_mode_ok(GFX_UPSCALER_FSR3, GFX_UPSCALE_NATIVE) &&
           nr_upscale_mode_ok(GFX_UPSCALER_DLSS, GFX_UPSCALE_NATIVE));
@@ -312,25 +320,66 @@ static void test_upscale(void)
     CHECK(w == 1000 && h == 1000);
     nr_upscale_input_size(GFX_UPSCALER_FSR2, GFX_UPSCALE_PERFORMANCE, 2560, 1440, &w, &h);
     CHECK(w == 1280 && h == 720);
+    /* the internal resolution for a window: whole multiples of the console's,
+     * never less than the share of the mode */
+    {
+        static const struct { nr_gfx_upscaler u; nr_gfx_upscale_mode m; nr_gfx_aspect a; int w, h, max, scale; float out; } p[] = {
+            { GFX_UPSCALER_DLSS, GFX_UPSCALE_QUALITY, GFX_AR_4_3, 1920, 1080, 8, 3, 4.5f },
+            { GFX_UPSCALER_DLSS, GFX_UPSCALE_PERFORMANCE, GFX_AR_4_3, 1920, 1080, 8, 3, 4.5f },
+            { GFX_UPSCALER_FSR3, GFX_UPSCALE_ULTRA_PERFORMANCE, GFX_AR_4_3, 1920, 1080, 8, 2, 4.5f },
+            { GFX_UPSCALER_DLSS, GFX_UPSCALE_QUALITY, GFX_AR_16_9, 1920, 1080, 8, 4, 6.0f },       /* 1920 wide: 1440 lines, shown as 1080 */
+            { GFX_UPSCALER_FSR2, GFX_UPSCALE_QUALITY, GFX_AR_4_3, 3840, 2160, 8, 6, 9.0f },
+            { GFX_UPSCALER_FSR2, GFX_UPSCALE_QUALITY, GFX_AR_4_3, 3840, 2160, 2, 2, 6.0f },        /* little memory: three times at most */
+            { GFX_UPSCALER_FSR3, GFX_UPSCALE_NATIVE, GFX_AR_4_3, 1920, 1080, 8, 5, 5.0f },
+            { GFX_UPSCALER_FSR3, GFX_UPSCALE_QUALITY, GFX_AR_4_3, 200, 150, 8, 1, 1.0f },
+        };
+        for (i = 0; i < NR_ARRAY_COUNT(p); i++) {
+            nr_gfx_defaults(&s);
+            s.internal_scale = 7; s.antialias = 16; s.msaa = 4;
+            s.upscaler = p[i].u; s.upscale_mode = p[i].m; s.aspect = p[i].a;
+            nr_upscale_plan(&s, p[i].w, p[i].h, p[i].max);
+            if (s.internal_scale != p[i].scale || fabsf(s.upscale_out - p[i].out) > 0.001f || s.antialias != 1 || s.msaa != 1) {
+                fprintf(stderr, "FAIL plan %u: %dx to %.2f\n", (unsigned)i, s.internal_scale, (double)s.upscale_out);
+                failures++;
+            }
+        }
+        nr_gfx_defaults(&s);
+        s.internal_scale = 7; s.antialias = 16;
+        nr_upscale_plan(&s, 1920, 1080, 8);
+        CHECK(s.internal_scale == 7 && s.antialias == 16 && s.upscale_out == 0.0f);
+        s.upscaler = GFX_UPSCALER_DLSS;
+        nr_upscale_plan(&s, 1920, 1080, 8);
+        nr_upscale_lower(&s, 1);
+        CHECK(s.internal_scale == 1 && s.upscale_out == 3.0f);
+    }
 #ifdef _WIN32
-    /* renderers and frame generation */
-    CHECK(nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "d3d11") && !nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "d3d11") &&
-          nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "d3d12") && !nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "opengl"));
-    nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 3060", &g);
-    CHECK(nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d12") == GFX_FG_OFF && nr_frame_gen_max(&g, GFX_UPSCALER_FSR3, "d3d12") == GFX_FG_2X);
+    /* the renderer; frame generation is not implemented */
+    CHECK(!nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "d3d11") && !nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "d3d11") &&
+          nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "d3d12") && nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "d3d12") &&
+          nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "vulkan") && nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "vulkan") &&
+          !nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "opengl") && !nr_upscaler_renderer_ok(GFX_UPSCALER_OFF, "d3d12"));
+    CHECK(strcmp(nr_upscaler_library(GFX_UPSCALER_FSR2, "vulkan"), nr_upscaler_library(GFX_UPSCALER_FSR2, "d3d12")) != 0 &&
+          strcmp(nr_upscaler_library(GFX_UPSCALER_DLSS, "vulkan"), nr_upscaler_library(GFX_UPSCALER_DLSS, "d3d12")) == 0);
     nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 5090", &g);
-    CHECK(nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d12") == GFX_FG_4X && nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d11") == GFX_FG_OFF);
-    nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 4080", &g);
-    CHECK(nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d12") == GFX_FG_2X && nr_frame_gen_max(&g, GFX_UPSCALER_FSR2, "d3d12") == GFX_FG_OFF);
-    /* sanitize: everything is reported and turned off (no backend yet) */
+    CHECK(nr_frame_gen_max(&g, GFX_UPSCALER_DLSS, "d3d12") == GFX_FG_OFF);
+    /* sanitize: what this build was made without is turned off, with the reason */
     nr_gfx_defaults(&s);
-    s.upscaler = GFX_UPSCALER_DLSS; s.frame_gen = GFX_FG_4X;
-    CHECK(nr_upscale_sanitize(&s, &g, "d3d12", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && s.frame_gen == GFX_FG_OFF &&
-          strstr(why, "newer GPU") && strstr(why, "not implemented"));
+    s.upscaler = GFX_UPSCALER_DLSS; s.frame_gen = GFX_FG_4X; s.fsr1 = true;
+    CHECK(nr_upscale_sanitize(&s, &g, "d3d12", why, sizeof(why)) && s.frame_gen == GFX_FG_OFF && strstr(why, "frame generation"));
+    if (nr_upscaler_backend_available(GFX_UPSCALER_DLSS)) CHECK(s.upscaler == GFX_UPSCALER_DLSS && !s.fsr1 && strstr(why, "FSR 1.0"));
+    else CHECK(s.upscaler == GFX_UPSCALER_OFF && s.fsr1 && strstr(why, "NR_DLSS"));
     s.upscaler = GFX_UPSCALER_FSR4;
     CHECK(nr_upscale_sanitize(&s, &g, "d3d12", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && strstr(why, "not supported by this GPU"));
     s.upscaler = GFX_UPSCALER_FSR2; s.upscale_mode = GFX_UPSCALE_NATIVE;
     CHECK(nr_upscale_sanitize(&s, &g, "opengl", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && strstr(why, "Direct3D 12"));
+#else
+    /* Linux: DLSS on Vulkan and nothing else */
+    CHECK(nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "vulkan") && !nr_upscaler_renderer_ok(GFX_UPSCALER_FSR3, "vulkan") &&
+          !nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "opengl") && !nr_upscaler_renderer_ok(GFX_UPSCALER_DLSS, "d3d12"));
+    nr_gpu_detect(0x10DE, "NVIDIA GeForce RTX 5090", &g);
+    nr_gfx_defaults(&s);
+    s.upscaler = GFX_UPSCALER_FSR3;
+    CHECK(nr_upscale_sanitize(&s, &g, "vulkan", why, sizeof(why)) && s.upscaler == GFX_UPSCALER_OFF && strstr(why, "Windows only"));
 #endif
     /* MSAA: GPU renderers, combined with SSAA */
     nr_gfx_defaults(&s);
@@ -340,11 +389,14 @@ static void test_upscale(void)
     CHECK(nr_gfx_msaa_sanitize(&s, "software", why, sizeof(why)) && s.msaa == 1 && s.antialias == 4);
     s.msaa = 4;
     CHECK(!nr_gfx_msaa_sanitize(&s, "d3d11", why, sizeof(why)) && s.msaa == 4);
-    CHECK(nr_gfx_msaa_backend_available() && !nr_upscaler_backend_available(GFX_UPSCALER_FSR3));
+    CHECK(nr_gfx_msaa_backend_available() && !nr_upscaler_backend_available(GFX_UPSCALER_OFF));
+    CHECK(nr_upscaler_backend_available(GFX_UPSCALER_FSR2) == nr_upscaler_backend_available(GFX_UPSCALER_FSR4));
     /* configuration names */
     CHECK(nr_gfx_parse(&s, "upscaler", "fsr4") && s.upscaler == GFX_UPSCALER_FSR4 && strcmp(nr_upscaler_name(s.upscaler), "fsr4") == 0);
     CHECK(nr_gfx_parse(&s, "frame_gen", "3x") && s.frame_gen == GFX_FG_3X && nr_gfx_parse(&s, "upscale_mode", "ultra_performance") &&
           s.upscale_mode == GFX_UPSCALE_ULTRA_PERFORMANCE);
+    CHECK(nr_gfx_parse(&s, "dlss_model", "m") && s.dlss_model == GFX_DLSS_MODEL_M && strcmp(nr_dlss_model_name(s.dlss_model), "m") == 0);
+    CHECK(nr_gfx_parse(&s, "dlss_model", "transformer") && s.dlss_model == GFX_DLSS_MODEL_DEFAULT);      /* the names before the integration */
 }
 
 static void test_fsr1(void)
@@ -355,7 +407,7 @@ static void test_fsr1(void)
     CHECK(!s.fsr1 && s.fsr1_sharpness > 0.19f && s.fsr1_sharpness < 0.21f);
     /* renderers: OpenGL and Direct3D 10/11/12; not Direct3D 9 nor software */
     CHECK(nr_fsr1_renderer_ok("opengl") && nr_fsr1_renderer_ok("d3d10") && nr_fsr1_renderer_ok("D3D11") &&
-          nr_fsr1_renderer_ok("d3d12") && nr_fsr1_renderer_ok("auto"));
+          nr_fsr1_renderer_ok("d3d12") && nr_fsr1_renderer_ok("vulkan") && nr_fsr1_renderer_ok("auto"));
     CHECK(!nr_fsr1_renderer_ok("d3d9") && !nr_fsr1_renderer_ok("software") && !nr_fsr1_renderer_ok(NULL));
     /* upscaling only */
     CHECK(nr_fsr1_applies(640, 480, 1920, 1080) && !nr_fsr1_applies(1280, 960, 1280, 960) && !nr_fsr1_applies(1280, 960, 1024, 768));
@@ -460,7 +512,7 @@ static void test_cas_aniso(void)
     CHECK(!s.cas && s.cas_sharpness == 0.5f && s.anisotropy == 1);
     /* CAS: GPU renderers including Direct3D 9; never with FSR 1.0; drawn only by
      * builds that embed the AMD code (-DNR_CAS=ON) */
-    CHECK(nr_cas_renderer_ok("d3d9") && nr_cas_renderer_ok("opengl") && nr_cas_renderer_ok("d3d12") && nr_cas_renderer_ok("auto") &&
+    CHECK(nr_cas_renderer_ok("d3d9") && nr_cas_renderer_ok("opengl") && nr_cas_renderer_ok("vulkan") && nr_cas_renderer_ok("d3d12") && nr_cas_renderer_ok("auto") &&
           !nr_cas_renderer_ok("software") && !nr_cas_renderer_ok(NULL));
     CHECK(nr_cas_clamp_sharpness(-0.5f) == 0.0f && nr_cas_clamp_sharpness(3.0f) == 1.0f);
     s.cas = true;

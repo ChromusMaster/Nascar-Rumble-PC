@@ -114,30 +114,34 @@ static inline bool nr_sdl_init(Uint32 flags)
     return SDL_InitSubSystem(flags) == 0;
 #endif
 }
-static inline SDL_Window *nr_sdl_window(const char *title, int w, int h, bool gl, bool fullscreen)
+/* what will draw into a window */
+enum { NR_WINDOW_PLAIN = 0, NR_WINDOW_GL, NR_WINDOW_VULKAN };
+static inline SDL_Window *nr_sdl_window(const char *title, int w, int h, int kind, bool fullscreen)
 {
 #ifdef NR_SDL3
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     SDL_Window *win;
-    if (gl) flags |= SDL_WINDOW_OPENGL;
+    if (kind == NR_WINDOW_GL) flags |= SDL_WINDOW_OPENGL;
+    if (kind == NR_WINDOW_VULKAN) flags |= SDL_WINDOW_VULKAN;
     if (fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
     win = SDL_CreateWindow(title, w, h, flags);
     if (win && !fullscreen) SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     return win;
 #else
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-    if (gl) flags |= SDL_WINDOW_OPENGL;
+    if (kind == NR_WINDOW_GL) flags |= SDL_WINDOW_OPENGL;
+    if (kind == NR_WINDOW_VULKAN) flags |= SDL_WINDOW_VULKAN;
     if (fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     return SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
 #endif
 }
 /* never shown: for checks of the renderers while somebody uses the computer */
-static inline SDL_Window *nr_sdl_hidden_window(int w, int h, bool gl)
+static inline SDL_Window *nr_sdl_hidden_window(int w, int h, int kind)
 {
 #ifdef NR_SDL3
-    return SDL_CreateWindow("", w, h, SDL_WINDOW_HIDDEN | (gl ? SDL_WINDOW_OPENGL : (SDL_WindowFlags)0));
+    return SDL_CreateWindow("", w, h, SDL_WINDOW_HIDDEN | (kind == NR_WINDOW_GL ? SDL_WINDOW_OPENGL : kind == NR_WINDOW_VULKAN ? SDL_WINDOW_VULKAN : (SDL_WindowFlags)0));
 #else
-    return SDL_CreateWindow("", 0, 0, w, h, (Uint32)SDL_WINDOW_HIDDEN | (gl ? (Uint32)SDL_WINDOW_OPENGL : 0u));
+    return SDL_CreateWindow("", 0, 0, w, h, (Uint32)SDL_WINDOW_HIDDEN | (kind == NR_WINDOW_GL ? (Uint32)SDL_WINDOW_OPENGL : kind == NR_WINDOW_VULKAN ? (Uint32)SDL_WINDOW_VULKAN : 0u));
 #endif
 }
 static inline void nr_sdl_toggle_fullscreen(SDL_Window *w)

@@ -4,7 +4,9 @@
  *    share of the console reverb, 5.1/7.1 output with optional upmix;
  *  - 3D: the voices the game plays for objects in the world are placed at
  *    those objects (gamestate.h) around the listener (the camera): panning
- *    on speakers, head-related filtering (HRTF) on headphones;
+ *    on speakers, head-related filtering (HRTF) on headphones. A split
+ *    screen has two listeners; as on the console player 1 keeps the left
+ *    half and player 2 the right one, with the directions inside it;
  *  - ray tracing on the track mesh: occlusion, early reflections and a late
  *    reverb that follows the surroundings (tunnels, walls).
  * The game's own levels (distance, mix) are kept: only the direction and the
@@ -36,6 +38,8 @@ typedef struct {
     float reverb_level;  /* ray-traced reverb, 0..2 (1 = default) */
 } nr_spatial_cfg;
 
+#define NR_SPATIAL_LISTENERS 2
+
 typedef struct {
     bool valid;
     float pos[3];                /* metres */
@@ -44,6 +48,7 @@ typedef struct {
 
 typedef struct {
     bool placed;
+    u8 listener;                 /* the one that hears it */
     float pos[3];                /* metres */
 } nr_spatial_source;
 
@@ -60,8 +65,9 @@ u8 nr_spatial_material(u8 r, u8 g, u8 b);
 /* the track mesh in metres (NULL clears) with a material per triangle (mat
  * may be NULL: all unknown); builds the ray tracing scene */
 void nr_spatial_set_mesh(nr_spatial *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat);
-/* once per video frame: listener and the 24 voices */
-void nr_spatial_update(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24]);
+/* once per video frame: the listeners (the second one valid only in a split
+ * screen) and the 24 voices */
+void nr_spatial_update(nr_spatial *s, const nr_spatial_listener l[NR_SPATIAL_LISTENERS], const nr_spatial_source src[24]);
 /* n input frames (44.1 kHz) -> output frames (out_channels interleaved s16 at
  * out_rate) written to out (capacity cap frames). queued: frames already
  * waiting at the device, for the clock drift control (pass 0 offline). */
@@ -80,6 +86,8 @@ void nr_spatial_get_stats(const nr_spatial *s, nr_spatial_stats *out);
 
 /* building blocks, exposed for the tests */
 void nr_spatial_pan_speakers(int channels, float azimuth_deg, float gains[8]);
+/* the same inside one half of the room: side -1 left, +1 right */
+void nr_spatial_pan_half(int channels, float azimuth_deg, int side, float gains[8]);
 void nr_spatial_itd_ild(float azimuth_deg, float itd_s[2], float shadow_alpha[2]);
 
 #endif

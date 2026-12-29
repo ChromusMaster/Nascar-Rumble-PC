@@ -24,7 +24,7 @@ typedef struct {
     u32 vendor_id;            /* PCI vendor (0 = unknown) */
     int rtx_series;           /* NVIDIA: 0 = not RTX; 20, 30, 40, 50 (50 also for newer) */
     const char *rtx_arch;     /* "Turing", "Ampere", "Ada Lovelace", "Blackwell", "" */
-    int rdna;                 /* AMD: 4 for RDNA 4 (Radeon RX 9000), 0 otherwise/unknown */
+    int rdna;                 /* AMD: 2, 3 or 4 (Radeon RX 6000, 7000, 9000), 0 otherwise/unknown */
 } nr_gpu_caps;
 
 void nr_gpu_detect(u32 vendor_id, const char *gpu_name, nr_gpu_caps *out);

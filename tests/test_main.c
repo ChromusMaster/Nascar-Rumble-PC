@@ -570,6 +570,67 @@ static void test_disc(void)
 
 /* ---------------------------------------------------------------- misc */
 
+/* engine.physics_parts: every step is handed out whole, in parts no longer
+ * than asked and none of them empty, and the game is told to test the bodies
+ * in each */
+static void test_parts(void)
+{
+    psx *p = psx_create();
+    psx_override *head = NULL, *last = NULL, *test = NULL, *push = NULL;
+    u32 sp = 0x801FF000u, ticks, longest, halves;
+    u64 cycles = 0;
+    int k;
+    fprintf(stderr, "[physics parts]\n");
+    CHECK_EQ(nr_physics_parts_parse("original"), 0);
+    CHECK_EQ(nr_physics_parts_parse("fine"), NR_PARTS_FINE);
+    CHECK_EQ(nr_physics_parts_parse("3"), 3);
+    CHECK_EQ(nr_physics_parts_parse("1"), 0);
+    CHECK_EQ(nr_physics_parts_parse("40"), 0);
+    CHECK_EQ(nr_physics_parts_parse(NULL), 0);
+    CHECK(p != NULL);
+    if (!p) return;
+    nr_parts_register(p, 5);          /* no game in memory: not enabled */
+    CHECK_EQ(p->novr, 0);
+    for (longest = 2; longest <= 15; longest++) {
+        p->novr = 0;
+        nr_parts_register_unchecked(p, (int)longest);
+        CHECK_EQ(p->novr, 5);
+        for (k = 0; k < p->novr; k++) {
+            CHECK(p->ovr[k].observe_only);
+            if (p->ovr[k].addr == 0x80057614u) head = &p->ovr[k];
+            if (p->ovr[k].addr == 0x80057CA0u) last = &p->ovr[k];
+            if (p->ovr[k].addr == 0x80057CBCu) test = &p->ovr[k];
+            if (p->ovr[k].addr == 0x80058E4Cu) push = &p->ovr[k];
+        }
+        CHECK(head && last && test && push);
+        if (!head || !last || !test || !push) break;
+        p->cpu.r[29] = sp;
+        for (ticks = 1; ticks <= 25; ticks++) for (halves = 0; halves < 2; halves++) {
+            /* as the game leaves them: whole, or its own two halves */
+            u32 part = halves ? ticks - ticks / 2 : ticks, rest = halves ? ticks / 2 : 0, sum = 0, n = 0;
+            bool good = true;
+            while (part && n < 30) {
+                psx_ram_w32(p, sp + 128, part);
+                psx_ram_w32(p, sp + 132, rest);
+                CHECK(!head->fn(p, &cycles));
+                part = psx_ram_r32(p, sp + 128);
+                rest = psx_ram_r32(p, sp + 132);
+                good = good && part >= 1 && part <= longest && (part > 1 || ticks < 3 || longest < 3);
+                p->cpu.r[13] = 7; p->cpu.r[18] = p->cpu.r[6] = ticks;
+                last->fn(p, &cycles); test->fn(p, &cycles); push->fn(p, &cycles);
+                good = good && p->cpu.r[13] == 0 && p->cpu.r[18] == part && p->cpu.r[6] == part;
+                sum += part;
+                n++;
+                part = rest;      /* the end of the game's loop */
+                rest = 0;
+            }
+            CHECK(good);
+            CHECK_EQ(sum, ticks);
+        }
+    }
+    psx_destroy(p);
+}
+
 static void test_misc(void)
 {
     u8 dig[20];
@@ -616,6 +677,23 @@ static void test_launcher_font(void)
         l10n_set(l);
         for (id = 0; id < S_COUNT; id++)
             if (!lt_builtin_covers(T(id))) { fprintf(stderr, "  %s string %d not covered\n", lang->code, id); CHECK(0); }
+    }
+    /* the explanations of the choices ("one|two|three") have one part for
+     * each choice in every language, and none of them is empty */
+    {
+        int parts[S_COUNT], lists = 0;
+        for (l = 0; l < l10n_count(); l++) {
+            l10n_set(l);
+            for (id = 0; id < S_COUNT; id++) {
+                const char *t = T(id);
+                int bars = 0;
+                bool empty = false;
+                for (i = 0; t[i]; i++) if (t[i] == '|') { bars++; if (i == 0 || t[i + 1] == '|' || !t[i + 1]) empty = true; }
+                if (l == 0) { parts[id] = bars; lists += bars > 0; }
+                if (bars != parts[id] || empty) { fprintf(stderr, "  %s string %d: %d parts instead of %d\n", l10n_get(l)->code, id, bars + 1, parts[id] + 1); CHECK(0); }
+            }
+        }
+        CHECK(lists > 60);
     }
     l10n_set(0);
     CHECK(lt_init());
@@ -973,16 +1051,17 @@ static const char *k_race2p_late_script =
  * registered (NR_TEST_GEOMETRY=1, the same set as --profile-race).
  * Interpreted instructions and refused native calls must not grow. Lower
  * these ceilings when a validated conversion improves them. Measured on
- * 2026-12-21 with the instruction-level models; they match docs/STATUS.md. */
+ * 2026-12-28 with the cars in the instruction-level models; they match
+ * docs/STATUS.md. */
 typedef struct {
     const char *name;
     u64 max_instructions;
     u64 max_declined;
 } native_progress;
 
-static const native_progress k_progress_race = { "race", 145648291u, 0u };
-static const native_progress k_progress_2p_early = { "2P early", 148277699u, 0u };
-static const native_progress k_progress_2p_late = { "2P late", 145657319u, 0u };
+static const native_progress k_progress_race = { "race", 110964610u, 0u };
+static const native_progress k_progress_2p_early = { "2P early", 115652314u, 0u };
+static const native_progress k_progress_2p_late = { "2P late", 113880105u, 0u };
 
 static void check_native_progress(const psx *p, const native_progress *limit)
 {
@@ -1355,11 +1434,14 @@ static void test_cross_wide(const psx_override *o)
     psx_destroy(p);
 }
 
+static int g_test_parts;
+
 static bool start_game(nr_app *a, const char *path, const char *script, bool verify)
 {
     memset(a, 0, sizeof(*a));
     nr_options_default(&a->opt);
     a->opt.physics_step = 0;   /* regression values follow the console behaviour */
+    if (g_test_parts) { a->opt.physics_step = 30; a->opt.physics_parts = g_test_parts; }
     nr_strlcpy(a->opt.disc_path, path, sizeof(a->opt.disc_path));
     a->opt.headless = true;
     a->opt.log_level = NR_LOG_ERROR;
@@ -1371,7 +1453,7 @@ static bool start_game(nr_app *a, const char *path, const char *script, bool ver
     if (g_test_gfx) a->opt.gfx = *g_test_gfx;
     a->opt.threads = g_test_threads;
     if (!nr_app_start(a)) return false;
-    if (!verify && a->report.exe_sha1_match && getenv("NR_TEST_GEOMETRY")) {
+    if (!verify && !g_test_parts && a->report.exe_sha1_match && getenv("NR_TEST_GEOMETRY")) {
         int before = a->p->novr;
         nr_register_geometry_trials(a->p);
         CHECK_EQ(a->p->novr - before, GEOMETRY_TRIAL_COUNT);
@@ -1405,17 +1487,17 @@ static u32 golden_get(const char *key)
     return v;
 }
 
-/* The checks with the game's data are seven runs of the game that do not
+/* The checks with the game's data are eight runs of the game that do not
  * depend on each other. Each one is a program of its own ("--data-part"), as
  * many at once as the processors this program may use (nr_cpu_limit); the
  * one that started them adds up what they report. "--serial" runs them one
  * after another in this program, for a debugger. */
-enum { PART_ENHANCED, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
+enum { PART_ENHANCED, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_FINE, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
 /* The longest ones first. "enhanced" draws in software and is most of the
  * work: it may use every processor (0 threads), and the others, one processor
  * each, run beside it. */
 static const struct { const char *name; int threads; } k_part[PART_COUNT] = {
-    { "enhanced", 0 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
+    { "enhanced", 0 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "fine", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
 };
 static bool g_serial;
 
@@ -1514,6 +1596,38 @@ static u32 data_card(const char *path)
     return 0;
 }
 
+/* the race with the cars moved in short parts (engine.physics_parts = fine):
+ * two parts of 5 ticks per steady step of 10, the bodies tested in each, and
+ * a race that goes on as usual */
+static u32 data_fine(const char *path)
+{
+    nr_app fa;
+    nr_gamestate gs;
+    nr_gs_car cars[NR_GS_CARS_MAX];
+    u64 parts = 0, tested = 0;
+    int k, n, moving = 0;
+    g_test_parts = NR_PARTS_FINE;
+    run_to(path, script_file("fine", k_race_script), 5600, false, &fa);
+    g_test_parts = 0;
+    CHECK_EQ(fa.p->cpu_overclock, 2);
+    for (k = 0; k < fa.p->novr; k++) {
+        if (strcmp(fa.p->ovr[k].name, "Cars: next part") == 0) parts = fa.p->ovr[k].calls;
+        if (strcmp(fa.p->ovr[k].name, "Cars: test the bodies") == 0) tested = fa.p->ovr[k].calls;
+    }
+    CHECK(nr_gamestate_read(fa.p, 0, &gs) && gs.in_race);
+    n = nr_gamestate_cars(fa.p, cars, NR_GS_CARS_MAX);
+    for (k = 0; k < n; k++) if (cars[k].speed_mph > 20 && cars[k].speed_mph < 250) moving++;
+    fprintf(stderr, "  fine: %llu parts, %llu times tested, player at %u mph, %d of %d cars moving\n",
+            (unsigned long long)parts, (unsigned long long)tested, gs.speed_mph, moving, n);
+    CHECK(parts > 600 && parts % 2 == 0);
+    CHECK_EQ(parts, tested);
+    CHECK_EQ(n, 6);
+    CHECK(moving >= 4);
+    nr_app_shutdown(&fa);
+    remove_script("fine");
+    return 0;
+}
+
 /* scripted race (menus, loading, 3D race) */
 static u32 data_race(const char *path)
 {
@@ -1550,8 +1664,8 @@ static u32 data_race(const char *path)
             CHECK_EQ((u32)cam.pos[0], 169886u);
             CHECK_EQ((u32)cam.pos[1], 35393u);
             CHECK_EQ((u32)cam.pos[2], 683449u);
-            CHECK(nr_gamestate_voices(ra.p, &cam, vs));
-            for (k = 0; k < 24; k++) np += vs[k].placed;
+            CHECK(nr_gamestate_voices(ra.p, &cam, 1, vs));
+            for (k = 0; k < 24; k++) { np += vs[k].placed; CHECK_EQ(vs[k].player, 0); }
             fprintf(stderr, "  placed voices: %d\n", np);
             CHECK(np >= 1);
         }
@@ -1635,6 +1749,33 @@ static u32 data_2p(const char *path, bool late)
     crc = run_to(path, script_file(name, late ? k_race2p_late_script : k_race2p_early_script), 5600, false, &pa);
     g_test_pad2 = false;
     CHECK(pa.p->gpu.prims > 100000);
+    /* the game plays the sounds of the race for each player: player 1's on the
+     * left speaker, player 2's on the right one (docs/RAM_MAP.md) */
+    {
+        nr_gs_camera cam[2];
+        nr_gs_voice vs[24];
+        int k, np[2] = { 0, 0 };
+        CHECK(nr_gamestate_camera(pa.p, 0, &cam[0]) && nr_gamestate_camera(pa.p, 1, &cam[1]));
+        CHECK(nr_gamestate_voices(pa.p, cam, 2, vs));
+        /* each camera looks at its own player's car */
+        for (k = 0; k < 2; k++) {
+            nr_gamestate gs;
+            const u8 *r = nr_gamestate_read(pa.p, k, &gs) ? psx_ram_ptr(pa.p, gs.car + NR_GS_OBJ_POS) : NULL;
+            double ahead = 0, d2 = 0;
+            int j;
+            for (j = 0; r && j < 3; j++) { double d = (double)(s32)nr_rd32(r + 4 * j) - cam[k].pos[j]; ahead += d * cam[k].fwd[j]; d2 += d * d; }
+            fprintf(stderr, "  player %d: camera %d %d %d%s, own car %.0f units ahead of %.0f\n", k + 1, cam[k].pos[0], cam[k].pos[1], cam[k].pos[2], cam[k].from_view ? "" : " (no view record)", ahead, sqrt(d2));
+            CHECK(d2 > 0 && ahead > 0.9 * sqrt(d2));
+        }
+        for (k = 0; k < 24; k++) {
+            const u8 *r = psx_ram_ptr(pa.p, NR_GS_VOICES + (u32)k * NR_GS_VOICE_STRIDE);
+            if (!vs[k].placed) continue;
+            CHECK(r && r[NR_GS_VOICE_PAN] == (vs[k].player ? 0x7F : 0x00));
+            np[vs[k].player]++;
+        }
+        fprintf(stderr, "  voices placed for player 1: %d, player 2: %d\n", np[0], np[1]);
+        CHECK(np[0] >= 1 && (late || np[1] >= 1));     /* the late script leaves player 2 alone on the road */
+    }
     if (getenv("NR_TEST_GEOMETRY")) check_native_progress(pa.p, late ? &k_progress_2p_late : &k_progress_2p_early);
     nr_app_shutdown(&pa);
     remove_script(name);
@@ -1648,6 +1789,7 @@ static u32 run_part(int k, const char *path)
     case PART_RACE: return data_race(path);
     case PART_2P_EARLY: return data_2p(path, false);
     case PART_2P_LATE: return data_2p(path, true);
+    case PART_FINE: return data_fine(path);
     case PART_CARD: return data_card(path);
     case PART_VERIFY: return data_verify(path);
     default: return data_boot(path);
@@ -1772,6 +1914,30 @@ static void test_data(bool update_golden)
     }
 }
 
+/* engine.cpu_limit, engine.gpu_limit */
+static void test_use_limit(void)
+{
+    static const char *const ini = "nrtest-limit.ini", *const text = "[engine]\ncpu_limit = 50\ngpu_limit = 25\n";
+    nr_options o;
+    char *argv[4];
+    fprintf(stderr, "[use limit]\n");
+    CHECK_EQ(nr_use_limit(25), 25);
+    CHECK_EQ(nr_use_limit(50), 50);
+    CHECK_EQ(nr_use_limit(75), 75);
+    CHECK_EQ(nr_use_limit(0), 0);
+    CHECK_EQ(nr_use_limit(100), 0);
+    CHECK_EQ(nr_use_limit(33), 0);
+    CHECK(nr_write_file(ini, text, strlen(text)));
+    argv[0] = (char *)"nrtests"; argv[1] = (char *)"--config"; argv[2] = (char *)ini; argv[3] = NULL;
+    nr_options_default(&o);
+    CHECK_EQ(o.cpu_limit, 0);
+    CHECK_EQ(o.gpu_limit, 0);
+    CHECK(nr_options_parse(&o, 3, argv));
+    CHECK_EQ(o.cpu_limit, 50);
+    CHECK_EQ(o.gpu_limit, 25);
+    remove(ini);
+}
+
 static void test_external_catalog(void)
 {
     const char *catalog = "[strings]\nS_BTN_PLAY = Start custom\nS_STATUS_BAD = Unsafe %n\nS_BTN_QUIT = Exit custom\nS_BTN_QUIT = Duplicate\nS_BTN_SAVE = \xC0\xAF\nUNKNOWN = Ignore\n";
@@ -1862,6 +2028,63 @@ static void test_pgxp(void)
     free(c);
 }
 
+/* Vertices the CPU derives: found by value, so numbers and 2D corners that
+ * happen to look like a projected vertex must not become vertices. */
+static void test_pgxp_cpu(void)
+{
+    psx *p = new_machine();
+    nr_pgxp *c = (nr_pgxp *)calloc(1, sizeof(nr_pgxp));
+    nr_pgxp_vtx v[NR_PGXP_CAND];
+    const u32 a = 0x80010000u, b = 0x80010100u;
+    u32 i;
+    fprintf(stderr, "[pgxp cpu]\n");
+    CHECK(c != NULL);
+    if (!c) { psx_destroy(p); return; }
+    p->gte.pgxp = c;
+    p->cpu.r[4] = a; p->cpu.r[5] = b;
+    /* a corner 8 pixels to the right of a projected point: LW, ADDIU, SW */
+    nr_pgxp_store(c, 0x00500064u, 100.25f, 80.5f, 700.0f);
+    psx_ram_w32(p, a, 0x00500064u);
+    pgxp_cpu(p, 0x8C820000u); p->cpu.r[2] = 0x00500064u;                  /* lw    v0, 0(a0) */
+    pgxp_cpu(p, 0x24420008u); p->cpu.r[2] += 8;                           /* addiu v0, v0, 8 */
+    pgxp_cpu(p, 0xACA20000u);                                             /* sw    v0, 0(a1) */
+    CHECK_EQ(nr_pgxp_find(c, 0x0050006Cu, v), 1);
+    CHECK(v[0].x == 108.25f && v[0].y == 80.5f && v[0].w == 700.0f);
+    /* the same in halves: LH, SH; the other half an exact integer */
+    pgxp_cpu(p, 0x84830000u); p->cpu.r[3] = 0x64;                         /* lh    v1, 0(a0) */
+    pgxp_cpu(p, 0xA4A30004u);                                             /* sh    v1, 4(a1) */
+    p->cpu.r[6] = 30; pgxp_cpu(p, 0xA4A60006u);                           /* sh    a2, 6(a1) */
+    CHECK_EQ(nr_pgxp_find(c, 0x001E0064u, v), 1);
+    CHECK(v[0].x == 100.25f && v[0].y == 30.0f && v[0].w == 700.0f);
+    /* two plain integers written to the same word later are no vertex: they
+     * took the depth left there (a 2D picture bent in the cup selection) */
+    p->cpu.r[6] = 160; pgxp_cpu(p, 0xA4A60004u);
+    p->cpu.r[6] = 96; pgxp_cpu(p, 0xA4A60006u);
+    CHECK_EQ(nr_pgxp_find(c, 0x006000A0u, v), 0);
+    /* a loop counter that starts at a word equal to a vertex on (0,0) */
+    nr_pgxp_store(c, 0u, 0.0f, 0.0f, 1568.0f);
+    nr_pgxp_store(c, 5u, 5.25f, 0.5f, 1568.0f);
+    for (i = 0; i < 2; i++) {
+        psx_ram_w32(p, a, i * 5u);
+        pgxp_cpu(p, 0x8C820000u); p->cpu.r[2] = i * 5u;
+        pgxp_cpu(p, 0x24420001u); p->cpu.r[2]++;                          /* addiu v0, v0, 1 */
+        pgxp_cpu(p, 0xAC820000u);                                         /* sw    v0, 0(a0) */
+        CHECK_EQ(nr_pgxp_find(c, i * 5u + 1u, v), 0);
+    }
+    /* copied every frame, a vertex still ages like the projected one */
+    psx_ram_w32(p, a, 0x00500064u);
+    for (i = 0; i < NR_PGXP_MAX_AGE + 3u; i++) {
+        pgxp_cpu(p, 0x8C820000u); p->cpu.r[2] = 0x00500064u;
+        pgxp_cpu(p, 0x24420000u);                                         /* addiu v0, v0, 0 */
+        pgxp_cpu(p, 0xACA20000u);
+        CHECK_EQ(nr_pgxp_find(c, 0x00500064u, v) > 0, i <= NR_PGXP_MAX_AGE);
+        nr_pgxp_tick(c);
+    }
+    p->gte.pgxp = NULL;
+    free(c);
+    psx_destroy(p);
+}
+
 /* One frame through the recorder: a rectangle placed at a projected position
  * among the 3D is a billboard (keeps its place, narrowed around its centre);
  * 2D drawn after the 3D is the HUD (narrowed around the screen centre) and
@@ -1941,6 +2164,37 @@ static void test_pgxp_frame(void)
     gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, 0); gpu_write_gp0(p, (240u << 16) | 320u);
     gpu_record_display(p);
     CHECK(l->display.pillarbox);
+    /* a menu with a model in it (the car and track selection): the opaque
+     * picture around it keeps 4:3, also with two of its corners on projected
+     * pixels, and nothing is narrowed (before 2026-12-28 the picture was
+     * narrowed piece by piece and that triangle was not: the logo jumped) */
+    {
+        static const int step[] = { 0, 1, 0, 1, 1, 0 };                 /* 1: a vblank with the model alone */
+        const u32 corner[4] = { 0u, 320u, 240u << 16, (240u << 16) | 320u };
+        unsigned s, k;
+        for (s = 0; s < sizeof(step) / sizeof(step[0]); s++) {
+            nr_rlist_clear(l);
+            if (!step[s]) {
+                nr_pgxp_store(c, corner[1], 320.0f, 0.0f, 1568.0f);
+                nr_pgxp_store(c, corner[2], 0.0f, 240.0f, 1568.0f);
+                gpu_write_gp0(p, 0x280000FFu);
+                for (k = 0; k < 4; k++) gpu_write_gp0(p, corner[k]);
+            }
+            for (i = 0; i < 20; i++) pgxp_frame_tri(p, c, 100u + i, 100u, true);
+            gpu_record_display(p);
+            CHECK(l->display.pillarbox);
+            if (!step[s]) CHECK(l->cmd[0].type == R_TRI && l->cmd[0].v[1].fx == 320.0f && l->cmd[1].v[0].fx == 320.0f);
+        }
+        /* a fade over the 3D is not such a picture: the race is 16:9 from the
+         * third vblank on */
+        for (s = 0; s < 4; s++) {
+            nr_rlist_clear(l);
+            for (i = 0; i < 20; i++) pgxp_frame_tri(p, c, 100u + i, 100u, true);
+            gpu_write_gp0(p, 0x62000000u); gpu_write_gp0(p, 0); gpu_write_gp0(p, (240u << 16) | 320u);
+            gpu_record_display(p);
+            CHECK_EQ(l->display.pillarbox, s < 2);
+        }
+    }
     p->gte.pgxp = NULL; p->gpu.pgxp = NULL; p->gpu.rec = NULL;
     nr_rlist_free(l);
     free(c);
@@ -2074,15 +2328,18 @@ int main(int argc, char **argv)
     test_disc();
     test_external_catalog();
     test_misc();
+    test_parts();
     test_launcher_font();
     test_hle();
     test_audio_sync();
     test_swr();
     test_color();
     test_pgxp();
+    test_pgxp_cpu();
     test_pgxp_frame();
     test_widescreen_view();
     test_gfx_budget();
+    test_use_limit();
     test_discsel();
     test_hid();
     test_session();

@@ -171,24 +171,29 @@ bool nr_gamestate_camera(psx *p, int player, nr_gs_camera *c)
     return true;
 }
 
-bool nr_gamestate_voices(psx *p, const nr_gs_camera *cam, nr_gs_voice out[24])
+bool nr_gamestate_voices(psx *p, const nr_gs_camera *cam, int ncam, nr_gs_voice out[24])
 {
     nr_gs_car cars[NR_GS_CARS_MAX];
+    nr_gamestate g2;
+    bool two;
     int n, v, i;
     memset(out, 0, sizeof(nr_gs_voice) * 24);
     for (v = 0; v < 24; v++) out[v].owner = 0xFFFFFFFFu;
     n = nr_gamestate_cars(p, cars, NR_GS_CARS_MAX);
     if (n <= 0) return false;
+    two = nr_gamestate_read(p, 1, &g2);
     for (v = 0; v < 24; v++) {
         u32 rec = NR_GS_VOICES + (u32)v * NR_GS_VOICE_STRIDE, idx, em, owner;
+        const u8 *pan = psx_ram_ptr(p, rec + NR_GS_VOICE_PAN);
         s32 x, z;
         if (!rd32(p, rec + NR_GS_VOICE_INDEX, &idx) || idx != (u32)v) continue;
         if (!rd32(p, rec + NR_GS_VOICE_EMIT, &em) || (em & 0xFFE00003u) != 0x80000000u) continue;
         if (!rd32(p, em + NR_GS_EMIT_OWNER, &owner) || !rds32(p, em + NR_GS_EMIT_X, &x) || !rds32(p, em + NR_GS_EMIT_Z, &z)) continue;
         out[v].placed = true;
+        out[v].player = two && pan && *pan >= 0x40 ? 1 : 0;
         out[v].owner = owner;
         out[v].pos[0] = x;
-        out[v].pos[1] = cam ? cam->pos[1] : 0;
+        out[v].pos[1] = out[v].player < ncam ? cam[out[v].player].pos[1] : ncam > 0 ? cam[0].pos[1] : 0;
         out[v].pos[2] = z;
         for (i = 0; i < n; i++) {
             if (cars[i].id != owner) continue;

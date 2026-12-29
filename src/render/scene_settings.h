@@ -68,6 +68,9 @@ typedef struct {
     int taa;                 /* temporal anti-aliasing, or temporal upscaling to twice the resolution (TSR) */
     bool smaa;
     bool dynamic_resolution; /* lowers the internal resolution while the frame rate is not kept */
+    /* not settings: what nr_fx_configure found out from the others */
+    bool upscale;            /* DLSS or FSR 2/3/4 takes the place of the temporal anti-aliasing */
+    bool hud_apart;          /* the HUD goes into a layer of its own */
 } nr_scene_settings;
 
 void nr_scene_defaults(nr_scene_settings *s);

@@ -152,6 +152,7 @@ int main(int argc, char **argv)
     a.opt.gfx.fsr1 = false;   /* window scaling only */
     if (profile) {
         a.opt.physics_step = 0;
+        a.opt.physics_parts = 0;
         a.opt.memcard_path[0][0] = a.opt.memcard_path[1][0] = 0;
         a.opt.native_trials = false;   /* the profiler chooses the routines itself */
     }
@@ -175,7 +176,7 @@ int main(int argc, char **argv)
                     nr_gs_car cars[NR_GS_CARS_MAX];
                     int nc = nr_gamestate_cars(a.p, cars, NR_GS_CARS_MAX), nv = 0;
                     if (nr_gamestate_camera(a.p, 0, &cam)) {
-                        if (nr_gamestate_voices(a.p, &cam, vs)) for (k = 0; k < 24; k++) nv += vs[k].placed;
+                        if (nr_gamestate_voices(a.p, &cam, 1, vs)) for (k = 0; k < 24; k++) nv += vs[k].placed;
                         NR_INFO("telemetry", "frame %llu: camera %d %d %d forward %.3f %.3f %.3f (%s), %d cars, %d placed voices",
                                 (unsigned long long)a.frame, cam.pos[0], cam.pos[1], cam.pos[2], cam.fwd[0], cam.fwd[1], cam.fwd[2],
                                 cam.from_view ? "view record" : "look-at", nc, nv);

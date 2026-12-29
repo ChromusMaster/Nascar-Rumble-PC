@@ -11,8 +11,11 @@ typedef struct nr_pool nr_pool;
 /* logical processors this program may use */
 int nr_cpu_count(void);
 /* keeps this program and those it starts to this share of the computer's
- * processors, below the priority of what the user is doing; returns how many
- * it may use now. For tests and tools. */
+ * processors: the first ones (the fast ones where they differ), or the last
+ * ones. Returns how many it may use now (at least one). */
+int nr_cpu_share(int percent, bool last);
+/* the same with the last ones, below the priority of what the user is doing.
+ * For tests and tools. */
 int nr_cpu_limit(int percent);
 void nr_sleep_ms(int ms);
 /* threads = 0 -> one per logical CPU (at most 16) */

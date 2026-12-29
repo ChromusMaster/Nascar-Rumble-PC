@@ -40,6 +40,8 @@
 /* the game's sound system: one record per SPU voice and the emitter it plays for */
 #define NR_GS_VOICES      0x800B4DB0u
 #define NR_GS_VOICE_STRIDE 0x38u
+#define NR_GS_VOICE_PAN   0x06u         /* u8: 0x00 left .. 0x7F right; with two players 0x00 = heard by
+                                         * player 1, 0x7F = by player 2 (every sound is played for each) */
 #define NR_GS_VOICE_INDEX 0x14u         /* u32: the SPU voice (equals the record number) */
 #define NR_GS_VOICE_EMIT  0x24u         /* u32: emitter pointer, 0 for sounds without a place */
 #define NR_GS_EMIT_OWNER  0x00u         /* s32: id of the object that makes the sound, -1 none */
@@ -73,9 +75,10 @@ typedef struct {
 
 typedef struct {
     bool placed;              /* the game plays it for an emitter */
+    u8 player;                /* whose ears it is for: 0, or 1 = player 2 of a split screen */
     u32 owner;                /* emitter owner id (0xFFFFFFFF none) */
     s32 pos[3];               /* world units: the owner's position when it is a car, else
-                                 the emitter's x, z at the height of the camera */
+                                 the emitter's x, z at the height of that player's camera */
 } nr_gs_voice;
 
 /* player 0 or 1 (two players); false when not in a race */
@@ -92,8 +95,9 @@ u32 nr_gamestate_object(psx *p, int i);
 int nr_gamestate_cars(psx *p, nr_gs_car *out, int max);
 /* camera of player 0 or 1; false when not in a race */
 bool nr_gamestate_camera(psx *p, int player, nr_gs_camera *c);
-/* the 24 SPU voices: which ones the game places in the world, and where.
+/* the 24 SPU voices: which ones the game places in the world, where, and for
+ * which player. cam: the cameras of the first n players (n may be 0).
  * Returns false (all unplaced) when not in a race. */
-bool nr_gamestate_voices(psx *p, const nr_gs_camera *cam, nr_gs_voice out[24]);
+bool nr_gamestate_voices(psx *p, const nr_gs_camera *cam, int n, nr_gs_voice out[24]);
 
 #endif

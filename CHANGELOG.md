@@ -10,6 +10,59 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (0.0.5-alpha; branch `claude-features-v4`, merged into `main` on 2026-12-28)
+
+- Fixed: 3D sound in split screen. The game plays every sound of a two-player
+  race once for each player; both were placed around player 1's camera. Now
+  each one is placed around its own player's, player 1 in the left half of the
+  room and player 2 in the right one, as on the console
+  ([AUDIO.md](docs/AUDIO.md#split-screen)). Own engine and Steam Audio.
+- Fixed: on the car, cup and track selection in widescreen, the logo, the
+  arrow and the thumbnails jumped to the side for a moment every 1.5 seconds.
+  These screens are shown at 4:3 now, like the other menus
+  ([GRAPHICS.md](docs/GRAPHICS.md#widescreen)).
+- Fixed: with PGXP, counters and 2D corners that looked like a projected
+  vertex were taken for one. It bent some 2D pictures and distant scenery and,
+  in split screen, drew the second player's map and gauge in the wrong place.
+- Vulkan renderer (`video.renderer = vulkan`), for Windows and Linux, with what
+  only Direct3D 12 had: rays traced by the card and the upscalers, besides every
+  scene effect, MSAA, FSR 1.0, CAS and the HUD apart. The build needs Khronos'
+  headers; whoever plays needs only the graphics driver. Tested on Windows with
+  a GeForce RTX 3060; **not run on Linux yet**
+  ([GRAPHICS.md](docs/GRAPHICS.md#vulkan)).
+- NVIDIA DLSS and AMD FSR 2, 3 and 4 on Direct3D 12 and Vulkan (launcher,
+  Graphics tab). The library is the vendor's and not included: the player puts
+  `nvngx_dlss.dll`, `amd_fidelityfx_upscaler_dx12.dll` or
+  `amd_fidelityfx_upscaler_vk.dll` next to the program
+  ([CONFIG.md](docs/CONFIG.md#dlss-and-fsr-the-file-you-supply)). DLSS
+  310.9.16, FSR 2.3.4 and FSR 3.1.6 tested on a GeForce RTX 3060; FSR 4 is
+  built but was never run, and frame generation is not implemented
+  ([GRAPHICS.md](docs/GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4)).
+- With an upscaler, FSR 1.0 or CAS, the HUD of a race is drawn apart and put
+  over the result, on every GPU renderer: no more halos around its digits
+  ([GRAPHICS.md](docs/GRAPHICS.md#the-hud-apart-from-the-3d)).
+- `engine.physics_parts = fine` (launcher: Advanced, "Collision checks"; off by
+  default): the cars move and are tested against walls, ground and each other
+  in parts of 1/60 s, at any frame rate
+  ([NATIVE.md](docs/NATIVE.md#the-cars-2026-12-28)).
+- With `--native-trials` all the code of the cars and their collisions runs
+  without the interpreter (53,975 instructions covered, 18,753 before), with
+  the same pictures.
+- Documented: how the game moves the cars, and the limit of height that some
+  places of the track put on a jumping car ([STATUS.md](docs/STATUS.md)).
+- `video.dlss_model` is now `default`, `k`, `l` or `m`, the networks that DLSS
+  offers (before: `cnn`, `transformer`, which nothing used).
+- Limits for less heat (launcher, General tab): the most of the processor and
+  of the graphics card the game may use, 25, 50, 75% or no limit (the default).
+  The card's limit goes by the work it does at the clock it has, not by the
+  time it is busy ([GRAPHICS.md](docs/GRAPHICS.md#limit-of-the-graphics-card)).
+- The launcher explains every option and each of its choices in a box next to
+  the pointer, and the items of an open list; English and Brazilian Portuguese.
+- Tests: `nr_step_check` no longer depends on luck for loads with an odd
+  offset, and cannot hang on a random address of a device register.
+- `scripts/limit.py` finds the program through `PATH` (Windows took WSL's
+  `bash` instead of Git's).
+
 ## Unreleased (0.0.5-alpha; branch `claude-features-v3`, merged into `main` on 2026-12-28)
 
 - Scene effects on the five GPU renderers (`[scene]` in `nrengine.ini`,

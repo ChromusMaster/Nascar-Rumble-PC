@@ -97,6 +97,29 @@ before.
    it has finished. The output is the same byte for byte as on one thread
    (own engine). `thread = 0` processes on the emulation thread instead.
 
+## Split screen
+
+In a two-player race the game plays every sound of the race twice, once for
+each player: player 1's on the left speaker and player 2's on the right one,
+each as loud as its distance to that player's camera makes it. The 3D sound
+keeps that arrangement and adds the directions: each of the two voices is
+placed around **its own player's camera**, inside that player's half of the
+room.
+
+- Player 1 has the left half. What is to their left sounds at the left edge,
+  what is ahead in the middle of the half, what is to their right at the
+  centre of the room. Player 2 has the right half, the same way round.
+- With 5.1 / 7.1 a sound ahead uses the front pair, one beside the side pair
+  and one behind the back pair, always inside the half.
+- Occlusion and echoes are traced from the camera of the player who hears the
+  sound. Both share one reverb, whose time lies between those of their
+  surroundings; each voice sends to it what its own player's surroundings
+  give back.
+- Steam Audio simulates for one listener, so a second simulator is started for
+  player 2 when a split screen begins (56 ms, on the audio thread).
+
+Until 2026-12-28 both voices were placed around player 1's camera.
+
 ## Steam Audio
 
 `engine = steam` uses Valve's Steam Audio (Apache-2.0) for the placed
@@ -175,6 +198,13 @@ new code in the own engine.
 - Repeated on 2026-12-28 (GCC, MSVC, AddressSanitizer): the unit tests pass,
   and the race with the disc still places 6 voices around the recorded camera
   at frame 5,600.
+- Split screen (2026-12-28): over 20 moments of a two-player race, all 131
+  placed voices were on the side of the player they belong to, and of 48 pairs
+  the louder one was always that of the nearer player. The sound of a
+  one-player race is the same byte for byte as before the change (headphones
+  and 7.1 with full ray tracing, and the console's output), and so is the
+  console's output with two players. Both engines ran the two-player race, on
+  headphones and in 7.1, without clipping. It was not judged by ear yet.
 
 ## Measured cost (2026-12-22)
 

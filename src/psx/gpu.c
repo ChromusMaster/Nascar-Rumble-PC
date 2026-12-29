@@ -467,11 +467,15 @@ static void pgxp_line_end(psx_gpu *g, nr_rvtx *o, const vtx *v)
  * game computes in 4:3 pixels would be stretched: billboards are narrowed
  * around their centre when recorded, the HUD of a 3D frame around the screen
  * centre when the frame is complete, and a frame without 3D (a menu, a
- * movie) is shown at 4:3 instead. Presentation only: the console VRAM keeps
- * what the game drew. */
+ * movie) or with a model inside a 2D picture that fills the screen (the car
+ * and track selection) is shown at 4:3 instead. Presentation only: the console
+ * VRAM keeps what the game drew. */
 #define NR_WS_NUM 3.0f
 #define NR_WS_DEN 4.0f
 #define NR_WS_MIN_3D 16u /* projected triangles that make a frame 3D */
+#define NR_WS_MENU 0.9f /* share of the screen with opaque 2D that makes 3D a menu... */
+#define NR_WS_MENU_KEEP 0.5f /* ...and that keeps it one */
+#define NR_WS_PLAIN_3D 3u /* 3D vblanks in a row without that picture that end a menu */
 #define NR_WS_KEEP_3D 60u /* vblanks without 3D after which a half-covering 2D screen is 2D */
 #define NR_WS_GX 40 /* coarse grid for the share of the screen the 2D covers */
 #define NR_WS_GY 30
@@ -609,12 +613,15 @@ static void scene_sort_frame(nr_pgxp *c, nr_rlist *l, u32 from, u32 end3d, u32 n
 static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
 {
     nr_pgxp *c = g->pgxp;
-    u32 i, from = l->sorted <= l->n ? l->sorted : 0, n3d = 0, end3d = from;
-    float area2d = 0.0f, screen = 0.0f, cover = 0.0f, covered = 0.0f;
-    static u8 grid[NR_WS_GY][NR_WS_GX];
+    u32 i, from = l->sorted <= l->n ? l->sorted : 0, n3d = 0, first3d = l->n, end3d = from;
+    float area2d = 0.0f, screen = 0.0f, cover = 0.0f, covered = 0.0f, opaque = 0.0f;
+    static u8 grid[NR_WS_GY][NR_WS_GX], solid[NR_WS_GY][NR_WS_GX];
     for (i = from; i < l->n; i++) {
         const nr_rcmd *r = &l->cmd[i];
-        if (r->type == R_TRI && (r->flags & RF_PROJECTED_ALL) && !(r->flags & RF_SPRITE)) { n3d++; end3d = i + 1; }
+        if (r->type == R_TRI && (r->flags & RF_PROJECTED_ALL) && !(r->flags & RF_SPRITE)) {
+            if (!n3d++) first3d = i;
+            end3d = i + 1;
+        }
     }
     /* What is drawn after the last projected triangle is 2D over the 3D (the
      * HUD): a vertex there that matched a projected one is a coincidence
@@ -634,11 +641,17 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
     }
     l->sorted = l->n;
     if (c->scene) scene_sort_frame(c, l, from, end3d, n3d);
-    if (!c->widescreen) return;
+    if (!c->widescreen && !c->split) return;
     memset(grid, 0, sizeof(grid));
+    memset(solid, 0, sizeof(solid));
     for (i = from; i < l->n; i++) {
         const nr_rcmd *r = &l->cmd[i];
         if (r->type != R_TRI) continue;
+        /* Opaque 2D: a fade over a race does not count. What is drawn before
+         * the first triangle with three projected vertices is 2D even with
+         * two of them on projected pixels: the background of a menu, whose
+         * corners may meet the model by chance. */
+        if (!(r->flags & (RF_SEMI | RF_BILLBOARD)) && (i < first3d || !(r->flags & RF_PROJECTED))) ws_cover(solid, r);
         if (!(r->flags & (RF_PROJECTED | RF_BILLBOARD))) {
             float a = ((float)r->v[1].x - r->v[0].x) * ((float)r->v[2].y - r->v[0].y) -
                       ((float)r->v[1].y - r->v[0].y) * ((float)r->v[2].x - r->v[0].x);
@@ -662,32 +675,58 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
         }
     }
     {
-        int gx, gy, n = 0;
-        for (gy = 0; gy < NR_WS_GY; gy++) for (gx = 0; gx < NR_WS_GX; gx++) n += grid[gy][gx];
+        int gx, gy, n = 0, u = 0;
+        for (gy = 0; gy < NR_WS_GY; gy++) for (gx = 0; gx < NR_WS_GX; gx++) { n += grid[gy][gx]; u += solid[gy][gx]; }
         covered = (float)n / (float)(NR_WS_GX * NR_WS_GY);
+        opaque = (float)u / (float)(NR_WS_GX * NR_WS_GY);
     }
-    /* The drawing of one vblank is 3D with enough projected triangles. A
-     * vblank without 3D is a 2D screen (a menu, a loading picture) when its
-     * 2D covers 90 % of the screen, or covers half of it after a second
-     * without 3D. A panel drawn over the 3D in a vblank of its own (the race
+    /* The drawing of one vblank is 3D with enough projected triangles,
+     * unless opaque 2D fills the screen around them: the car and track
+     * selection are menus with a model in them (behind the car, on top of
+     * the track). In a race the opaque 2D is the HUD. The drawing of a menu
+     * may take two vblanks, the first with the model alone, so one vblank
+     * is not enough to leave 4:3. A vblank without 3D is a 2D screen (a
+     * menu, a loading picture) when its 2D covers 90 % of the screen, or
+     * covers half of it after a second without 3D. A panel drawn over the 3D in a vblank of its own (the race
      * results: the 3D and the panel take turns, one vblank each) covers less
      * and keeps the 3D. Anything else (the HUD drawn on its own, a vblank
      * without drawing at 30 fps) keeps the last choice. */
     {
         bool before = c->ws_pillarbox;
         if (n3d >= NR_WS_MIN_3D) {
-            c->ws_pillarbox = false;
-            c->ws_last3d = g->frame_count;
+            c->ws_opaque = opaque;
+            if (opaque >= (c->ws_menu ? NR_WS_MENU_KEEP : NR_WS_MENU)) {
+                c->ws_menu = c->ws_pillarbox = true;
+                c->ws_plain3d = 0;
+            } else if (!c->ws_pillarbox || ++c->ws_plain3d >= NR_WS_PLAIN_3D) {
+                c->ws_menu = c->ws_pillarbox = false;
+                c->ws_plain3d = 0;
+                c->ws_last3d = g->frame_count;
+            }
         } else if (covered >= 0.9f) {
             c->ws_pillarbox = true;
         } else if (screen > 0.0f && area2d >= screen * 0.5f && g->frame_count - c->ws_last3d > NR_WS_KEEP_3D) {
             c->ws_pillarbox = true;
         }
         if (c->ws_pillarbox != before)
-            NR_DBG("render", "widescreen: vblank %llu shown as %s (%u projected triangles, 2D %.0f%% of the screen counting overlaps, %.0f%% covered, largest piece %.0f%%)",
+            NR_DBG("render", "widescreen: vblank %llu shown as %s (%u projected triangles, 2D %.0f%% of the screen counting overlaps, %.0f%% covered, %.0f%% opaque, largest piece %.0f%%)",
                      (unsigned long long)g->frame_count, c->ws_pillarbox ? "2D at 4:3" : "3D", n3d,
-                     screen > 0.0f ? area2d * 100.0f / screen : 0.0f, covered * 100.0f, cover * 100.0f);
+                     screen > 0.0f ? area2d * 100.0f / screen : 0.0f, covered * 100.0f, opaque * 100.0f, cover * 100.0f);
     }
+    if (c->split && n3d >= NR_WS_MIN_3D && !c->ws_menu) {
+        l->split = true;
+        l->hud_from = end3d;
+        l->area[0] = l->area[1] = 32767; l->area[2] = l->area[3] = -32768;
+        for (i = from; i < end3d; i++) {
+            const nr_rcmd *r = &l->cmd[i];
+            if (r->type != R_TRI || !(r->flags & RF_PROJECTED_ALL)) continue;
+            if (r->clip_x1 < l->area[0]) l->area[0] = r->clip_x1;
+            if (r->clip_y1 < l->area[1]) l->area[1] = r->clip_y1;
+            if (r->clip_x2 > l->area[2]) l->area[2] = r->clip_x2;
+            if (r->clip_y2 > l->area[3]) l->area[3] = r->clip_y2;
+        }
+    }
+    if (!c->widescreen) return;
     l->display.pillarbox = c->ws_pillarbox;
     if (!l->display.pillarbox) {
         for (i = from; i < l->n; i++) {

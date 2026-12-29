@@ -26,7 +26,7 @@ void nr_gfx_defaults(nr_gfx_settings *s)
     s->msaa = 1;
     s->upscaler = GFX_UPSCALER_OFF;
     s->upscale_mode = GFX_UPSCALE_QUALITY;
-    s->dlss_model = GFX_DLSS_MODEL_TRANSFORMER;
+    s->dlss_model = GFX_DLSS_MODEL_DEFAULT;
     s->frame_gen = GFX_FG_OFF;
     s->anisotropy = 1;
     s->cas = false;
@@ -215,7 +215,7 @@ bool nr_gfx_msaa_sanitize(nr_gfx_settings *s, const char *renderer, char *why, s
     bool changed = m != s->msaa;
     if (why && n) why[0] = 0;
     if (m > max) {
-        if (why && n) snprintf(why, n, "MSAA needs a GPU renderer (OpenGL or Direct3D)");
+        if (why && n) snprintf(why, n, "MSAA needs a GPU renderer (OpenGL, Vulkan or Direct3D)");
         m = max; changed = true;
     }
     s->msaa = m;
@@ -236,7 +236,7 @@ bool nr_gfx_aniso_sanitize(nr_gfx_settings *s, const char *renderer, char *why, 
     bool changed = a != s->anisotropy;
     if (why && n) why[0] = 0;
     if (a > 1 && a > nr_gfx_aniso_max(renderer)) {
-        if (why && n) snprintf(why, n, "anisotropic filtering needs a GPU renderer (OpenGL or Direct3D)");
+        if (why && n) snprintf(why, n, "anisotropic filtering needs a GPU renderer (OpenGL, Vulkan or Direct3D)");
         a = 1; changed = true;
     } else if (a > 1 && s->texture_filter < 1) {
         if (why && n) snprintf(why, n, "anisotropic filtering needs bilinear texture filtering");

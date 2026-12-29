@@ -25,7 +25,7 @@ const char *nr_cas_backend_note(void)
 bool nr_cas_renderer_ok(const char *renderer)
 {
     return renderer && nr_strcasecmp(renderer, "software") != 0 &&
-           (nr_strcasecmp(renderer, "auto") == 0 || nr_strcasecmp(renderer, "opengl") == 0 || nr_strcasecmp(renderer, "d3d9") == 0 ||
+           (nr_strcasecmp(renderer, "auto") == 0 || nr_strcasecmp(renderer, "opengl") == 0 || nr_strcasecmp(renderer, "vulkan") == 0 || nr_strcasecmp(renderer, "d3d9") == 0 ||
             nr_strcasecmp(renderer, "d3d10") == 0 || nr_strcasecmp(renderer, "d3d11") == 0 || nr_strcasecmp(renderer, "d3d12") == 0);
 }
 

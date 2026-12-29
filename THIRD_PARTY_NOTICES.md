@@ -71,6 +71,16 @@ with the engine.
 Windows SDK. The compiler is a tool for maintainers (`scripts/gen_dxr.py`): it
 is neither in the repository nor distributed.
 
+### Vulkan (builds with the Vulkan renderer)
+
+`vulkan-1.dll` and `libvulkan.so.1` are part of the graphics driver or of the
+system and loaded at run time; they are not distributed. The build reads
+Khronos' headers (Apache-2.0 or MIT) from the system or from a folder outside
+the repository. `src/platform/vulkan/spirv.h` holds this project's own shaders
+compiled with Khronos' glslang and SPIRV-Tools, tools for maintainers
+(`scripts/gen_spirv.py`). Vulkan is a registered trademark of the Khronos Group
+Inc.
+
 ### AMD FidelityFX FSR 1.0 and CAS (builds with `NR_FSR` / `NR_CAS` only)
 
 The FSR 1.0 and CAS shaders are AMD's reference code: `ffx_a.h` and
@@ -106,14 +116,24 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Optional SDKs (prepared, not used yet)
+### NVIDIA DLSS and AMD FSR 2/3/4 (builds with `NR_DLSS` / `NR_FFX` only)
 
-The NVIDIA DLSS SDK and the AMD FidelityFX SDK (FSR 2/3/4) are not part of
-the repository and no program uses them yet. CMake only checks that they
-exist when asked (`NR_DLSS`, `NR_FFX` with a folder outside the source tree).
-When they are integrated, their licences apply to the builds that use them:
-the FidelityFX SDK is MIT; the DLSS DLL is proprietary and may be
-redistributed only under NVIDIA's licence.
+Neither NVIDIA's DLSS SDK (<https://github.com/NVIDIA/DLSS>, proprietary, "NVIDIA
+RTX SDKs License") nor AMD's FSR SDK
+(<https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK>, licence in its
+`docs/license.md`) is part of the repository or of the packages. A build
+configured with `-DNR_DLSS=ON` and/or `-DNR_FFX=ON` takes their declarations
+from a folder outside the source tree, and at run time loads `nvngx_dlss.dll`
+(Linux: `libnvidia-ngx-dlss.so`), `amd_fidelityfx_upscaler_dx12.dll` and
+`amd_fidelityfx_upscaler_vk.dll` when the player has put them next to the program. The player gets them from NVIDIA and AMD under their licences.
+
+A build that is distributed together with `nvngx_dlss.dll` must follow
+NVIDIA's terms, among them the credit with NVIDIA's marks in the program and
+the notice to NVIDIA before a commercial release.
+
+NVIDIA, GeForce, RTX and DLSS are trademarks of NVIDIA Corporation; AMD,
+Radeon, FidelityFX and FSR are trademarks of Advanced Micro Devices, Inc.
+Neither company has part in or endorses this project.
 
 No other third-party library is used. Wine, vkd3d, Mesa (llvmpipe), Xvfb and
 llvm-mingw were used for testing and cross-compiling during development;

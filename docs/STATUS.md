@@ -19,6 +19,21 @@ image of 111 075 sectors, executable SHA-1
 
 ## Native race checkpoint
 
+### The cars without the interpreter (2026-12-28, `claude-features-v4`)
+
+Everything the update of the cars calls (steering, engine, springs, walls,
+ground, contact between cars; [NATIVE.md](NATIVE.md#the-cars-2026-12-28))
+runs through the instruction-level models with `--native-trials`. Same
+scripts, the same pictures:
+
+| Script (5,600 frames) | Trial instructions | Before | Refused | Frame 5,600 |
+| --- | ---: | ---: | ---: | --- |
+| Single player | 110,964,610 | 145,648,291 | **0** | `6FA475B2` |
+| Two players, earlier start | 115,652,314 | 148,277,699 | **0** | `EB4EC43C` |
+| Two players, later start | 113,880,105 | 145,657,319 | **0** | `B35925F2` |
+
+Single player: 92.0% fewer interpreted instructions than the stock engine.
+
 ### Model-only routines (2026-12-22, merged as `21aac88`)
 
 `src/native/geometry_paths.c` and `src/native/race.c` were register-level
@@ -137,6 +152,16 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
+### Validated on the branch `claude-features-v4` (2026-12-28)
+
+| Item | How it was validated |
+|---|---|
+| Limits of the processor and the graphics card | unit tests with a simulated card at 25, 50 and 75%; the game's own program, hidden and in slow motion, with Direct3D 12 and OpenGL on an RTX 3060; the processor limit gives 4, 8 and 12 of 16 logical processors. Not run: a whole race at full speed with a limit, Linux, Radeon and Arc |
+| Explanations in the launcher | every control and choice of every page, with all renderers, in the 17 languages: none missing (`NRLAUNCHER_TEST_AUDIT`) |
+| 3D sound with two players | each voice placed around the camera of the player it is played for: unit tests (`audio3d`: the halves of the room, occlusion per listener), the two-player scripts with the disc, and the measurements in [AUDIO.md](AUDIO.md#split-screen); one-player sound identical byte for byte. Not judged by ear yet |
+| Vulkan renderer | 20 scenes against Direct3D 11, 8 scenes with DLSS, FSR 2 and FSR 3 against Direct3D 12, a texture pack, Khronos' validation layer, window sizes and restarts ([numbers](GRAPHICS.md#vulkan)), on Windows with an RTX 3060. Not run: Linux, Radeon and Arc, a whole race at full speed |
+| Tests | `nrtests` 6,555 ok with the disc and `NR_TEST_GEOMETRY=1`, golden values unchanged; CTest 12/12 (GCC Release and Debug, with and without Vulkan), 11/11 (MSVC, also with AddressSanitizer) |
+
 ### Validated on the branch `claude-features-v3` (2026-12-28)
 
 DXR and the tests within a quarter of the computer; times and load in
@@ -240,7 +265,7 @@ features, but they were not walked through systematically.
 | CD-DA / XA-ADPCM / multi-track CUE | synthetic tests in `tests/test_regressions.c` (the game uses none of them) |
 | Crash report | a forced access violation produced the report with version, commit, module offset, log tail and the issue address |
 | CI | every job passes on the branch (unit Linux/Windows, `windows-gui` with SDL3 and Direct3D, sanitizers with the fontconfig fix, CodeQL) |
-| Prepared features | DLSS, FSR 2/3/4: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card; no renderer runs them yet (since 2026-12-22 the launcher hides the rows a build cannot run). FSR 1.0 and CAS work in builds with AMD's code; MSAA and FXAA since 2026-12-23 |
+| Features prepared then | DLSS, FSR 2/3/4: settings, GPU detection and launcher rows checked by tests and screenshots on an NVIDIA RTX card (they run since 2026-12-28, item 0b). FSR 1.0 and CAS work in builds with AMD's code; MSAA and FXAA since 2026-12-23 |
 | Not run yet | the game on Linux, a crash on Linux, Direct3D device loss on real hardware |
 
 ### Validated in the development version (after 0.3.2)
@@ -306,10 +331,38 @@ road — were investigated in 0.3.0:
    result is the same handling at every point of the track and on every
    computer. `engine.physics_step = original` restores the console behaviour.
 
-What was **not** done: the game's vehicle and collision routines were not
-rewritten (they are original code and would need full verification as in
-[NATIVE.md](NATIVE.md)), and no comparison with a recording from a real console
-was possible. If a specific spot still misbehaves, a bug report with the track,
+Read again on 2026-12-28, now with the routines themselves
+([NATIVE.md](NATIVE.md#the-cars-2026-12-28)):
+
+5. **The game cuts long steps in two, but not the collisions.** From 16 ticks
+   on (1/19 s) speed, springs and ground are worked out in two halves; walls,
+   the ground under the body and other cars are looked at once, at the end,
+   and the test for a wall crossed on the way covers the second half only. The
+   steady step of 10 ticks is never cut, so that test covers all of it.
+6. **Collisions in shorter parts (new, off by default).**
+   `engine.physics_parts = fine` moves and tests the cars in parts of 1/60 s.
+   Measured with the car thrown at walls in 30 ways on four tracks: against
+   parts of 2 ticks, the finest tried, it ends 0.73 m away after 5 steps
+   instead of 1.19 m, and 1.43 m instead of 2.30 m after 15 (medians).
+7. **Some places pull a car down.** Two flags of each face of the track say
+   how high a car may be above it: 24 m on most of them, 6 or 4.5 m on 9 to
+   20% of the road of three of the four tracks measured, none on the beach
+   one. A car above it is put at that height and, if it was going up, starts
+   to fall. It is the game's own rule, and a possible reason for "too heavy at
+   some points"; with the steady step it happened once in two minutes of
+   racing (30 s on each of four tracks), to the player's car after a jump.
+8. **Nothing fell through.** The car was thrown at walls in 72 ways (25 to 90
+   degrees, 180 and 200 mph, four tracks) with whole and with short parts, and
+   in 48 of them with the console's own steps: 192 runs, and in none did it
+   leave the track or fall below the ground. The spots that players reported
+   were not among them, because no report names one.
+
+What was **not** done: the cars' routines were not written again in C. They
+run natively through the instruction-level models; most of them are the game's
+tuning (tyres, engine, springs, what each surface and each prize does), and
+writing that down line by line would be the translation that
+[LEGAL.md](LEGAL.md) rules out. No comparison with a recording from a real
+console was possible either. If a specific spot still misbehaves, a bug report with the track,
 the lap position and `nrengine.log` helps.
 
 ## 3. Known differences and approximations
@@ -444,8 +497,17 @@ exit). None of these was triggered by the game in the tests.
 
 ## 5. Pending (next steps)
 
-000. **Widescreen bug reported by the user (2026-12-22, not investigated
-   yet):** on the track selection and vehicle selection screens the picture
+000. **Widescreen bug on the selection screens (2026-12-22): fixed on
+   2026-12-28.** The user's recording showed the logo and the arrow next to
+   the cars jumping to the right for two pictures every 1.5 seconds. Cause:
+   a loop counter of the game was taken for a projected vertex, reached the
+   corners (160,0) and (320,0) of the background every 90 vblanks, and that
+   triangle was not narrowed with the rest of the menu. These screens are now
+   shown at 4:3 like the other menus, and counters are no longer taken for
+   vertices ([GRAPHICS.md](GRAPHICS.md#widescreen)). Checked without a window
+   on car, cup and track selection, time trial and showdown: no switch to
+   16:9 before the race, and 310 pictures of the cup selection equal to the
+   ones without PGXP outside the preview box. Original report: on the track selection and vehicle selection screens the picture
    keeps switching between 16:9 and 4:3, to the point of shaking. To see
    it, go to one of those screens and watch it for 30 seconds. Probable
    lead (unconfirmed): these screens mix 2D menus with some 3D (the vehicle
@@ -457,10 +519,10 @@ exit). None of these was triggered by the game in the tests.
    screen, and browsing cars (R1, right, down) and tracks, gave one switch
    on entering each screen and none while staying; 12 consecutive window
    captures (Direct3D 12, the user's settings) of each screen show the same
-   layout. Both screens count as 3D (the vehicle preview, 812 projected
-   triangles; the track preview, 358): they are shown at 16:9 with the menu
-   narrowed. Waiting for a new report with `log_level = 4`, which logs every
-   switch (`widescreen: vblank N shown as ...`).
+   layout. Both screens counted as 3D (the vehicle preview, 812 projected
+   triangles; the track preview, 358): they were shown at 16:9 with the menu
+   narrowed. `log_level = 4` logs every switch (`widescreen: vblank N shown
+   as ...`).
 
 00. **`--verify-natives` stall (2026-12-22): fixed on 2026-12-23.** The
    trial routines that start or resume in the middle of a function never
@@ -504,10 +566,16 @@ exit). None of these was triggered by the game in the tests.
    the comparison with a real console and the platform tests (controllers,
    Windows 7/8/11, device loss) go to beta testers; Linux is tested later in
    Docker images (Debian 13, then Ubuntu 26.04) that the user will provide.
-0b. Upscalers (DLSS, FSR 2/3/4): settings, detection and launcher rows
-   exist; the renderer integration (the SDKs) is open; the depth, motion and
-   jitter they need exist since the scene effects (MSAA was done on 2026-12-23), see
-   [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4-prepared-not-active-yet).
+0e. Vulkan renderer (2026-12-28): works on Windows with everything Direct3D 12
+   has ([GRAPHICS.md](GRAPHICS.md#vulkan)). Open: **Linux**, where it was never
+   run, left ready for the test phase the user has planned
+   ([TESTS.md](TESTS.md#linux)); other graphics cards; DLSS on Linux; whole races
+   at full speed.
+0b. Upscalers: DLSS, FSR 2 and FSR 3 run on Direct3D 12 and Vulkan since 2026-12-28 with
+   the library that the player supplies, tested on a GeForce RTX 3060
+   ([GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4)). Open:
+   FSR 4 on a Radeon (built, never run), other cards, whole races at full
+   speed, frame generation (not implemented).
 0c. Scene effects and the 3D built again (branch `claude-features-v3`,
    2026-12-27): checked on four tracks in short runs (Copper Canyon also with
    two players, menus, pause, results). Open: the other tracks (tunnels,
@@ -521,8 +589,12 @@ exit). None of these was triggered by the game in the tests.
    2 players, every track) with input scripts and regression references.
 2. Compare with a real console: screenshots, audio and frame timing recorded
    on hardware for the same inputs.
-3. Reimplement the vehicle and collision routines natively, each verified as
-   in [NATIVE.md](NATIVE.md), which would allow a sub-stepped collision test.
+3. The cars: since 2026-12-28 they run through the instruction-level models
+   and can be tested in shorter parts (`engine.physics_parts`), see
+   [NATIVE.md](NATIVE.md#the-cars-2026-12-28). Open: whole races by hand with
+   short parts, to decide whether they should be the default; and C routines
+   written from what the rules do, if the game's own ones ever get in the way
+   (181 of their 384 functions run in the scripted race).
 4. CPU paused during DMA (D2). Tried on 2026-12-23: halting the CPU one
    cycle per word of every burst or block transfer changed the scripted race
    (the car at 41 mph instead of 39 at frame 5,600, another camera path, a
@@ -537,9 +609,8 @@ exit). None of these was triggered by the game in the tests.
 7. Mask bit in the GPU renderers: done on 2026-12-23 (see
    [GRAPHICS.md](GRAPHICS.md)). AMD FSR 1.0 / CAS audited the same day
    (pass order, colour space, noise floor; A/B numbers in GRAPHICS.md).
-   Open there: the game's HUD goes through FSR/CAS because the console
-   draws it into the same frame; drawing it after the upscaling needs the
-   2D primitives rendered apart and composited at the window resolution.
+   Since 2026-12-28 the HUD of a race no longer goes through FSR/CAS or an
+   upscaler ([GRAPHICS.md](GRAPHICS.md#the-hud-apart-from-the-3d)).
 8. Document the CTRL/SHOC resource types and car/track formats for mods.
    Done on 2026-12-22: texture pages (`Cpag`), the track's centre line and
    mesh (`TCRV`, `TSEG`) and the car roster; on 2026-12-23 `TTEX` (texture
@@ -557,8 +628,7 @@ exit). None of these was triggered by the game in the tests.
    already uses one; set aside by the user, open for forks: what it takes
    is in [AUDIO.md](AUDIO.md#measured-hrtfs-open-for-forks)), the scenery
    objects (`Cobj`) in the ray scene (the materials of the track faces were
-   added on 2026-12-23), the listener of the second player in split screen (the first
-   player's camera is used), shipping `phonon.dll` in packages (its licence
+   added on 2026-12-23), shipping `phonon.dll` in packages (its licence
    and notices would have to go with it).
 
 ### After the first beta: improvements over the original

@@ -86,12 +86,14 @@ bool nr_ui_render(nr_ui *u, int win_w, int win_h, u32 now)
         else i++;
     }
     if (u->show_fps) {
-        snprintf(buf, sizeof(buf), "%.0f game fps / %.0f shown", (double)u->fps, (double)u->vps);
+        int n = snprintf(buf, sizeof(buf), "%.0f game fps / %.0f shown", (double)u->fps, (double)u->vps);
+        if (u->gpu_limit && n > 0 && n < (int)sizeof(buf)) snprintf(buf + n, sizeof(buf) - (size_t)n, " / card %.0f of %d%%", (double)u->gpu_use, u->gpu_limit);
         nr_canvas_text(&u->cv, 4, 4, 1, 0xFF80FF80u, buf);
+        if (u->upscaler[0]) nr_canvas_text(&u->cv, 4, 14, 1, 0xFF80FF80u, u->upscaler);
         any = true;
     }
     if (u->show_telemetry) {
-        int k, y = u->show_fps ? 14 : 4;
+        int k, y = u->show_fps ? (u->upscaler[0] ? 24 : 14) : 4;
         for (k = 0; k < 2; k++) {
             if (!u->telemetry[k][0]) continue;
             nr_canvas_text(&u->cv, 4, y, 1, 0xFF80E0FFu, u->telemetry[k]);

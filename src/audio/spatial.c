@@ -11,7 +11,9 @@
  *  - a windowed-sinc resampler to the device rate that also absorbs the
  *    drift between the emulated and the device clocks.
  * The game already sets each voice's loudness by distance: that level is
- * kept, only the direction and the acoustics are added. */
+ * kept, only the direction and the acoustics are added.
+ * Two listeners (split screen): every voice belongs to one of them, which
+ * gives its direction, its rays and how much of it the reverb gets. */
 #include "spatial.h"
 #include "rtscene.h"
 #include "steamaudio.h"
@@ -48,6 +50,8 @@ typedef struct {
 
 typedef struct {
     bool placed, primed;
+    u8 lis;                      /* the listener that hears it */
+    float send, tsend;           /* share of it that goes to the reverb */
     float pos[3];
     float dl[DL];
     u32 w;
@@ -65,10 +69,16 @@ typedef struct {
 struct nr_spatial {
     nr_spatial_cfg cfg;
     int nch;
-    nr_spatial_listener lis;
+    nr_spatial_listener lis[NR_SPATIAL_LISTENERS];
     voice v[24];
     nr_rtscene *rt;
-    nr_steam *steam;
+    nr_steam *steam[NR_SPATIAL_LISTENERS];   /* the second one from the first split screen on */
+    bool steam2_failed;
+    /* what the second one needs, kept only with Steam Audio */
+    float (*mesh_v)[3];
+    u32 (*mesh_t)[3];
+    u8 *mesh_m;
+    u32 mesh_nv, mesh_nt;
     char engine_name[64];
     u32 rng;
     /* pending input and processed output (44.1 kHz) */
@@ -153,6 +163,35 @@ void nr_spatial_pan_speakers(int channels, float az, float g[8])
     }
 }
 
+/* A player's half of a split screen: the player's own left..right becomes the
+ * outer edge..centre of that half (the console plays player 1 on the left
+ * speaker and player 2 on the right one). Front, sides and back are rows of
+ * two speakers; a direction between two rows is shared by them, so nothing
+ * jumps when a car goes by. */
+static float half_side(float az, int side) { return 0.5f * (sinf(az * PI_F / 180.0f) + (float)side); }
+
+void nr_spatial_pan_half(int channels, float az, int side, float g[8])
+{
+    static const int row6[2][2] = { { 0, 1 }, { 4, 5 } }, row8[3][2] = { { 0, 1 }, { 6, 7 }, { 4, 5 } };
+    static const float at6[2] = { 30.0f, 110.0f }, at8[3] = { 30.0f, 90.0f, 150.0f };
+    int n = channels == 8 ? 3 : channels == 6 ? 2 : 1, i = 0;
+    const int (*row)[2] = n == 3 ? row8 : row6;
+    const float *at = n == 3 ? at8 : at6;
+    float p = (half_side(az, side) + 1.0f) * PI_F / 4.0f, depth, t = 0.0f;
+    memset(g, 0, sizeof(float) * 8);
+    while (az > 180.0f) az -= 360.0f;
+    while (az < -180.0f) az += 360.0f;
+    depth = fabsf(az);
+    if (n > 1) {
+        while (i < n - 2 && depth > at[i + 1]) i++;
+        t = clampf((depth - at[i]) / (at[i + 1] - at[i]), 0.0f, 1.0f) * PI_F / 2.0f;
+        g[row[i + 1][0]] = cosf(p) * sinf(t);
+        g[row[i + 1][1]] = sinf(p) * sinf(t);
+    }
+    g[row[i][0]] = cosf(p) * cosf(t);
+    g[row[i][1]] = sinf(p) * cosf(t);
+}
+
 /* Woodworth's interaural time difference and Brown-Duda head-shadow alpha
  * for each ear (0 left, 1 right); azimuth in degrees, 0 = ahead, + = right */
 void nr_spatial_itd_ild(float az, float itd[2], float alpha[2])
@@ -171,13 +210,17 @@ void nr_spatial_itd_ild(float az, float itd[2], float alpha[2])
     }
 }
 
-static void place(nr_spatial *s, float az, float el, float pan[8], float itd[2], float alpha[2], float *rear)
+/* side: 0 one listener; -1, +1 the half of player 1, 2 */
+static void place(nr_spatial *s, int side, float az, float el, float pan[8], float itd[2], float alpha[2], float *rear)
 {
     float a = az * PI_F / 180.0f;
     if (s->cfg.mode == NR_SPATIAL_HEADPHONES) {
         int e;
-        nr_spatial_itd_ild(az, itd, alpha);
+        /* the head model only depends on how far to one side a sound is */
+        nr_spatial_itd_ild(side ? asinf(clampf(half_side(az, side), -1.0f, 1.0f)) * 180.0f / PI_F : az, itd, alpha);
         for (e = 0; e < 2; e++) itd[e] *= (float)FS;
+    } else if (side) {
+        nr_spatial_pan_half(s->nch, az, side, pan);
     } else {
         nr_spatial_pan_speakers(s->nch, az, pan);
     }
@@ -200,6 +243,9 @@ static void angles(const float v[3], float *az, float *el)
     *az = atan2f(v[0], v[2]) * 180.0f / PI_F;
     *el = atan2f(v[1], sqrtf(v[0] * v[0] + v[2] * v[2])) * 180.0f / PI_F;
 }
+
+static bool split(const nr_spatial *s) { return s->lis[1].valid; }
+static int side_of(const nr_spatial *s, const voice *v) { return !split(s) ? 0 : v->lis ? 1 : -1; }
 
 /* one-pole coefficient for a cut-off frequency */
 static float onepole(float fc) { return 1.0f - expf(-2.0f * PI_F * fc / (float)FS); }
@@ -254,12 +300,12 @@ nr_spatial *nr_spatial_create(const nr_spatial_cfg *cfg, char *err, size_t errle
     s->rt60 = s->trt60 = 0.4f;
     s->wet = s->twet = 0.0f;
     s->pre = s->tpre = 0.01f * FS;
-    for (i = 0; i < 24; i++) { s->v[i].occ_gain = s->v[i].tocc_gain = 1.0f; s->v[i].occ_a = s->v[i].tocc_a = 1.0f; }
+    for (i = 0; i < 24; i++) { s->v[i].occ_gain = s->v[i].tocc_gain = 1.0f; s->v[i].occ_a = s->v[i].tocc_a = 1.0f; s->v[i].send = s->v[i].tsend = 1.0f; }
     snprintf(s->engine_name, sizeof(s->engine_name), "own");
     if (s->cfg.engine == NR_AUDIO_ENGINE_STEAM && s->cfg.mode != NR_SPATIAL_OFF) {
         char why[256] = "";
-        s->steam = nr_steam_create(FS, BLOCK, s->nch, s->cfg.mode == NR_SPATIAL_HEADPHONES, s->cfg.raytrace, why, sizeof(why));
-        if (s->steam) snprintf(s->engine_name, sizeof(s->engine_name), "Steam Audio");
+        s->steam[0] = nr_steam_create(FS, BLOCK, s->nch, s->cfg.mode == NR_SPATIAL_HEADPHONES, s->cfg.raytrace, why, sizeof(why));
+        if (s->steam[0]) snprintf(s->engine_name, sizeof(s->engine_name), "Steam Audio");
         else {
             s->cfg.engine = NR_AUDIO_ENGINE_OWN;
             if (err) snprintf(err, errlen, "Steam Audio not used (%s): the engine's own spatial audio instead", why);
@@ -268,10 +314,19 @@ nr_spatial *nr_spatial_create(const nr_spatial_cfg *cfg, char *err, size_t errle
     return s;
 }
 
+static void drop_mesh(nr_spatial *s)
+{
+    free(s->mesh_v); free(s->mesh_t); free(s->mesh_m);
+    s->mesh_v = NULL; s->mesh_t = NULL; s->mesh_m = NULL;
+    s->mesh_nv = s->mesh_nt = 0;
+}
+
 void nr_spatial_destroy(nr_spatial *s)
 {
+    int i;
     if (!s) return;
-    nr_steam_destroy(s->steam);
+    for (i = 0; i < NR_SPATIAL_LISTENERS; i++) nr_steam_destroy(s->steam[i]);
+    drop_mesh(s);
     nr_rt_free(s->rt);
     free(s->post);
     free(s);
@@ -305,12 +360,41 @@ u8 nr_spatial_material(u8 r, u8 g, u8 b)
     return NR_MAT_HARD;                                      /* red, purple: brick, paint, metal */
 }
 
+/* Steam Audio simulates for one listener: the second player gets a simulator
+ * of their own, made when a split screen begins. Without it (not enough
+ * memory) their voices are processed by the own engine. */
+static void second_steam(nr_spatial *s)
+{
+    char why[256] = "";
+    if (!s->steam[0] || s->steam[1] || s->steam2_failed) return;
+    s->steam[1] = nr_steam_create(FS, BLOCK, s->nch, s->cfg.mode == NR_SPATIAL_HEADPHONES, s->cfg.raytrace, why, sizeof(why));
+    if (!s->steam[1]) { s->steam2_failed = true; NR_WARN("audio", "Steam Audio for player 2 not started (%s): the engine's own processing for them", why); return; }
+    if (s->mesh_v) nr_steam_set_mesh(s->steam[1], (const float (*)[3])s->mesh_v, s->mesh_nv, (const u32 (*)[3])s->mesh_t, s->mesh_nt, s->mesh_m);
+}
+
+static void keep_mesh(nr_spatial *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat)
+{
+    drop_mesh(s);
+    if (!v || !tri || !ntri) return;
+    s->mesh_v = (float (*)[3])malloc(sizeof(*s->mesh_v) * nv);
+    s->mesh_t = (u32 (*)[3])malloc(sizeof(*s->mesh_t) * ntri);
+    s->mesh_m = mat ? (u8 *)malloc(ntri) : NULL;
+    if (!s->mesh_v || !s->mesh_t || (mat && !s->mesh_m)) { drop_mesh(s); return; }
+    memcpy(s->mesh_v, v, sizeof(*s->mesh_v) * nv);
+    memcpy(s->mesh_t, tri, sizeof(*s->mesh_t) * ntri);
+    if (mat) memcpy(s->mesh_m, mat, ntri);
+    s->mesh_nv = nv;
+    s->mesh_nt = ntri;
+}
+
 void nr_spatial_set_mesh(nr_spatial *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat)
 {
+    int i;
     nr_rt_free(s->rt);
     s->rt = NULL;
     if (v && tri && ntri && s->cfg.raytrace != NR_RT_OFF) s->rt = nr_rt_build(v, nv, tri, ntri, mat);
-    if (s->steam) nr_steam_set_mesh(s->steam, v, nv, tri, ntri, mat);
+    if (s->steam[0]) keep_mesh(s, v, nv, tri, ntri, mat);
+    for (i = 0; i < NR_SPATIAL_LISTENERS; i++) if (s->steam[i]) nr_steam_set_mesh(s->steam[i], v, nv, tri, ntri, mat);
 }
 
 /* ------------------------------------------------------------------ per frame */
@@ -324,16 +408,17 @@ static void fib_dir(int i, int n, float rot, float d[3])
 
 static void occlusion(nr_spatial *s, voice *v)
 {
+    const nr_spatial_listener *l = &s->lis[v->lis];
     int k, vis = 0, n = 6;
     for (k = 0; k < n; k++) {
         float tgt[3], d[3], len;
         int j;
         for (j = 0; j < 3; j++) tgt[j] = v->pos[j] + (rndf(s) - 0.5f) * 1.6f;
-        for (j = 0; j < 3; j++) d[j] = tgt[j] - s->lis.pos[j];
+        for (j = 0; j < 3; j++) d[j] = tgt[j] - l->pos[j];
         len = sqrtf(dot3(d, d));
         if (len < 0.5f) { vis++; continue; }
         s->st.rays_occlusion++;
-        if (!nr_rt_occluded(s->rt, s->lis.pos, d, 0.02f, 0.98f)) vis++;
+        if (!nr_rt_occluded(s->rt, l->pos, d, 0.02f, 0.98f)) vis++;
     }
     {
         float f = (float)vis / (float)n;
@@ -345,10 +430,11 @@ static void occlusion(nr_spatial *s, voice *v)
 static void reflections(nr_spatial *s, voice *v)
 {
     typedef struct { float len, gain, dir[3]; } cand;
+    const nr_spatial_listener *l = &s->lis[v->lis];
     cand c[16];
     int nc = 0, k, j, n = 12;
     float direct, dl[3], rot = rndf(s) * 6.2831853f;
-    local_dir(&s->lis, v->pos, dl, &direct);
+    local_dir(l, v->pos, dl, &direct);
     if (direct < 0.3f) direct = 0.3f;
     for (k = 0; k < n; k++) {
         float d[3], t, nrm[3], h[3], toL[3], l2, path;
@@ -357,7 +443,7 @@ static void reflections(nr_spatial *s, voice *v)
         s->st.rays_reflection++;
         if (!nr_rt_closest(s->rt, v->pos, d, 0.05f, 80.0f, &t, nrm, &m)) continue;
         for (j = 0; j < 3; j++) h[j] = v->pos[j] + d[j] * t + nrm[j] * 0.05f;
-        for (j = 0; j < 3; j++) toL[j] = s->lis.pos[j] - h[j];
+        for (j = 0; j < 3; j++) toL[j] = l->pos[j] - h[j];
         l2 = sqrtf(dot3(toL, toL));
         if (l2 < 0.2f || dot3(toL, nrm) <= 0) continue;
         s->st.rays_reflection++;
@@ -382,26 +468,30 @@ static void reflections(nr_spatial *s, voice *v)
         if (slot >= 0) {
             tap *t = &v->taps[slot];
             float pt[3];
-            for (k = 0; k < 3; k++) pt[k] = s->lis.pos[k] + c[best].dir[k];
-            local_dir(&s->lis, pt, tl, &dist);
+            for (k = 0; k < 3; k++) pt[k] = l->pos[k] + c[best].dir[k];
+            local_dir(l, pt, tl, &dist);
             angles(tl, &az, &el);
             if (!t->live) {
                 t->live = true;
                 t->gain = 0.0f;
                 t->delay = c[best].len / SPEED_OF_SOUND * FS;
-                place(s, az, el, t->pan, t->itd, t->alpha, &rear);
+                place(s, side_of(s, v), az, el, t->pan, t->itd, t->alpha, &rear);
             }
             t->tdelay = c[best].len / SPEED_OF_SOUND * FS;
             if (t->tdelay > DL - 4) t->tdelay = DL - 4;
             t->tgain = c[best].gain;
-            place(s, az, el, t->tpan, t->titd, t->talpha, &rear);
+            place(s, side_of(s, v), az, el, t->tpan, t->titd, t->talpha, &rear);
         }
         c[best] = c[--nc];
     }
 }
 
-static void environment(nr_spatial *s)
+typedef struct { float rt60, wet, pre; } room;
+
+/* the reverb where one listener is */
+static room surroundings(nr_spatial *s, const nr_spatial_listener *l)
 {
+    room q;
     int k, n = 16, hits = 0;
     float sum = 0, absorb = 0, rot = rndf(s) * 6.2831853f;
     for (k = 0; k < n; k++) {
@@ -409,7 +499,7 @@ static void environment(nr_spatial *s)
         u8 m = 0;
         fib_dir(k, n, rot, d);
         s->st.rays_environment++;
-        if (nr_rt_closest(s->rt, s->lis.pos, d, 0.05f, 60.0f, &t, nrm, &m)) {
+        if (nr_rt_closest(s->rt, l->pos, d, 0.05f, 60.0f, &t, nrm, &m)) {
             hits++;
             sum += t;
             absorb += nr_spatial_absorption[m < NR_MAT_COUNT ? m : 0][1];
@@ -421,15 +511,42 @@ static void environment(nr_spatial *s)
         /* Sabine with the mean free path (4V/S) and the mean absorption of the
          * surfaces hit, scaled by how enclosed the listener is */
         float rt = 0.161f * mfp / (4.0f * alpha);
-        s->trt60 = clampf(0.25f + rt * enc * enc, 0.25f, 3.0f);
-        s->twet = (0.08f + 0.6f * enc * enc) * s->cfg.reverb_level;
-        s->tpre = clampf(mfp / SPEED_OF_SOUND, 0.005f, 0.08f) * FS;
+        q.rt60 = clampf(0.25f + rt * enc * enc, 0.25f, 3.0f);
+        q.wet = (0.08f + 0.6f * enc * enc) * s->cfg.reverb_level;
+        q.pre = clampf(mfp / SPEED_OF_SOUND, 0.005f, 0.08f) * FS;
     }
+    return q;
+}
+
+/* One reverb serves both players: it sounds like the louder of their rooms
+ * with a time between them, and each voice sends to it what its own
+ * listener's room gives back. */
+static void environment(nr_spatial *s)
+{
+    room a = surroundings(s, &s->lis[0]), b;
+    float send[2] = { 1.0f, 1.0f }, sum;
+    int i;
+    if (split(s)) {
+        b = surroundings(s, &s->lis[1]);
+        sum = a.wet + b.wet;
+        if (sum > 0.0f) {
+            float top = a.wet > b.wet ? a.wet : b.wet;
+            a.rt60 = (a.rt60 * a.wet + b.rt60 * b.wet) / sum;
+            a.pre = (a.pre * a.wet + b.pre * b.wet) / sum;
+            send[0] = a.wet / top;
+            send[1] = b.wet / top;
+            a.wet = top;
+        }
+    }
+    s->trt60 = a.rt60;
+    s->twet = a.wet;
+    s->tpre = a.pre;
+    for (i = 0; i < 24; i++) s->v[i].tsend = send[s->v[i].lis];
 }
 
 static void update_inner(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24]);
 
-void nr_spatial_update(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24])
+void nr_spatial_update(nr_spatial *s, const nr_spatial_listener l[NR_SPATIAL_LISTENERS], const nr_spatial_source src[24])
 {
     u64 t0 = nr_time_ns();
     update_inner(s, l, src);
@@ -442,29 +559,34 @@ void nr_spatial_get_stats(const nr_spatial *s, nr_spatial_stats *out) { *out = s
 static void update_inner(nr_spatial *s, const nr_spatial_listener *l, const nr_spatial_source src[24])
 {
     int i;
-    if (!l || !l->valid || s->cfg.mode == NR_SPATIAL_OFF) {
+    if (!l || !l[0].valid || s->cfg.mode == NR_SPATIAL_OFF) {
         for (i = 0; i < 24; i++) s->v[i].placed = false;
-        s->lis.valid = false;
-        if (s->steam) nr_steam_update(s->steam, NULL, NULL);
+        for (i = 0; i < NR_SPATIAL_LISTENERS; i++) {
+            s->lis[i].valid = false;
+            if (s->steam[i]) nr_steam_update(s->steam[i], NULL, 0, NULL);
+        }
         return;
     }
-    s->lis = *l;
+    memcpy(s->lis, l, sizeof(s->lis));
+    if (split(s)) second_steam(s);
     for (i = 0; i < 24; i++) {
         voice *v = &s->v[i];
         float dir[3], dist, az, el;
         int k;
         v->placed = src[i].placed;
         if (!v->placed) { v->primed = false; for (k = 0; k < NTAPS; k++) v->taps[k].live = false; continue; }
+        v->lis = split(s) && src[i].listener ? 1 : 0;
         memcpy(v->pos, src[i].pos, sizeof(v->pos));
-        if (s->steam) continue;
-        local_dir(l, v->pos, dir, &dist);
+        if (s->steam[v->lis]) continue;
+        local_dir(&s->lis[v->lis], v->pos, dir, &dist);
         angles(dir, &az, &el);
-        place(s, az, el, v->tpan, v->titd, v->talpha, &v->trear);
+        place(s, side_of(s, v), az, el, v->tpan, v->titd, v->talpha, &v->trear);
         if (!v->primed) {
             memcpy(v->pan, v->tpan, sizeof(v->pan));
             memcpy(v->itd, v->titd, sizeof(v->itd));
             memcpy(v->alpha, v->talpha, sizeof(v->alpha));
             v->rear = v->trear;
+            v->send = v->tsend;
             v->primed = true;
         }
         {
@@ -476,9 +598,16 @@ static void update_inner(nr_spatial *s, const nr_spatial_listener *l, const nr_s
             s->st.ns_rays += nr_time_ns() - t0;
         }
     }
-    if (s->steam) {
+    if (s->steam[0]) {
         u64 t0 = nr_time_ns();
-        nr_steam_update(s->steam, l, src);
+        for (i = 0; i < NR_SPATIAL_LISTENERS; i++) {
+            nr_spatial_source mine[24];
+            int k;
+            if (!s->steam[i]) continue;
+            memcpy(mine, src, sizeof(mine));
+            for (k = 0; k < 24; k++) if (s->v[k].lis != i) mine[k].placed = false;
+            nr_steam_update(s->steam[i], &s->lis[i], split(s) ? (i ? 1 : -1) : 0, mine);
+        }
         s->st.ns_rays += nr_time_ns() - t0;      /* Steam Audio's simulation */
     } else if (s->rt && s->cfg.raytrace == NR_RT_FULL) {
         u64 t0 = nr_time_ns();
@@ -533,10 +662,10 @@ static void voice_block(nr_spatial *s, int vi, float *out, float *rev_in)
     for (i = 0; i < BLOCK; i++) {
         float x = in[i], t = (float)(i + 1) / BLOCK, *o = out + i * s->nch;
         float og = v->occ_gain + (v->tocc_gain - v->occ_gain) * t, oa = v->occ_a + (v->tocc_a - v->occ_a) * t;
-        float rr = v->rear + (v->trear - v->rear) * t;
+        float rr = v->rear + (v->trear - v->rear) * t, snd = v->send + (v->tsend - v->send) * t;
         v->dl[v->w & (DL - 1)] = x;
         energy += x * x;
-        rev_in[i] += x;
+        rev_in[i] += x * snd;
         if (hp) {
             for (e = 0; e < 2; e++) {
                 float d = v->itd[e] + (v->titd[e] - v->itd[e]) * t;
@@ -584,6 +713,7 @@ static void voice_block(nr_spatial *s, int vi, float *out, float *rev_in)
     memcpy(v->itd, v->titd, sizeof(v->itd));
     memcpy(v->alpha, v->talpha, sizeof(v->alpha));
     v->rear = v->trear;
+    v->send = v->tsend;
     v->occ_gain = v->tocc_gain;
     v->occ_a = v->tocc_a;
     for (k = 0; k < NTAPS; k++) {
@@ -685,14 +815,14 @@ static void process_block(nr_spatial *s)
         if (s->cfg.mode == NR_SPATIAL_OFF) {
             /* not placed: the voice is centred (cannot happen: the mask is empty) */
             for (i = 0; i < BLOCK; i++) { out[i * s->nch] += s->block_mono[vi][i] * 0.7071f; out[i * s->nch + 1] += s->block_mono[vi][i] * 0.7071f; }
-        } else if (!s->steam) {
+        } else if (!s->steam[s->v[vi].lis]) {
             voice_block(s, vi, out, rev_in);
         }
     }
-    if (s->steam) {
+    if (s->steam[0]) {
         const float *mono[24];
         for (vi = 0; vi < 24; vi++) mono[vi] = s->block_mono[vi];
-        nr_steam_block(s->steam, mono, out);
+        for (i = 0; i < NR_SPATIAL_LISTENERS; i++) if (s->steam[i]) nr_steam_block(s->steam[i], mono, out);
     } else if (s->cfg.mode != NR_SPATIAL_OFF && (s->twet > 0.0f || s->wet > 0.0f)) {
         reverb_block(s, rev_in, out);
     }

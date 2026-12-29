@@ -8,6 +8,7 @@
  *     --save DIR       writes the last picture of every case and renderer
  *     --ref DIR        compares with pictures written by --save: not a pixel may differ
  *     --out DIR        writes the pictures of what failed
+ *     --height N       lines of the pictures (default 720)
  *     --fresh 1        starts the renderers again for every case (slower; the pictures must be the same)
  *   NR_DISC            the user's own disc image (.cue)
  *   NR_TEST_CACHE      folder for snapshots of the game, made on the first run.
@@ -28,7 +29,9 @@
 #include "platform/nr_sdl.h"
 #include "platform/present.h"
 #include "render/scenefx.h"
+#include "render/upscale.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,7 +47,10 @@
                            * polygon or of a texel differently now and then (1 in 20,000 pixels) */
 #define WORDS 64
 
-typedef struct { char name[64], script[64], renderers[300], options[900]; int frame, drawn, tolerance, line; } rcase;
+/* tolerance: largest difference allowed; db: instead, how close the last
+ * picture has to come to the first renderer's (upscalers against a
+ * supersampled picture) */
+typedef struct { char name[64], script[64], renderers[300], options[900]; int frame, drawn, tolerance, line; double db; } rcase;
 
 typedef struct {
     char label[120], api[16];
@@ -52,7 +58,7 @@ typedef struct {
     nr_vbackend vb;
     bool open, used, synced;
     int w, h;
-    double last;          /* seconds the last field took */
+    double last[2];       /* seconds the last field took, with and without 3D */
     double ms[2];         /* fields with and without 3D */
     int n[2];
     int worst, over;      /* largest difference to the first renderer; most pixels of a picture above the tolerance */
@@ -61,6 +67,7 @@ typedef struct {
 static target g_t[TARGETS];
 static int g_failed, g_checked;
 static bool g_fresh;
+static int g_height = 720;
 static struct { char key[80]; u32 crc; } g_vram[64];
 static int g_nvram;
 
@@ -140,6 +147,8 @@ static int read_cases(const char *path, rcase *c, int max)
         c[n].frame = atoi(part[2]);
         c[n].drawn = atoi(part[3]);
         c[n].tolerance = atoi(part[4]);
+        c[n].db = strstr(part[4], "dB") ? atof(part[4]) : 0.0;
+        if (c[n].db > 0.0) c[n].tolerance = 255;
         nr_strlcpy(c[n].renderers, trim(part[5]), sizeof(c[n].renderers));
         nr_strlcpy(c[n].options, trim(part[6]), sizeof(c[n].options));
         c[n].line = no;
@@ -206,6 +215,9 @@ static bool start(nr_app *a, const rcase *c, const char *scripts, const char *di
     if (!nr_options_parse(&a->opt, argc, argv)) return false;
     a->opt.log_level = NR_LOG_WARN;
     s.script = c->script; s.upto = from; s.best = 0;
+    /* a pack knows a texture from the moment the game uploads it: from
+     * power-on, recorded all the way */
+    if (a->opt.mods_extra[0]) cache = NULL;
     if (cache && *cache) nr_list_dir(cache, find_state, &s);
     if (s.best) {
         snprintf(name, sizeof(name), "%s_%d.nrs", c->script, s.best);
@@ -214,9 +226,10 @@ static bool start(nr_app *a, const rcase *c, const char *scripts, const char *di
     }
     if (!nr_app_start(a)) return false;
     nr_app_watch_tracks(a);
+    if (a->opt.mods_extra[0]) { a->gpu_backend = true; nr_app_set_gfx(a, &a->opt.gfx); }
     if ((int)a->frame < from) {
         fprintf(stderr, "  no snapshot of %s at frame %d: running from %d\n", c->script, from, (int)a->frame);
-        while ((int)a->frame < from && !a->p->halted) field(a);
+        while ((int)a->frame < from && !a->p->halted) { field(a); if (a->rec) nr_rlist_clear(a->rec); }
         if (cache && *cache) {
             snprintf(name, sizeof(name), "%s_%d.nrs", c->script, from);
             nr_path_join(state, sizeof(state), cache, name);
@@ -258,7 +271,7 @@ static bool open_target(target *t, const char *label, const nr_app *a)
 {
     char word[300], *p, *next, err[700] = "";
     nr_gfx_settings g = a->opt.gfx;
-    int w = g.aspect == GFX_AR_16_9 ? (720 * 16 + 8) / 9 : 960, h = 720;
+    int h = g_height, w = g.aspect == GFX_AR_16_9 ? (h * 16 + 8) / 9 : h * 4 / 3;
     nr_strlcpy(word, label, sizeof(word));
     next = strchr(word, '+');
     if (next) *next++ = 0;
@@ -268,8 +281,11 @@ static bool open_target(target *t, const char *label, const nr_app *a)
         if (next) *next++ = 0;
         eq = strchr(p, '=');
         if (eq) *eq++ = 0;
-        if (!eq || !nr_scene_parse(&g.scene, p, eq)) { fprintf(stderr, "  %s: unknown setting %s\n", label, p); return false; }
+        if (!eq || (!nr_scene_parse(&g.scene, p, eq) && !nr_gfx_parse(&g, p, eq))) { fprintf(stderr, "  %s: unknown setting %s\n", label, p); return false; }
     }
+    if (strcmp(word, "d3d12") != 0 && strcmp(word, "vulkan") != 0) g.upscaler = GFX_UPSCALER_OFF;
+    if (g.upscaler != GFX_UPSCALER_OFF) g.fsr1 = false;
+    nr_upscale_plan(&g, w, h, 8);
     nr_video_fit_settings(&g, word);
     if (t->open && (strcmp(t->api, word) != 0 || t->w != w || t->h != h)) close_target(t);
     nr_strlcpy(t->label, label, sizeof(t->label));
@@ -277,12 +293,13 @@ static bool open_target(target *t, const char *label, const nr_app *a)
     t->n[0] = t->n[1] = t->worst = 0;
     t->over = 0;
     t->synced = false;
-    t->last = 0.1;        /* not known yet */
+    t->last[0] = t->last[1] = 0.25;      /* not known yet */
     card_rest(0.02);
     if (t->open) {
         u64 t0 = nr_time_ns();
         bool ok = t->vb.configure(&t->vb, &g);
         card_worked(t0);
+        if (ok && t->vb.upscaler_failed) { fprintf(stderr, "  %s: the upscaler does not work here\n", label); return false; }
         if (ok) return true;
         close_target(t);
         nr_strlcpy(t->label, label, sizeof(t->label));
@@ -295,13 +312,14 @@ static bool open_target(target *t, const char *label, const nr_app *a)
     t->vb.offscreen = true;
     t->win = nr_sdl_hidden_window(w, h, t->vb.needs_gl_window);
     if (!t->win) { fprintf(stderr, "  %s: no window: %s\n", word, SDL_GetError()); return false; }
-    if (!t->vb.init(&t->vb, t->vb.needs_gl_window ? (void *)t->win : nr_sdl_native_window(t->win), &g, err, sizeof(err))) {
+    if (!t->vb.init(&t->vb, t->vb.needs_gl_window || t->vb.needs_vk_window ? (void *)t->win : nr_sdl_native_window(t->win), &g, err, sizeof(err))) {
         fprintf(stderr, "  %s: %s\n", word, err);
         if (t->vb.impl) t->vb.shutdown(&t->vb);
         SDL_DestroyWindow(t->win);
         memset(t, 0, sizeof(*t));
         return false;
     }
+    if (t->vb.upscaler_failed) fprintf(stderr, "  %s: the upscaler does not work here\n", label);
     nr_strlcpy(t->api, word, sizeof(t->api));
     t->open = true;
     t->w = w; t->h = h;
@@ -313,7 +331,7 @@ static bool draw(target *t, nr_app *a)
     nr_vpresent pr;
     const int k = a->rec->nview ? 0 : 1;
     u64 t0;
-    card_rest(t->last);
+    card_rest(t->last[k]);
     t0 = nr_time_ns();
     if (!t->synced) { t->vb.sync(&t->vb, a->p->gpu.vram); t->synced = true; }
     else t->vb.execute(&t->vb, a->rec);
@@ -321,8 +339,8 @@ static bool draw(target *t, nr_app *a)
     t->vb.capture_next = true;      /* reading the picture back waits until the card is done */
     t->vb.cap_w = 0;
     t->vb.present(&t->vb, &pr);
-    t->last = card_worked(t0);
-    t->ms[k] += t->last * 1e3;
+    t->last[k] = card_worked(t0);
+    t->ms[k] += t->last[k] * 1e3;
     t->n[k]++;
     return !t->vb.device_lost && t->vb.cap_w > 0;
 }
@@ -345,6 +363,18 @@ static void compare(const u32 *a, const u32 *b, int n, int tolerance, int *worst
     }
     if (m > *worst) *worst = m;
     if (c > *over) *over = c;
+}
+
+/* how close two pictures are, in decibels (over 40: hard to tell apart) */
+static double closeness(const u32 *a, const u32 *b, int n)
+{
+    double sum = 0.0;
+    int i, k;
+    for (i = 0; i < n; i++) for (k = 0; k < 24; k += 8) {
+        double e = (double)((a[i] >> k) & 255u) - (double)((b[i] >> k) & 255u);
+        sum += e * e;
+    }
+    return sum > 0.0 ? 10.0 * log10(65025.0 * 3.0 * (double)n / sum) : 99.0;
 }
 
 static void picture_path(char *out, size_t n, const char *dir, const rcase *c, const target *t)
@@ -390,6 +420,12 @@ static bool same_vram(const rcase *c, const nr_app *a)
     return true;
 }
 
+#ifdef NR_VULKAN
+#define K_VULKAN " vulkan"
+#else
+#define K_VULKAN ""
+#endif
+
 static void run_case(const rcase *c, const char *scripts, const char *disc, const char *save, const char *ref, const char *out)
 {
     nr_app a;
@@ -406,11 +442,21 @@ static void run_case(const rcase *c, const char *scripts, const char *disc, cons
         return;
     }
 #ifdef _WIN32
-    nr_strlcpy(list, strcmp(c->renderers, "all") == 0 ? "d3d11 d3d12 d3d10 opengl d3d9" : c->renderers, sizeof(list));
+    nr_strlcpy(list, strcmp(c->renderers, "all") == 0 ? "d3d11 d3d12 d3d10 opengl d3d9" K_VULKAN : c->renderers, sizeof(list));
 #else
-    nr_strlcpy(list, strcmp(c->renderers, "all") == 0 ? "opengl" : c->renderers, sizeof(list));
+    nr_strlcpy(list, strcmp(c->renderers, "all") == 0 ? "opengl" K_VULKAN : c->renderers, sizeof(list));
 #endif
     n = split(list, w, TARGETS);
+#ifndef _WIN32
+    {
+        /* what exists on this system; the first one left is what the others are compared with */
+        int k = 0;
+        for (i = 0; i < n; i++) if (strncmp(w[i], "d3d", 3) != 0) w[k++] = w[i];
+        n = k;
+        if (n < 2) printf("  nothing to compare on this system\n");
+        if (!n) { nr_app_shutdown(&a); return; }
+    }
+#endif
     for (i = 0; i < TARGETS; i++) { if (g_fresh) close_target(&g_t[i]); g_t[i].used = false; }
     nr_fx_restart();     /* the renderers stay from the case before; what they saw does not */
     for (i = 0; i < n; i++) {
@@ -446,7 +492,11 @@ static void run_case(const rcase *c, const char *scripts, const char *disc, cons
         bool good = t->over <= STRAY;
         char path[1300];
         if (!t->used) continue;
-        printf("    %-22s max %3d, %d pixels above %d  %6.2f ms per %s%s\n", t->label, t->worst, t->over, c->tolerance, ms, t->n[0] ? "3D frame" : "field", good ? "" : "  FAILED");
+        if (c->db > 0.0 && i > 0 && g_t[0].used && t->vb.cap_w == g_t[0].vb.cap_w && t->vb.cap_h == g_t[0].vb.cap_h) {
+            double db = closeness(g_t[0].vb.cap_px, t->vb.cap_px, t->vb.cap_w * t->vb.cap_h);
+            good = db >= c->db;
+            printf("    %-22s %.2f dB from the first (%.2f asked)  %6.2f ms per 3D frame%s\n", t->label, db, c->db, ms, good ? "" : "  FAILED");
+        } else printf("    %-22s max %3d, %d pixels above %d  %6.2f ms per %s%s\n", t->label, t->worst, t->over, c->tolerance, ms, t->n[0] ? "3D frame" : "field", good ? "" : "  FAILED");
         if (ref && !same_as_file(c, t, ref)) good = false;
         if (save) { picture_path(path, sizeof(path), save, c, t); if (!nr_write_png(path, t->vb.cap_px, t->vb.cap_w, t->vb.cap_h)) { printf("    cannot write %s\n", path); good = false; } }
         if (!good && out) { picture_path(path, sizeof(path), out, c, t); nr_write_png(path, t->vb.cap_px, t->vb.cap_w, t->vb.cap_h); }
@@ -476,11 +526,12 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--save") == 0) save = v;
         else if (strcmp(argv[i], "--ref") == 0) ref = v;
         else if (strcmp(argv[i], "--out") == 0) out = v;
+        else if (strcmp(argv[i], "--height") == 0) g_height = atoi(v) >= 240 && atoi(v) <= 2160 ? atoi(v) : 720;
         else if (strcmp(argv[i], "--fresh") == 0) g_fresh = atoi(v) != 0;
         else { file = NULL; break; }
         i++;
     }
-    if (!file) { fprintf(stderr, "nr_render_check [--gpu N] [--cpu N] [--save DIR] [--ref DIR] [--out DIR] [--fresh 1] cases.txt [name...]\n"); return 2; }
+    if (!file) { fprintf(stderr, "nr_render_check [--gpu N] [--cpu N] [--save DIR] [--ref DIR] [--out DIR] [--height N] [--fresh 1] cases.txt [name...]\n"); return 2; }
     if (!disc || !*disc) { fprintf(stderr, "set NR_DISC to the path of your disc image\n"); return 2; }
     if (g_share < 0 || g_share > 1) g_share = 0.20;
     if (cpu > 0) nr_cpu_limit(cpu);

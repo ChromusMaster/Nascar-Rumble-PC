@@ -90,6 +90,7 @@ time and the measured time of the original.
 | `80098F28` | VLC table initialisation (builds lookup tables from 0xE0 MDEC values; `0` selects the standard table at `800AC290`) | **observer**: captures the active table; the original keeps running |
 | `8009905C` | EA's BS decoder (bitstream → MDEC RLE), used by the `.WVE` videos, `.LSC` screens and other MDEC pictures | **replaced** by `nr_bs_decode_game` (`src/formats/bs.c`) |
 | `800269E0`, `80026CF8` | game frame timing (wait for the next tick, final averaged step) | **observers** of the steady physics step, see [CONFIG.md](CONFIG.md) |
+| `80057614`, `80057CA0`, `80057CBC`, `80058DC0`, `80058E4C` | the loop over the parts of the cars' step | **observers** of `engine.physics_parts`, only when it is on ([below](#the-cars-2026-12-28)) |
 | `80016B54` | camera setup, after the lens values are copied to `800AFA30` | **observer** (widescreen only): widens the horizontal view tests, see [GRAPHICS.md](GRAPHICS.md#validation-status) |
 
 Original behaviour reproduced by the native version (including quirks): it
@@ -246,8 +247,8 @@ of a routine. The instruction-level models below provide it.
 function with the interpreter's exact semantics and timing: load and branch
 delay slots, instruction cache, load, multiply/divide and GTE costs, COP0
 moves. `src/native/step_ranges.c` lists the code they cover, the native race
-routines and the functions they call: 18,753 instructions in 129 ranges,
-as addresses and CRC32 values only. The repository holds no game code: at
+routines and the functions they call: 53,975 instructions in 174 ranges
+(18,753 in 129 until the cars came in on 2026-12-28), as addresses and CRC32 values only. The repository holds no game code: at
 registration `step.c` checks each range against its CRC32 and decodes the
 instructions already loaded from the user's disc into a table of those C
 functions.
@@ -297,6 +298,55 @@ translations of game code and were removed. `MODEL_ONLY` in
 still covers them; the models run them with the interpreter's exact
 semantics and timing. Frames are byte-identical; see the
 [checkpoint](STATUS.md#model-only-routines-2026-12-22-merged-as-21aac88).
+
+### The cars (2026-12-28)
+
+`80030CAC` updates all the racing cars once per game frame. What it does was
+read in the running program, to know where the handling comes from (the rows
+on the computer's cars and on tyres only in outline):
+
+| Step | Where | What it does |
+|---|---|---|
+| Race | `8002FC9C`, `8002EC00` | the order of the cars, the prizes they use |
+| Computer's cars | `80030928`, `8002DE7C`, `8002F4AC` | the next point of the path, where to aim with other cars near, and from that steering and throttle |
+| Parts | `80056C6C` | the step of the frame, cut in two halves from 16 ticks (1/300 s) on; for each part: |
+| Speed | `80054A14` | keeps the speed below its limit and moves the car by it |
+| Rotation | `8004CDB4` | turns the car's axes around the axis of its spin and makes them square again |
+| Ground | `80065230`, `80064ACC` | the face of the track under each wheel, its height, slope and surface |
+| Height limit | `80055F44` | no higher above the ground than the face allows ([FORMATS.md](FORMATS.md#in-memory-the-track-and-the-models-v)) |
+| Bodies (last part only) | `80055010`, `8004F650`, `8004FDD4`, `80055748` | corners of the body; its sides against the walls; its corners against the ground and the other cars; whether the middle of the car crossed a wall on the way |
+| Springs | `80056C6C` | four springs with dampers, and the lowest one keeps the car out of the ground |
+| Push (last part only) | `80050210` | what a contact does to speed and spin |
+| Tyres | `80052DBC`, `800524B4` | load of the springs, grip of each surface and slip change speed and spin; the second one for a car in the air |
+
+**Without the interpreter.** `MODEL_ONLY` in `scripts/gen_steps.py` holds the
+entry `80030CAC` and what the two kinds of car answer to the game's messages
+(`80030F84`, `80060190`, `8002C894`); everything they call comes with them,
+35,222 instructions more. They run with the interpreter's exact semantics and
+timing, checked one by one by `nr_step_check` (53,975 instructions, no
+mismatch) and by whole races: the same pictures with a quarter fewer
+interpreted instructions ([checkpoint](STATUS.md#native-race-checkpoint)). In
+the scripted race the interpreter still gets 11 instructions of the covered
+code; the cars alone were 33 million before.
+
+They were **not written again in C**: most of this code is the tuning of the
+game, which cannot be written "from what it does" without copying it
+([LEGAL.md](LEGAL.md)).
+
+**Shorter parts** (`src/native/parts.c`, `engine.physics_parts = fine`). The
+loop of `80056C6C` already handles parts; five observers have it make more of
+them (at most 5 ticks) and look at the bodies in every one, with the ticks of
+that part. The game's own code does all the work. Checks:
+
+| Check | Result |
+|---|---|
+| Every step from 1 to 25 ticks, whole or in the game's halves, for every length from 2 to 15 | handed out whole, no part too long or left with one tick (unit test `physics parts`) |
+| Scripted race with the steady step | two parts per step, the bodies tested in both, all six cars racing (disc test `fine`) |
+| Car thrown at walls, 30 ways on four tracks at 160 mph; distance from the same throw with parts of 2 ticks | after 5 steps 0.73 m (whole step 1.19 m), after 15 steps 1.43 m (2.30 m), medians |
+| Straight on, five places | after 5 steps 0.33 m (0.35 m), after 15 steps 0.85 m (1.62 m), medians |
+| Pace in a busy moment, processor at 1x | 2.23 fields per frame instead of 2.03; at 2x, the automatic choice with short parts, 2.00 |
+
+The distances are against the finest parts tried, not against a console.
 
 ## Adding a routine
 

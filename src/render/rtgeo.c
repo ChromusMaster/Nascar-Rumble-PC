@@ -209,3 +209,22 @@ float nr_rtgeo_trace(const nr_rtgeo *g, int mesh, const float o[3], const float 
     if (steps) *steps = n;
     return hit ? best : -1.0f;
 }
+
+/* The way back of a turn and a move. The game's turns are a little longer than
+ * 1 and the track is kilometres wide: the transposed one would be metres off. */
+bool nr_rtgeo_inverse(const float (*m)[4], float o[3][4])
+{
+    double c[3][3], det;
+    int i, j;
+    for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
+        const int a = (j + 1) % 3, b = (j + 2) % 3, x = (i + 1) % 3, y = (i + 2) % 3;
+        c[i][j] = (double)m[a][x] * (double)m[b][y] - (double)m[a][y] * (double)m[b][x];
+    }
+    det = (double)m[0][0] * c[0][0] + (double)m[0][1] * c[1][0] + (double)m[0][2] * c[2][0];
+    if (det > -1e-6 && det < 1e-6) return false;
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) o[i][j] = (float)(c[i][j] / det);
+        o[i][3] = (float)(-(c[i][0] * (double)m[0][3] + c[i][1] * (double)m[1][3] + c[i][2] * (double)m[2][3]) / det);
+    }
+    return true;
+}

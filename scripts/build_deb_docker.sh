@@ -6,7 +6,7 @@ docker run --rm -v "$ROOT:/src:ro" -v "$ROOT/dist:/dist" "$IMAGE" sh -c '
 set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends build-essential cmake libsdl3-dev dpkg-dev file ca-certificates >/dev/null
+apt-get install -y -qq --no-install-recommends build-essential cmake libsdl3-dev libvulkan-dev dpkg-dev file ca-certificates >/dev/null
 # copy the sources only: never the game images, build folders or packages
 mkdir -p /tmp/nrengine
 tar -C /src --exclude=./gamedata --exclude="./build*" --exclude=./dist --exclude=./.git \

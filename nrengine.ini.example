@@ -39,9 +39,9 @@ slot1 = memcard1.mcd
 ; slot2 = memcard2.mcd
 
 [video]
-; auto | opengl | d3d12 | d3d11 | d3d10 | d3d9 | software
+; auto | opengl | vulkan | d3d12 | d3d11 | d3d10 | d3d9 | software
 ;   auto = Windows: d3d11 > opengl > d3d10 > d3d9 > software
-;          Linux:   opengl > software
+;          Linux:   opengl > vulkan > software
 renderer = auto
 ; initial window size (320x240 x N)
 scale = 3
@@ -64,9 +64,18 @@ true_color = 0
 dithering = 1
 ; 0 none (console) | 1 bilinear on 3D | 2 bilinear on everything
 texture_filter = 0
-; integer | nearest | bilinear | sharp | fsr1 (AMD FSR 1.0: OpenGL or Direct3D
-; 10/11/12, builds made with -DNR_FSR=ON; bilinear when it does not apply)
+; integer | nearest | bilinear | sharp | fsr1 (AMD FSR 1.0: OpenGL, Vulkan or
+; Direct3D 10/11/12, builds made with -DNR_FSR=ON; bilinear when it does not apply)
 scaling = bilinear
+; off | dlss (GeForce RTX) | fsr2 | fsr3 | fsr4 (Radeon RX 6000 to 9000):
+; Direct3D 12 or Vulkan, builds made with -DNR_DLSS=ON / -DNR_FFX=ON. The
+; library is not included: put nvngx_dlss.dll, amd_fidelityfx_upscaler_dx12.dll
+; or amd_fidelityfx_upscaler_vk.dll next to the program (docs/CONFIG.md, "DLSS and FSR: the file you supply")
+upscaler = off
+; native | quality | balanced | performance | ultra_performance
+upscale_mode = quality
+; the network of DLSS: default | k | l | m
+dlss_model = default
 ; FSR 1.0 sharpening (RCAS): 0 sharpest .. 2 softest
 fsr1_sharpness = 0.20
 ; 4:3 | stretch | 16:9
@@ -105,7 +114,7 @@ weather_amount = 0.70
 ; the 3D built again from the game's data (the levels high and ultra use it):
 ; models = original | smooth      terrain = original | smooth | relief
 ; draw_distance, grass = 0..1     decals = off | marks | full
-; rays on the graphics card (OpenGL, Direct3D 10-12): 0 | 1; no level turns
+; rays on the graphics card (OpenGL, Vulkan, Direct3D 10-12): 0 | 1; no level turns
 ; them on
 rt_reflections = 0
 rt_shadows = 0
@@ -187,8 +196,17 @@ cpu_overclock = 0
 ;   auto = steady 30 Hz (60 Hz in the 60 fps mode); original = console behaviour
 ;   (variable step: handling and collisions change with the frame rate)
 physics_step = auto
+; how often springs, walls and contact between cars are worked out:
+; original | fine (in parts of 1/60 s; the emulated CPU then runs at 2x when
+; cpu_overclock is 0)
+physics_parts = original
 ; software renderer threads (0 = automatic)
 threads = 0
+; most of the processor and of the graphics card the game may use, in percent:
+; 25, 50, 75 or 0 = no limit. The graphics card's limit gives up supersampling
+; and internal resolution as far as needed, and gives them back
+cpu_limit = 0
+gpu_limit = 0
 
 [debug]
 ; 0 error | 1 warning | 2 info | 3 debug | 4 trace

@@ -29,6 +29,7 @@
 #include "d3d_common.h"
 #include "d3d_shaders.h"
 #include "d3d12_dxil.h"
+#include "../upscalers.h"
 
 typedef HRESULT(WINAPI *pfn_D3D12CreateDevice)(IUnknown *, D3D_FEATURE_LEVEL, REFIID, void **);
 typedef HRESULT(WINAPI *pfn_D3D12SerializeRootSignature)(const D3D12_ROOT_SIGNATURE_DESC *, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob **, ID3DBlob **);
@@ -43,7 +44,8 @@ enum { PSO_PRIM_OPAQUE = 0, PSO_PRIM_SEMI0, PSO_PRIM_SEMI1, PSO_PRIM_SEMI2, PSO_
        /* scene effects: into float targets, and console primitives over the finished picture */
        PSO_FX_SCENE16, PSO_FX_SCENE32, PSO_FX_SHADOW, PSO_FX_PRIM0, PSO_FX_PRIM_SEMI0, PSO_FX = PSO_FX_PRIM_SEMI0 + 4,
        PSO_FXZ = PSO_FX + NR_FXP_COUNT,                  /* the seven above with a depth buffer: written, then only tested */
-       PSO_COUNT = PSO_FXZ + 14 };
+       PSO_FX_LAYER = PSO_FXZ + 14,                      /* console primitives into the layer of the HUD: opaque, then the four blends */
+       PSO_COUNT = PSO_FX_LAYER + 5 };
 
 #define NBB 2
 #define SLOTS 3      /* command lists in flight: a picture takes two (its 3D, the window), so the next one is
@@ -112,16 +114,21 @@ typedef struct {
     ID3D12GraphicsCommandList4 *cl4;
     struct { ID3D12Resource *res; u32 serial; } blas[NR_RTG_MESHES];
     ID3D12Resource *tlas, *tlas_tmp;
+    /* temporal upscalers (upscalers.h) */
+    nr_ups *up;
+    int up_which, up_model;            /* what `up` was opened for */
+    nr_vbackend *vb;
+    int scaled;                        /* view of the picture that nr_fx_mix reads */
     /* NR_GPU_TIME: how long the card worked, by kind (mark) */
     ID3D12QueryHeap *tq;
     ID3D12Resource *tq_out;
     int nmark[SLOTS];
     u8 mark[SLOTS][MARKS];
-    double gpu_ms[3];
+    double gpu_ms[4];
     u64 gpu_frames;
 } d12;
 
-static const DXGI_FORMAT k_formats[3] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT };
+static const DXGI_FORMAT k_formats[4] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32_FLOAT };
 
 /* ------------------------------------------------------------ helpers */
 
@@ -182,22 +189,28 @@ static void wait_idle(d12 *d)
     wait_for(d, d->fence_val);
 }
 
-static void begin(d12 *d)
+/* what every draw relies on */
+static void bind_common(d12 *d)
 {
     ID3D12DescriptorHeap *heaps[1];
-    if (d->recording) return;
-    ID3D12CommandAllocator_Reset(d->alloc);
-    ID3D12GraphicsCommandList_Reset(d->cl, d->alloc, NULL);
     heaps[0] = d->srv_heap;
     ID3D12GraphicsCommandList_SetDescriptorHeaps(d->cl, 1, heaps);
     ID3D12GraphicsCommandList_SetGraphicsRootSignature(d->cl, d->rs);
     ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(d->cl, 2, gpu_handle(d->srv_heap, d->srv_inc, SRV_ATLAS));
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(d->cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    d->recording = true;
     d->cur_pso = NULL;
 }
 
-/* NR_GPU_TIME: 0 a frame of the 3D, 1 a pass with rays, 2 the trees for them */
+static void begin(d12 *d)
+{
+    if (d->recording) return;
+    ID3D12CommandAllocator_Reset(d->alloc);
+    ID3D12GraphicsCommandList_Reset(d->cl, d->alloc, NULL);
+    bind_common(d);
+    d->recording = true;
+}
+
+/* NR_GPU_TIME: 0 a frame of the 3D, 1 a pass with rays, 2 the trees for them, 3 the upscaler */
 static int mark_begin(d12 *d, int kind)
 {
     int i = d->nmark[d->slot_now];
@@ -344,7 +357,7 @@ static void quad(d12 *d, int pso, int srv, int x0, int y0, int x1, int y1, float
 /* copies rows of pixels into a texture region through the ring */
 static void upload_region(d12 *d, tex12 *t, int x, int y, int w, int h, const void *px, int pitch_px)
 {
-    static const size_t size[3] = { 4, 8, 16 };
+    static const size_t size[4] = { 4, 8, 16, 4 };
     const size_t bpp = size[t->fmt];
     UINT pitch = ((UINT)((size_t)w * bpp) + 255) & ~255u;
     UINT64 at = ring_alloc(d, (UINT64)pitch * (UINT)h, 512);
@@ -377,7 +390,8 @@ static void t_free(tex12 *t)
     memset(t, 0, sizeof(*t));
 }
 
-static bool t_make_ms(d12 *d, tex12 *t, int w, int h, int rtv, int srv, int samples, int fmt)
+/* uav: a compute shader writes it too */
+static bool t_make_as(d12 *d, tex12 *t, int w, int h, int rtv, int srv, int samples, int fmt, bool uav)
 {
     D3D12_HEAP_PROPERTIES hp;
     D3D12_RESOURCE_DESC rd;
@@ -395,6 +409,7 @@ static bool t_make_ms(d12 *d, tex12 *t, int w, int h, int rtv, int srv, int samp
     rd.SampleDesc.Count = (UINT)samples;
     rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     rd.Flags = rtv >= 0 ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE;
+    if (uav) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     memset(&cv, 0, sizeof(cv));
     cv.Format = k_formats[fmt];
     if (FAILED(ID3D12Device_CreateCommittedResource(d->dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, st, rtv >= 0 ? &cv : NULL,
@@ -410,6 +425,8 @@ static bool t_make_ms(d12 *d, tex12 *t, int w, int h, int rtv, int srv, int samp
     ID3D12Device_CreateShaderResourceView(d->dev, t->res, &sv, cpu_handle(d->srv_heap, d->srv_inc, srv));
     return true;
 }
+
+static bool t_make_ms(d12 *d, tex12 *t, int w, int h, int rtv, int srv, int samples, int fmt) { return t_make_as(d, t, w, h, rtv, srv, samples, fmt, false); }
 
 static bool t_make(d12 *d, tex12 *t, int w, int h, int rtv, int srv) { return t_make_ms(d, t, w, h, rtv, srv, 1, NR_FXF_RGBA8); }
 
@@ -526,6 +543,13 @@ static bool make_pso_code(d12 *d, int idx, D3D12_SHADER_BYTECODE vs, D3D12_SHADE
     case 4: bt->BlendEnable = TRUE; bt->SrcBlend = D3D12_BLEND_BLEND_FACTOR; bt->DestBlend = D3D12_BLEND_ONE; break;
     case 5: bt->BlendEnable = TRUE; bt->SrcBlend = D3D12_BLEND_SRC_ALPHA; bt->DestBlend = D3D12_BLEND_INV_SRC_ALPHA; break;
     case 6: bt->BlendEnable = TRUE; bt->DestBlend = D3D12_BLEND_ONE; bt->BlendOp = D3D12_BLEND_OP_MAX; break;
+    /* the layer of the HUD (NR_FXD_LAYER): the same, and alpha is what is left
+     * of the picture under it */
+    case 10: bt->BlendEnable = TRUE; bt->SrcBlendAlpha = D3D12_BLEND_ZERO; break;
+    case 11: bt->BlendEnable = TRUE; bt->SrcBlend = D3D12_BLEND_BLEND_FACTOR; bt->DestBlend = D3D12_BLEND_BLEND_FACTOR; bt->SrcBlendAlpha = D3D12_BLEND_ZERO; bt->DestBlendAlpha = D3D12_BLEND_BLEND_FACTOR; break;
+    case 12: bt->BlendEnable = TRUE; bt->DestBlend = D3D12_BLEND_ONE; bt->SrcBlendAlpha = D3D12_BLEND_ZERO; bt->DestBlendAlpha = D3D12_BLEND_ONE; break;
+    case 13: bt->BlendEnable = TRUE; bt->DestBlend = D3D12_BLEND_ONE; bt->BlendOp = D3D12_BLEND_OP_REV_SUBTRACT; bt->SrcBlendAlpha = D3D12_BLEND_ZERO; bt->DestBlendAlpha = D3D12_BLEND_ONE; break;
+    case 14: bt->BlendEnable = TRUE; bt->SrcBlend = D3D12_BLEND_BLEND_FACTOR; bt->DestBlend = D3D12_BLEND_ONE; bt->SrcBlendAlpha = D3D12_BLEND_ZERO; bt->DestBlendAlpha = D3D12_BLEND_ONE; break;
     default: break;
     }
     pd.SampleMask = 0xFFFFFFFFu;
@@ -658,7 +682,8 @@ static void resolve_area(d12 *d, tex12 *t, int rtv, int x, int y, int ow, int oh
 static int fx_format(int id)
 {
     switch (id) {
-    case NR_FXP_RESOLVE: case NR_FXP_PROBESKY: case NR_FXP_PROBEBLUR: case NR_FXP_FINAL: case NR_FXP_LUT: case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: case NR_FXP_COPY: case NR_FXP_DEBUG: return NR_FXF_RGBA8;
+    case NR_FXP_RESOLVE: case NR_FXP_PROBESKY: case NR_FXP_PROBEBLUR: case NR_FXP_FINAL: case NR_FXP_LUT: case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: case NR_FXP_COPY: case NR_FXP_DEBUG: case NR_FXP_HUD: return NR_FXF_RGBA8;
+    case NR_FXP_UPZ: return NR_FXF_R32F;
     default: return NR_FXF_RGBA16F;
     }
 }
@@ -683,6 +708,7 @@ static bool fx_program(void *ctx, int id, const char *src, char *err, size_t n)
                  make_pso_blob(d, at + 1, d->vs_blob, d->scene_blob, "ps_scene", 0, NR_FXF_RGBA32F, 1, i, err, n);
             for (k = 0; k < 5 && ok; k++) ok = make_pso_blob(d, prim + k, d->vs_blob, d->prim_blob, "ps_prim", k, NR_FXF_RGBA8, 1, i, err, n);
         }
+        for (i = 0; i < 5 && ok; i++) ok = make_pso_blob(d, PSO_FX_LAYER + i, d->vs_blob, d->prim_blob, "ps_prim", 10 + i, NR_FXF_RGBA16F, 1, 0, err, n);
         ok = ok && make_pso_blob(d, PSO_FX_SHADOW, d->vs_blob, d->scene_blob, "ps_scene", 6, NR_FXF_RGBA16F, 1, 0, err, n);
         if (!ok) return false;
     }
@@ -696,7 +722,7 @@ static bool fx_texture(void *ctx, int id, int w, int h, int fmt, bool target)
     float zero[4] = { 0, 0, 0, 0 };
     bool ok;
     if (t->res && t->w == w && t->h == h && t->fmt == fmt) return true;
-    ok = t_make_ms(d, t, w, h, target ? RTV_FX + id : -1, SRV_FX + id, 1, fmt);
+    ok = t_make_as(d, t, w, h, target ? RTV_FX + id : -1, SRV_FX + id, 1, fmt, id == NR_FXT_UPO0 || id == NR_FXT_UPO1);
     begin(d);     /* replacing a texture submits the list */
     if (ok && target) ID3D12GraphicsCommandList_ClearRenderTargetView(d->cl, cpu_handle(d->rtv_heap, d->rtv_inc, RTV_FX + id), zero, 0, NULL);
     return ok;
@@ -728,7 +754,7 @@ static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const 
     if (at == (UINT64)-1) return;
     d->ring_pos -= 4096;     /* room for the corners of the pass: a flush there would lose what is bound below */
     memcpy(d->ring_map + at, k, NR_FX_CONSTS * 16);
-    for (i = 0; i < nin; i++) barrier(d, in[i] == NR_FXT_VRAM ? &d->vread : &d->fxt[in[i]], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    for (i = 0; i < nin; i++) if (in[i] != NR_FXT_SCALED) barrier(d, in[i] == NR_FXT_VRAM ? &d->vread : &d->fxt[in[i]], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     barrier(d, &d->fxt[out], D3D12_RESOURCE_STATE_RENDER_TARGET);
     /* t2..t7: copies of the textures' views side by side */
     set = SRV_SETS + (SRV_COUNT - SRV_SETS) / SLOTS * d->slot_now + d->sets++ * SET;
@@ -749,7 +775,7 @@ static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const 
     t.rtv = RTV_FX + out; t.w = d->fxt[out].w; t.h = d->fxt[out].h; t.dsv = 0;
     set_target(d, t.rtv, t.w, t.h);
     m = nin > 3 && in[3] == NR_FXT_RTTRI ? mark_begin(d, 1) : -1;
-    quad(d, PSO_FX + prog, SRV_FX + in[0], r[0], r[1], r[2], r[3], 0, 0, &t);
+    quad(d, PSO_FX + prog, in[0] == NR_FXT_SCALED ? d->scaled : SRV_FX + in[0], r[0], r[1], r[2], r[3], 0, 0, &t);
     mark_end(d, m);
     ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(d->cl, 2, gpu_handle(d->srv_heap, d->srv_inc, SRV_ATLAS));
     barrier(d, &d->fxt[out], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -772,6 +798,7 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
     int pso;
     what &= NR_FXD_KIND;
     if (z) pso = PSO_FXZ + (z & NR_FXD_DEPTH ? 0 : 7) + (what == NR_FXD_PRIM ? 2 + (pass ? 1 + (mode & 3) : 0) : d->fxt[out].fmt == NR_FXF_RGBA32F ? 1 : 0);
+    else if (what == NR_FXD_LAYER) pso = PSO_FX_LAYER + (pass ? 1 + (mode & 3) : 0);
     else if (what == NR_FXD_PRIM) pso = pass ? PSO_FX_PRIM_SEMI0 + (mode & 3) : PSO_FX_PRIM0;
     else pso = what == NR_FXD_SHADOW ? PSO_FX_SHADOW : d->fxt[out].fmt == NR_FXF_RGBA32F ? PSO_FX_SCENE32 : PSO_FX_SCENE16;
     barrier(d, &d->fxt[out], D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -918,25 +945,6 @@ static bool build_mesh(d12 *d, const nr_rtgeo *g, int m, ID3D12Resource **tmp)
     return true;
 }
 
-/* The way back of a turn and a move. The game's turns are a little longer than
- * 1 and the track is kilometres wide: the transposed one would be metres off. */
-static bool inverse(const float (*m)[4], float o[3][4])
-{
-    double c[3][3], det;
-    int i, j;
-    for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
-        const int a = (j + 1) % 3, b = (j + 2) % 3, x = (i + 1) % 3, y = (i + 2) % 3;
-        c[i][j] = (double)m[a][x] * (double)m[b][y] - (double)m[a][y] * (double)m[b][x];
-    }
-    det = (double)m[0][0] * c[0][0] + (double)m[0][1] * c[1][0] + (double)m[0][2] * c[2][0];
-    if (det > -1e-6 && det < 1e-6) return false;
-    for (i = 0; i < 3; i++) {
-        for (j = 0; j < 3; j++) o[i][j] = (float)(c[i][j] / det);
-        o[i][3] = (float)(-(c[i][0] * (double)m[0][3] + c[i][1] * (double)m[1][3] + c[i][2] * (double)m[2][3]) / det);
-    }
-    return true;
-}
-
 static bool fx_rays(void *ctx, const nr_rtgeo *g, const float (*k)[4], int n)
 {
     d12 *d = (d12 *)ctx;
@@ -972,7 +980,7 @@ static bool fx_rays(void *ctx, const nr_rtgeo *g, const float (*k)[4], int n)
         m = 0;
         if (i) while (m < g->meshes && (float)g->mesh[m].root != r[3][0]) m++;
         if (m == g->meshes) return false;
-        if (i) { if (!inverse(r, in[i].Transform)) return false; }      /* model -> world: k holds the way back */
+        if (i) { if (!nr_rtgeo_inverse(r, in[i].Transform)) return false; }      /* model -> world: k holds the way back */
         else in[i].Transform[0][0] = in[i].Transform[1][1] = in[i].Transform[2][2] = 1.0f;
         in[i].InstanceID = g->mesh[m].first;
         in[i].InstanceMask = i ? 2 : 1;
@@ -1045,13 +1053,71 @@ static void marks_open(d12 *d)
     if (FAILED(ID3D12Device_CreateQueryHeap(d->dev, &qh, &IID_ID3D12QueryHeap, (void **)&d->tq))) d->tq = NULL;
 }
 
+/* ------------------------------------------------------------ temporal upscalers */
+
+static bool fx_upscale(void *ctx, const nr_fx_up *u)
+{
+    d12 *d = (d12 *)ctx;
+    nr_ups_frame f;
+    char err[300];
+    bool ok;
+    int m;
+    if (!d->up) return false;
+    memset(&f, 0, sizeof(f));
+    f.view = u->view;
+    f.color.image = d->fxt[u->color].res; f.depth.image = d->fxt[u->depth].res; f.motion.image = d->fxt[u->motion].res; f.output.image = d->fxt[u->out].res;
+    f.in_w = u->in_w; f.in_h = u->in_h; f.out_w = u->out_w; f.out_h = u->out_h;
+    f.jitter[0] = u->jitter[0]; f.jitter[1] = u->jitter[1];
+    f.near_z = u->near_z; f.fov_y = u->fov_y; f.ms = u->ms;
+    f.reset = u->reset;
+    if (nr_ups_resizes(d->up, &f)) submit(d);
+    begin(d);
+    barrier(d, &d->fxt[u->color], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    barrier(d, &d->fxt[u->depth], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    barrier(d, &d->fxt[u->motion], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    barrier(d, &d->fxt[u->out], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    m = mark_begin(d, 3);
+    ok = nr_ups_run(d->up, d->cl, &f, err, sizeof(err));
+    mark_end(d, m);
+    bind_common(d);     /* it left its own heaps and pipeline behind */
+    if (!ok) {
+        NR_WARN("video", "%s stopped: %s", nr_ups_name(d->up), err);
+        submit(d);
+        begin(d);
+        nr_ups_close(d->up);
+        d->up = NULL;
+        nr_strlcpy(d->vb->upscaler, err, sizeof(d->vb->upscaler));
+        d->vb->upscaler_failed = true;
+    }
+    return ok;
+}
+
+/* opens or closes the upscaler the settings ask for; the card is idle */
+static void up_configure(d12 *d, const nr_gfx_settings *s)
+{
+    const int want = s->upscale_out > 0.0f ? (int)s->upscaler : GFX_UPSCALER_OFF;
+    char err[300];
+    if (d->up && (want != d->up_which || (int)s->dlss_model != d->up_model)) { nr_ups_close(d->up); d->up = NULL; d->up_which = GFX_UPSCALER_OFF; }
+    if (want == GFX_UPSCALER_OFF) { d->up_which = GFX_UPSCALER_OFF; d->vb->upscaler[0] = 0; d->vb->upscaler_failed = false; return; }
+    if (want != d->up_which || (int)s->dlss_model != d->up_model) {
+        nr_ups_device dev = { NR_UPS_D3D12, NULL, NULL, NULL, NULL };
+        d->up_which = want; d->up_model = (int)s->dlss_model;
+        dev.device = d->dev;
+        d->up = nr_ups_open(&dev, s->upscaler, s->dlss_model, err, sizeof(err));
+        if (d->up) NR_INFO("video", "upscaler: %s", nr_ups_name(d->up));
+        else NR_WARN("video", "upscaler not used: %s", err);
+        nr_strlcpy(d->vb->upscaler, d->up ? nr_ups_name(d->up) : err, sizeof(d->vb->upscaler));
+    }
+    d->vb->upscaler_failed = !d->up;
+}
+
 static void fx_start(d12 *d)
 {
     nr_fx_ops o;
     memset(&o, 0, sizeof(o));
     o.ctx = d; o.language = NR_FXL_SM4;
     o.program = fx_program; o.texture = fx_texture; o.upload = fx_upload; o.clear = fx_clear; o.pass = fx_pass; o.grab = fx_grab;
-    o.resume = fx_resume; o.prims = fx_prims; o.depth = fx_depth;
+    o.resume = fx_resume; o.prims = fx_prims; o.depth = fx_depth; o.upscale = fx_upscale;
     if (dxr_open(d)) { o.program_dxr = fx_program_dxr; o.rays = fx_rays; }
     marks_open(d);
     d->fx = nr_fx_new(&o);
@@ -1094,6 +1160,7 @@ static bool d12_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, cha
     d = (d12 *)calloc(1, sizeof(d12));
     if (!d) return false;
     b->impl = d;
+    d->vb = b;
     d->hwnd = (HWND)window;
     if (FAILED(mkfactory(&IID_IDXGIFactory4, (void **)&fac))) { snprintf(err, n, "IDXGIFactory4 not available"); return false; }
     hr = create(NULL, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&d->dev);
@@ -1305,8 +1372,14 @@ static bool d12_configure(nr_vbackend *b, const nr_gfx_settings *s)
     d->cbd.pass[2] = s->dithering ? 1.0f : 0.0f;
     d->cbd.pass[3] = s->texture_filter > 0 ? (float)s->anisotropy : 1.0f;
     ffx_prepare(d, s);
+    up_configure(d, s);
     begin(d);
-    nr_fx_configure(d->fx, s);
+    if (d->up || s->upscaler == GFX_UPSCALER_OFF) nr_fx_configure(d->fx, s);
+    else {
+        nr_gfx_settings t = *s;
+        t.upscaler = GFX_UPSCALER_OFF;
+        nr_fx_configure(d->fx, &t);
+    }
     submit(d);
     return true;
 }
@@ -1432,32 +1505,36 @@ static void d12_present(nr_vbackend *b, const nr_vpresent *p)
     }
     if (src >= 0) {
         int native_h = p->native_h > 0 ? p->native_h : sh;
-        bool effects = d->s.post_fx != GFX_FX_OFF;
+        bool effects = d->s.post_fx != GFX_FX_OFF, hud, grade;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, d->pso[PSO_EASU] && d->pso[PSO_RCAS], d->pso[PSO_CAS] != NULL, sw, sh, w, h);
+        /* the HUD waits in a layer: everything before it is drawn off screen,
+         * and the colour and the effects come last, over both */
+        hud = p->use_hires && nr_fx_hud(d->fx, p->display, w, h);
         /* t_make may submit the list when it replaces a texture */
-        if ((fx.fsr1 || fx.cas) && !t_make(d, &d->ffx_a, w, h, RTV_FFX_A, SRV_FFX_A)) fx.fsr1 = fx.cas = false;
-        if ((fx.fsr1 || (fx.cas && effects)) && !t_make(d, &d->ffx_b, w, h, RTV_FFX_B, SRV_FFX_B)) fx.fsr1 = fx.cas = false;
+        if ((fx.fsr1 || fx.cas || hud) && !t_make(d, &d->ffx_a, w, h, RTV_FFX_A, SRV_FFX_A)) fx.fsr1 = fx.cas = hud = false;
+        if ((fx.fsr1 || (fx.cas && (effects || hud))) && !t_make(d, &d->ffx_b, w, h, RTV_FFX_B, SRV_FFX_B)) fx.fsr1 = fx.cas = false;
+        grade = !hud;
         if (!d->recording) begin(d);
         ta.rtv = RTV_FFX_A; ta.w = w; ta.h = h;
         tb.rtv = RTV_FFX_B; tb.w = w; tb.h = h;
         d->cbd.pfx[0] = (float)native_h;
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength;
-        grade_cb(d, true);
+        grade_cb(d, grade);
         d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF);
         /* order (src/render/ffx.h): tone mapping and colour, then FSR 1.0 or
          * CAS, then the screen effects */
         if (fx.fsr1) {
             /* EASU grades its input and enlarges to the output size; present
              * then maps 1:1 and adds the effects only */
-            ffx_pass(d, PSO_EASU, src, sw, sh, &d->ffx_a, &ta, 0.0f, true);
+            ffx_pass(d, PSO_EASU, src, sw, sh, &d->ffx_a, &ta, 0.0f, grade);
             ffx_pass(d, PSO_RCAS, SRV_FFX_A, w, h, &d->ffx_b, &tb, d->s.fsr1_sharpness, false);
             src = SRV_FFX_B; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
             grade_cb(d, false);
         }
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pmisc[1] = (float)scaling;
-        if (fx.cas) {
+        if (fx.cas || (hud && !fx.fsr1)) {
             /* scaling, tone mapping and colour off screen, then CAS; the
              * effects are applied to CAS's result */
             barrier(d, &d->ffx_a, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -1468,7 +1545,8 @@ static void d12_present(nr_vbackend *b, const nr_vpresent *p)
             barrier(d, &d->ffx_a, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.color[0] = d->s.cas_sharpness;
-            if (effects) {
+            if (!fx.cas) { src = SRV_FFX_A; sw = w; sh = h; scaling = GFX_SCALE_NEAREST; }
+            else if (effects || hud) {
                 barrier(d, &d->ffx_b, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 set_target(d, tb.rtv, tb.w, tb.h);
                 quad(d, PSO_CAS, SRV_FFX_A, 0, 0, w, h, 0, 0, &tb);
@@ -1478,6 +1556,15 @@ static void d12_present(nr_vbackend *b, const nr_vpresent *p)
                 grade_cb(d, false);
                 fx.cas = false;
             }
+        }
+        if (hud) {
+            int id;
+            d->scaled = src;
+            id = nr_fx_mix(d->fx, p->display, w, h);
+            if (!d->recording) begin(d);
+            if (id >= 0) src = SRV_FX + id;
+            d->cbd.pfx[1] = (float)d->s.post_fx;
+            grade_cb(d, true);
         }
     }
     if (!d->recording) begin(d);
@@ -1561,8 +1648,9 @@ static void d12_shutdown(nr_vbackend *b)
     if (!d) return;
     if (d->queue && d->fence) submit(d);
     if (d->gpu_frames)
-        NR_INFO("video", "time of the card: %.2f ms per 3D frame, %.2f of them passes with rays, %.3f trees (%llu frames)", d->gpu_ms[0] / (double)d->gpu_frames,
-                d->gpu_ms[1] / (double)d->gpu_frames, d->gpu_ms[2] / (double)d->gpu_frames, (unsigned long long)d->gpu_frames);
+        NR_INFO("video", "time of the card: %.2f ms per 3D frame, %.2f of them passes with rays, %.3f trees, %.2f the upscaler (%llu frames)", d->gpu_ms[0] / (double)d->gpu_frames,
+                d->gpu_ms[1] / (double)d->gpu_frames, d->gpu_ms[2] / (double)d->gpu_frames, d->gpu_ms[3] / (double)d->gpu_frames, (unsigned long long)d->gpu_frames);
+    nr_ups_close(d->up);
     t_free(&d->vram); t_free(&d->vread); t_free(&d->internal); t_free(&d->upload); t_free(&d->picture); t_free(&d->overlay);
     t_free(&d->ffx_a); t_free(&d->ffx_b); t_free(&d->aa); t_free(&d->atlas);
     nr_fx_free(d->fx);

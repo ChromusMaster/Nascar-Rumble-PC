@@ -58,7 +58,9 @@
     X(PFNGLBLENDCOLORPROC, BlendColor) X(PFNGLACTIVETEXTUREPROC, ActiveTexture) \
     X(PFNGLGENRENDERBUFFERSPROC, GenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC, BindRenderbuffer) \
     X(PFNGLDELETERENDERBUFFERSPROC, DeleteRenderbuffers) X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, RenderbufferStorageMultisample) \
-    X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, FramebufferRenderbuffer)
+    X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, FramebufferRenderbuffer) \
+    X(PFNGLGENQUERIESPROC, GenQueries) X(PFNGLDELETEQUERIESPROC, DeleteQueries) X(PFNGLBEGINQUERYPROC, BeginQuery) X(PFNGLENDQUERYPROC, EndQuery) \
+    X(PFNGLGETQUERYOBJECTIVPROC, GetQueryObjectiv) X(PFNGLGETQUERYOBJECTUI64VPROC, GetQueryObjectui64v)
 
 typedef void(APIENTRY *pfn_glGenTextures)(GLsizei, GLuint *);
 typedef void(APIENTRY *pfn_glDeleteTextures)(GLsizei, const GLuint *);
@@ -105,6 +107,8 @@ typedef struct {
     int w, h, samples, fmt;       /* fmt: NR_FXF_* */
 } gtex;
 
+#define TIMERS 32
+
 /* GP_CAS.. are the AMD passes, built only when their setting is on */
 enum { GP_PRIM, GP_UPLOAD, GP_COPY, GP_FILL, GP_RESOLVE, GP_PRESENT, GP_OVERLAY, GP_FXAA, GP_BASE, GP_CAS = GP_BASE, GP_EASU, GP_RCAS, GP_SCENE, GP_COUNT };
 
@@ -117,12 +121,16 @@ typedef struct {
     GLuint vao, vbo;
     gtex vram, vread, internal, upload, picture, overlay;
     gtex ffx_a, ffx_b;            /* output-size targets of the AMD passes */
+    GLuint scaled;                /* the picture nr_fx_mix reads */
     gtex aa;                      /* the picture after FXAA (internal size) */
     gtex atlas;                   /* texture replacements (render/texrep.h), unit 1 */
     int atlas_n;                  /* pictures uploaded to it */
     int sx, sy, S, ax, ay;
     int ms;                       /* MSAA samples of the VRAM target (1 = off) */
     int win_w, win_h;
+    GLuint query[TIMERS];         /* GL_TIME_ELAPSED, a ring (nr_vbackend.measure) */
+    unsigned qnext, qdone;
+    bool measure, qopen;
     bool offscreen;               /* a hidden window has no pixels of its own: the picture goes to `screen` */
     gtex screen;
     int max_tex;
@@ -279,6 +287,30 @@ static void blend(glb *d, int mode)
         GL.BlendColor(0.25f, 0.25f, 0.25f, 0.25f);
         GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
         GL.BlendFuncSeparate(GL_CONSTANT_COLOR, GL_ONE, GL_ONE, GL_ZERO);
+        break;
+    /* the layer of the HUD (NR_FXD_LAYER): the same, and alpha is what is left
+     * of the picture under it */
+    case 10:
+        GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+        GL.BlendFuncSeparate(GL_ONE, GL_ZERO, GL_ZERO, GL_ZERO);
+        break;
+    case 11:
+        GL.BlendColor(0.5f, 0.5f, 0.5f, 0.5f);
+        GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+        GL.BlendFuncSeparate(GL_CONSTANT_COLOR, GL_CONSTANT_COLOR, GL_ZERO, GL_CONSTANT_ALPHA);
+        break;
+    case 12:
+        GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+        GL.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        break;
+    case 13:
+        GL.BlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT, GL_FUNC_ADD);
+        GL.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        break;
+    case 14:
+        GL.BlendColor(0.25f, 0.25f, 0.25f, 0.25f);
+        GL.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+        GL.BlendFuncSeparate(GL_CONSTANT_COLOR, GL_ONE, GL_ZERO, GL_ONE);
         break;
     case 5:
         GL.BlendEquationSeparate(GL_MAX, GL_MAX);
@@ -587,7 +619,7 @@ static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const 
     if (d->fxk[prog] >= 0) GL.Uniform4fv(d->fxk[prog], NR_FX_CONSTS, (const GLfloat *)k);
     for (i = 0; i < NR_FX_INPUTS; i++) {
         GL.ActiveTexture((GLenum)(GL_TEXTURE0 + i));
-        GL.BindTexture(GL_TEXTURE_2D, i >= nin ? 0 : in[i] == NR_FXT_VRAM ? d->vread.tex : d->fxt[in[i]].tex);
+        GL.BindTexture(GL_TEXTURE_2D, i >= nin ? 0 : in[i] == NR_FXT_VRAM ? d->vread.tex : in[i] == NR_FXT_SCALED ? d->scaled : d->fxt[in[i]].tex);
     }
     blend(d, -1);
     scissor(d, r[0], r[1], r[2], r[3]);
@@ -621,8 +653,9 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
         GL.DepthMask(z & NR_FXD_DEPTH ? GL_TRUE : GL_FALSE);
     }
     d->cbd.pass[0] = (float)pass;
-    use(d, kind == NR_FXD_PRIM ? GP_PRIM : GP_SCENE, d->vread.tex);
-    blend(d, kind == NR_FXD_PRIM && pass ? (mode & 3) : kind == NR_FXD_SHADOW ? 5 : -1);
+    use(d, kind == NR_FXD_PRIM || kind == NR_FXD_LAYER ? GP_PRIM : GP_SCENE, d->vread.tex);
+    if (kind == NR_FXD_LAYER) blend(d, 10 + (pass ? 1 + (mode & 3) : 0));
+    else blend(d, kind == NR_FXD_PRIM && pass ? (mode & 3) : kind == NR_FXD_SHADOW ? 5 : -1);
     scissor(d, sc[0], sc[1], sc[2], sc[3]);
     draw_verts(d, v, n);
     if (z) {
@@ -719,6 +752,8 @@ static bool gl_init(nr_vbackend *b, void *window, const nr_gfx_settings *s, char
     d->ops.draw = op_draw; d->ops.upload = op_upload; d->ops.fill = op_fill; d->ops.copy = op_copy; d->ops.refresh = op_refresh;
     nr_sdl_gl_size(d->win, &d->win_w, &d->win_h);
     d->offscreen = b->offscreen;
+    d->measure = b->measure;
+    if (d->measure) GL.GenQueries(TIMERS, d->query);
     if (!gl_configure(b, nr_gfx_fit(s, b->max_vram_scale, &fit))) { snprintf(err, n, "initial settings not supported (texture size limit %d)", d->max_tex); return false; }
     return true;
 }
@@ -787,16 +822,40 @@ static void atlas_update(glb *d)
     GL.ActiveTexture(GL_TEXTURE0);
 }
 
+/* how long the card works between the two, known some frames later */
+static void timer_begin(nr_vbackend *b, glb *d)
+{
+    if (!d->measure) return;
+    while (d->qdone != d->qnext) {
+        GLint ready = 0;
+        GLuint64 ns = 0;
+        GL.GetQueryObjectiv(d->query[d->qdone % TIMERS], GL_QUERY_RESULT_AVAILABLE, &ready);
+        if (!ready) break;
+        GL.GetQueryObjectui64v(d->query[d->qdone++ % TIMERS], GL_QUERY_RESULT, &ns);
+        b->gpu_worked += (double)ns / 1e9;
+    }
+    d->qopen = d->qnext - d->qdone < TIMERS;
+    if (d->qopen) GL.BeginQuery(GL_TIME_ELAPSED, d->query[d->qnext++ % TIMERS]);
+}
+
+static void timer_end(glb *d)
+{
+    if (d->qopen) GL.EndQuery(GL_TIME_ELAPSED);
+    d->qopen = false;
+}
+
 static void gl_execute(nr_vbackend *b, const nr_rlist *l)
 {
     u64 t0 = 0;
     glb *d = (glb *)b->impl;
+    timer_begin(b, d);
     atlas_update(d);
     set_target(d, &d->vram);
     if (d->timing && l->nview) { GL.Finish(); t0 = nr_time_ns(); }
     if (nr_fx_active(d->fx)) nr_fx_execute(d->fx, l, &d->rp, d->sx, d->sy, &d->ops);
     else nr_gpu_replay(&d->rp, l, &d->s, d->sx, d->sy, &d->ops);
     if (t0) { GL.Finish(); d->gpu_ns += nr_time_ns() - t0; d->gpu_frames++; }
+    timer_end(d);
 }
 
 static bool upload_rgba(glb *d, gtex *t, const u32 *px, int w, int h)
@@ -857,6 +916,7 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
     int sw = 0, sh = 0, x, y, w, h;
     nr_sdl_gl_size(d->win, &d->win_w, &d->win_h);
     if (d->offscreen && !t_make(d, &d->screen, d->win_w, d->win_h, true)) return;
+    timer_begin(b, d);
     if (p->use_hires && p->display && !p->display->rgb24) {
         int ow = (p->display->width > 0 ? p->display->width : 320) * d->S, oh = (p->display->height > 0 ? p->display->height : 240) * d->S;
         int id = nr_fx_picture(d->fx, p->display, &sw, &sh);   /* with the scene effects */
@@ -879,27 +939,33 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
     if (src) {
         nr_ffx_plan fx;
         int scaling = (int)d->s.scaling, native_h = p->native_h > 0 ? p->native_h : sh;
-        bool effects = d->s.post_fx != GFX_FX_OFF;
+        bool effects = d->s.post_fx != GFX_FX_OFF, hud, grade, big = false;
         nr_video_frame_rect(&d->s, p, d->win_w, d->win_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, d->prog[GP_EASU] && d->prog[GP_RCAS], d->prog[GP_CAS] != 0, sw, sh, w, h);
+        /* the HUD waits in a layer: everything before it is drawn off screen,
+         * and the colour and the effects come last, over both */
+        hud = p->use_hires && nr_fx_hud(d->fx, p->display, w, h);
+        grade = !hud;
         d->cbd.pfx[0] = (float)native_h;
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength;
-        grade_cb(d, true);
+        grade_cb(d, grade);
         d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF);
         /* order (src/render/ffx.h): tone mapping and colour, then FSR 1.0 or
          * CAS, then the screen effects */
         if (fx.fsr1 && t_make(d, &d->ffx_a, w, h, true) && t_make(d, &d->ffx_b, w, h, true)) {
             /* EASU grades its input and enlarges to the output size; present
              * then maps 1:1 and adds the effects only */
-            ffx_pass(d, GP_EASU, src, sw, sh, &d->ffx_a, 0.0f, true);
+            ffx_pass(d, GP_EASU, src, sw, sh, &d->ffx_a, 0.0f, grade);
             ffx_pass(d, GP_RCAS, d->ffx_a.tex, w, h, &d->ffx_b, d->s.fsr1_sharpness, false);
             src = d->ffx_b.tex; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+            big = true;
             grade_cb(d, false);
         }
-        if (fx.cas && (!t_make(d, &d->ffx_a, w, h, true) || (effects && !t_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        if (fx.cas && (!t_make(d, &d->ffx_a, w, h, true) || ((effects || hud) && !t_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        if (hud && !big && !fx.cas) big = !t_make(d, &d->ffx_a, w, h, true);
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pmisc[1] = (float)scaling;
-        if (fx.cas) {
+        if (fx.cas || (hud && !big)) {
             /* scaling, tone mapping and colour off screen, then CAS; the
              * effects are applied to CAS's result */
             set_target(d, &d->ffx_a);
@@ -908,7 +974,8 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
             quad_draw(d, GP_PRESENT, src, 0, 0, w, h);
             d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.color[0] = d->s.cas_sharpness;
-            if (effects) {
+            if (!fx.cas) { src = d->ffx_a.tex; sw = w; sh = h; d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST; }
+            else if (effects || hud) {
                 set_target(d, &d->ffx_b);
                 quad_draw(d, GP_CAS, d->ffx_a.tex, 0, 0, w, h);
                 src = d->ffx_b.tex; sw = w; sh = h;
@@ -917,6 +984,14 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
                 grade_cb(d, false);
                 fx.cas = false;
             }
+        }
+        if (hud) {
+            int id;
+            d->scaled = src;
+            id = nr_fx_mix(d->fx, p->display, w, h);
+            if (id >= 0) { src = d->fxt[id].tex; sw = w; sh = h; d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST; }
+            d->cbd.pfx[1] = (float)d->s.post_fx;
+            grade_cb(d, true);
         }
         set_target(d, NULL);
         GL.Disable(GL_SCISSOR_TEST);
@@ -945,6 +1020,7 @@ static void gl_present(nr_vbackend *b, const nr_vpresent *p)
         draw_verts(d, q, 6);
         blend(d, -1);
     }
+    timer_end(d);
     if (b->capture_next) { b->capture_next = false; capture(b, d); }
     if (d->offscreen) GL.Finish();
     else SDL_GL_SwapWindow(d->win);
@@ -966,6 +1042,7 @@ static void gl_shutdown(nr_vbackend *b)
             t_free(d, &d->upload); t_free(d, &d->picture); t_free(d, &d->overlay);
             t_free(d, &d->ffx_a); t_free(d, &d->ffx_b); t_free(d, &d->aa); t_free(d, &d->atlas); t_free(d, &d->screen);
             for (i = 0; i < GP_COUNT; i++) if (d->prog[i]) GL.DeleteProgram(d->prog[i]);
+            if (d->measure) GL.DeleteQueries(TIMERS, d->query);
             if (d->vbo) GL.DeleteBuffers(1, &d->vbo);
             if (d->vao) GL.DeleteVertexArrays(1, &d->vao);
         }

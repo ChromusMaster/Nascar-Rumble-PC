@@ -93,7 +93,7 @@ void nr_audio_opts_describe(const nr_audio_opts *o, const char *engine, char *ou
 /* One emulated frame's worth of work for the audio thread: the SPU's
  * output frames and where the listener and the voices were. */
 typedef struct {
-    nr_spatial_listener l;
+    nr_spatial_listener l[NR_SPATIAL_LISTENERS];
     nr_spatial_source src[24];
     nr_spu_frame f[JOB_FRAMES];
     u32 n, queued;
@@ -137,7 +137,7 @@ static void run_job(nr_audio_out *o, job *j)
         j->mesh_m = NULL;
         j->has_mesh = false;
     }
-    nr_spatial_update(o->sp, &j->l, j->src);
+    nr_spatial_update(o->sp, j->l, j->src);
     n = nr_spatial_process(o->sp, j->f, j->n, j->queued, o->tmp, cap);
     if (o->w) nr_worker_lock(o->w);
     for (k = 0; k < n; k++) {
@@ -255,10 +255,10 @@ static void load_mesh(nr_audio_out *o, nr_app *a, int idx, job *j)
 
 void nr_audio_out_frame(nr_audio_out *o, nr_app *a)
 {
-    nr_gs_camera cam;
+    nr_gs_camera cam[NR_SPATIAL_LISTENERS];
     nr_gs_voice gv[24];
     u32 mask = 0;
-    int i, k;
+    int i, k, n;
     bool first = true;
     if (!o) return;
     for (;;) {
@@ -278,21 +278,27 @@ void nr_audio_out_frame(nr_audio_out *o, nr_app *a)
         }
         if (first) {
             j->has_mesh = false;
-            memset(&j->l, 0, sizeof(j->l));
+            memset(j->l, 0, sizeof(j->l));
             memset(j->src, 0, sizeof(j->src));
-            if (o->opt.spatial != NR_SPATIAL_OFF && nr_gamestate_camera(a->p, 0, &cam) && nr_gamestate_voices(a->p, &cam, gv)) {
+            /* one listener per player: in a split screen the game plays every
+             * sound twice, for each of them */
+            for (n = 0; o->opt.spatial != NR_SPATIAL_OFF && n < NR_SPATIAL_LISTENERS; n++) if (!nr_gamestate_camera(a->p, n, &cam[n])) break;
+            if (n && nr_gamestate_voices(a->p, cam, n, gv)) {
                 int seen = o->opt.raytrace != NR_RT_OFF ? nr_trackfiles_seen(a->tracks) : -1;
                 if (seen >= 0 && seen != o->loaded) load_mesh(o, a, seen, j);
-                j->l.valid = true;
-                for (k = 0; k < 3; k++) {
-                    j->l.pos[k] = (float)cam.pos[k] / NR_GS_UNITS_PER_M;
-                    j->l.right[k] = cam.right[k];
-                    j->l.up[k] = cam.up[k];
-                    j->l.fwd[k] = cam.fwd[k];
+                for (i = 0; i < n; i++) {
+                    j->l[i].valid = true;
+                    for (k = 0; k < 3; k++) {
+                        j->l[i].pos[k] = (float)cam[i].pos[k] / NR_GS_UNITS_PER_M;
+                        j->l[i].right[k] = cam[i].right[k];
+                        j->l[i].up[k] = cam[i].up[k];
+                        j->l[i].fwd[k] = cam[i].fwd[k];
+                    }
                 }
                 for (i = 0; i < 24; i++) {
-                    if (!gv[i].placed) continue;
+                    if (!gv[i].placed || gv[i].player >= n) continue;
                     j->src[i].placed = true;
+                    j->src[i].listener = gv[i].player;
                     for (k = 0; k < 3; k++) j->src[i].pos[k] = (float)gv[i].pos[k] / NR_GS_UNITS_PER_M;
                     mask |= 1u << i;
                 }
@@ -301,7 +307,7 @@ void nr_audio_out_frame(nr_audio_out *o, nr_app *a)
         } else if (o->w) {
             /* more samples than one job holds: the same scene, no new mesh */
             const job *prev = &o->jobs[(o->jhead + JOBS - 1) % JOBS];
-            j->l = prev->l;
+            memcpy(j->l, prev->l, sizeof(j->l));
             memcpy(j->src, prev->src, sizeof(j->src));
             j->has_mesh = false;
         }

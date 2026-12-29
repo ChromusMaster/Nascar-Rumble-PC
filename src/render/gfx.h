@@ -18,14 +18,15 @@ typedef enum {
 } nr_gfx_fx;
 typedef enum { GFX_TM_OFF = 0, GFX_TM_REINHARD, GFX_TM_ACES, GFX_TM_FILMIC, GFX_TM_COUNT } nr_gfx_tonemap;
 typedef enum { GFX_AR_4_3 = 0, GFX_AR_STRETCH, GFX_AR_16_9 } nr_gfx_aspect;
-/* Temporal upscalers (see render/upscale.h). Only the settings and the
- * hardware checks exist today; no renderer runs an upscaler yet. */
+/* Temporal upscalers (see render/upscale.h), on the Direct3D 12 renderer. */
 typedef enum { GFX_UPSCALER_OFF = 0, GFX_UPSCALER_DLSS, GFX_UPSCALER_FSR2, GFX_UPSCALER_FSR3, GFX_UPSCALER_FSR4, GFX_UPSCALER_COUNT } nr_gfx_upscaler;
 typedef enum {
     GFX_UPSCALE_NATIVE = 0,   /* DLAA (DLSS) / Native AA (FSR 3, 4): full resolution, anti-aliasing only */
     GFX_UPSCALE_QUALITY, GFX_UPSCALE_BALANCED, GFX_UPSCALE_PERFORMANCE, GFX_UPSCALE_ULTRA_PERFORMANCE, GFX_UPSCALE_COUNT
 } nr_gfx_upscale_mode;
-typedef enum { GFX_DLSS_MODEL_CNN = 0, GFX_DLSS_MODEL_TRANSFORMER, GFX_DLSS_MODEL_COUNT } nr_gfx_dlss_model;
+/* the model DLSS works with: the one NVIDIA chose for the mode, or one of its
+ * presets (the convolutional ones, up to F, are gone from the library) */
+typedef enum { GFX_DLSS_MODEL_DEFAULT = 0, GFX_DLSS_MODEL_K, GFX_DLSS_MODEL_L, GFX_DLSS_MODEL_M, GFX_DLSS_MODEL_COUNT } nr_gfx_dlss_model;
 typedef enum { GFX_FG_OFF = 0, GFX_FG_2X, GFX_FG_3X, GFX_FG_4X, GFX_FG_COUNT } nr_gfx_frame_gen;
 
 typedef struct {
@@ -48,9 +49,10 @@ typedef struct {
     bool pgxp;               /* sub-pixel vertices + perspective-correct textures (experimental) */
     bool widescreen;         /* 16:9 projection hack (experimental, changes what the game computes) */
     int msaa;                      /* 1 (off), 2, 4, 8: multisampling of polygon edges, GPU renderers */
-    nr_gfx_upscaler upscaler;      /* DLSS / FSR 2 / FSR 3 / FSR 4 (prepared) */
+    nr_gfx_upscaler upscaler;      /* DLSS / FSR 2 / FSR 3 / FSR 4 */
     nr_gfx_upscale_mode upscale_mode;
-    nr_gfx_dlss_model dlss_model;  /* CNN (DLSS 2/3) or transformer (DLSS 4) */
+    float upscale_out;             /* not a setting: pixels per console pixel after the upscaler (nr_upscale_plan) */
+    nr_gfx_dlss_model dlss_model;
     nr_gfx_frame_gen frame_gen;    /* frame generation of the upscaler: 2x, or 3x/4x (DLSS on RTX 50) */
     int anisotropy;                /* 1 (off), 2, 4, 8, 16: anisotropic filtering of 3D textures, GPU renderers */
     bool cas;                      /* AMD FidelityFX CAS sharpening of the final picture (see render/cas.h) */
@@ -61,6 +63,11 @@ typedef struct {
 } nr_gfx_settings;
 
 void nr_gfx_defaults(nr_gfx_settings *s);
+
+/* the HUD of a race stays out of what enlarges or sharpens the picture (FSR
+ * 1.0, CAS, the temporal upscalers) and is drawn over the result (GPU
+ * renderers; scenefx.h) */
+static inline bool nr_gfx_hud_apart(const nr_gfx_settings *s) { return s->fsr1 || s->cas || s->upscaler != GFX_UPSCALER_OFF; }
 
 /* MSAA: multisampled VRAM targets smooth polygon edges, not textures; it
  * combines with SSAA (`antialias`). GPU renderers (OpenGL, Direct3D

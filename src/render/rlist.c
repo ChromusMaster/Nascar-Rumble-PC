@@ -33,6 +33,7 @@ void nr_rlist_clear(nr_rlist *l)
     l->sorted = 0;
     l->scene_from = l->scene_end = 0;
     l->nview = 0;
+    l->split = false;
     l->nx = 0;
     memset(l->sky, 0, sizeof(l->sky));
     memset(l->x_from, 0, sizeof(l->x_from));

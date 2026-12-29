@@ -190,7 +190,8 @@ and walls, 11 = loose ground, 255 = nothing drives there.
 **Face** (10 bytes): 4 vertices in order around it, 4 entries of the colour
 table in the same order, `u16`: bits 0–10 texture record, bit 11 one colour
 (the first) for the whole face, bit 13 drawn over the faces it lies on, bit
-15 semi-transparent. The console draws a quad as the triangles 0 1 3 and 1 2 3.
+15 semi-transparent, bits 12 and 14 how high a car may be above the face: none
+24 m, 14 6 m, 12 6 m reached little by little, both 4.5 m. The console draws a quad as the triangles 0 1 3 and 1 2 3.
 
 **Models drawn**: the word at `800AF56C` points to a work area; `+0x984` is
 the `s16` number of models in the picture and `+0x988` the list of their

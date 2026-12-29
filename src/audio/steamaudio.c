@@ -24,7 +24,7 @@ nr_steam *nr_steam_create(int rate, int block, int channels, bool binaural, int 
 }
 void nr_steam_destroy(nr_steam *s) { (void)s; }
 void nr_steam_set_mesh(nr_steam *s, const float (*v)[3], u32 nv, const u32 (*tri)[3], u32 ntri, const u8 *mat) { (void)s; (void)v; (void)nv; (void)tri; (void)ntri; (void)mat; }
-void nr_steam_update(nr_steam *s, const nr_spatial_listener *l, const nr_spatial_source src[24]) { (void)s; (void)l; (void)src; }
+void nr_steam_update(nr_steam *s, const nr_spatial_listener *l, int side, const nr_spatial_source src[24]) { (void)s; (void)l; (void)side; (void)src; }
 void nr_steam_block(nr_steam *s, const float *const mono[24], float *out) { (void)s; (void)mono; (void)out; }
 
 #else
@@ -329,7 +329,7 @@ void nr_steam_set_mesh(nr_steam *s, const float (*v)[3], u32 nv, const u32 (*tri
     free(pv); free(pt); free(mi);
 }
 
-void nr_steam_update(nr_steam *s, const nr_spatial_listener *l, const nr_spatial_source src[24])
+void nr_steam_update(nr_steam *s, const nr_spatial_listener *l, int side, const nr_spatial_source src[24])
 {
     IPLSimulationSharedInputs sh;
     int i;
@@ -371,6 +371,10 @@ void nr_steam_update(nr_steam *s, const nr_spatial_listener *l, const nr_spatial
         y = d[0] * l->up[0] + d[1] * l->up[1] + d[2] * l->up[2];
         z = d[0] * l->fwd[0] + d[1] * l->fwd[1] + d[2] * l->fwd[2];
         len = sqrtf(x * x + y * y + z * z);
+        if (side && len >= 1e-4f) {
+            x = 0.5f * (x / len + (float)side); y /= len; z /= len;
+            len = sqrtf(x * x + y * y + z * z);
+        }
         if (len < 1e-4f) { x = 0; y = 0; z = 1; len = 1; }
         s->v[i].dir.x = x / len; s->v[i].dir.y = y / len; s->v[i].dir.z = -z / len;
     }

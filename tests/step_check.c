@@ -29,6 +29,9 @@ static u32 value(u64 *seed)
         u32 v = rnd(seed);
         /* Keep stores away from the code and data that the trials share. */
         if ((v & 0x1fffffffu) < 0x00800000u) v = SANDBOX + (v & 0xfffcu);
+        /* Nor within reach of the device registers: the clock of the trials
+         * jumps back and forth, and the SPU would try to catch up with it. */
+        if ((v & 0x1fffffffu) >= 0x1f7f0000u && (v & 0x1fffffffu) < 0x1f810000u) v = SANDBOX + (v & 0xfffcu);
         return v;
     }
 }
@@ -72,6 +75,17 @@ static void randomize(psx *p, u32 pc, u64 *seed, unsigned trial)
     p->stall = 0;
 }
 
+/* A load or store with an odd offset (a field of a record reached from an odd
+ * place) hardly ever meets an aligned address by chance: move its base so
+ * that it does. */
+static void aim(psx *p, u32 instr)
+{
+    u32 op = instr >> 26, base = (instr >> 21) & 31, at;
+    if (op < 0x20 || !base) return;
+    at = p->cpu.r[base] + (u32)(s32)(s16)(instr & 0xffff);
+    p->cpu.r[base] -= at & 3u;
+}
+
 static void copy_state(psx *dst, const psx *src)
 {
     dst->cpu = src->cpu;
@@ -111,6 +125,7 @@ int nr_step_check(const u8 *ram, unsigned trials, FILE *log)
                 bool failed = false;
                 for (t = 0; t < trials && !failed; t++) {
                     randomize(a, pc, &seed, t);
+                    if (t & 2) aim(a, instr);
                     copy_state(b, a);
                     if (!nr_step_one(b)) continue; /* faulting state or no case */
                     ran++;

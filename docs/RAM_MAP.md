@@ -50,6 +50,27 @@ Scale: about **675 world units per metre** (distance travelled against the
 speedometer over 189 samples of the scripted race, spread ±5 %; the track
 centre-line points of `Ctrk` × 32 are the same units).
 
+### Cars in motion [V]
+
+`800B12C0` holds pointers to one more record per racing car, `800AF7CC` how
+many there are. Found on 2026-12-28 by reading them at every step of a race
+and by writing speed and direction (the car went where it was sent).
+
+| Offset | Type | Meaning |
+|---|---|---|
+| `+0x000` | `u32` | the car's race object (above) |
+| `+0x148` | 3 × `s32` | spin around the car's axes |
+| `+0x154` | 3 × `s32` | speed along the car's axes: right, up, forward; 256 per mph |
+| `+0x160` | 3 × `s32` | the slope of the ground under the car (its normal, 1.0 = `0x10000`) |
+| `+0x16C` | 3 × `s32` | where the car was before the last part of the step |
+| `+0x180` | `u8` | bit 0 the body touched a wall, bit 1 the ground or another car |
+| `+0x18C` | 3 × `s32` | speed along the world's axes |
+| `+0x1A0` | `s32` | how high the car may be above the ground, world units |
+
+The race object's `+0x10` and `+0x11` are the stretch and the face of the track
+under the car (`0xFF`: none), `+0x12` its place along the track and `+0x7C` the
+height of the ground (16 units).
+
 ### Cameras [V]
 
 | Address | Type | Meaning |
@@ -100,16 +121,26 @@ them (`src/app/scene_track.c`):
 
 | Address | Type | Meaning |
 |---|---|---|
-| `800B4DB0 + 0x38 × v` | record | the game's state for SPU voice v (`+0x14` = v, `+0x10` sound number, `+0x20` base pitch, `+0x24` emitter pointer, 0 when the sound has no place: music, speech, menus, the player's own engine) |
+| `800B4DB0 + 0x38 × v` | record | the game's state for SPU voice v (`+0x14` = v, `+0x04` and `+0x05` volume, `+0x06` pan, 0x00 left to 0x7F right, `+0x10` sound number, `+0x20` base pitch, `+0x24` emitter pointer, 0 when the sound has no place: music, speech, menus, the player's own engine) |
 | emitter `+0x00` | `s32` | id of the object that makes the sound (`+0x0C` of a car), -1 none |
 | emitter `+0x14`, `+0x18` | `s32` | x and z of the sound: the game's sound is flat (it pans by the angle around the listener) |
 | `800B0A2C + 0x1C × v` | record | the game's copy of voice v: sample, state, voice, pitch, left and right volume |
-| `800B3B10` | 3 × `s32` | the game's listener position (near the camera) |
+| `800B3B10 + 0x20 × k` | 3 × `s32` | the game's listener position for player k (up to 2.4 m from the camera while driving) |
 
 Checked on 660 sounding voices of the scripted race: the record number
 always matches the voice, and for all 217 placed voices with a clear pan the
 side of the game's left/right volumes matches the side of the emitter seen
 from the camera. The 3D audio (`docs/AUDIO.md`) uses these addresses.
+
+**Two players.** The game plays every placed sound twice, once per player:
+the record with pan 0x00 is what player 1 hears, the one with 0x7F what player
+2 hears, and its volume follows the distance to that player's camera. Checked
+on 2026-12-28 at 20 moments of a two-player race (frames 5,310 to 6,260): no
+other pan value, all 131 sounding voices on the matching side of the SPU, and
+in 48 pairs of different volume the louder one belonged to the nearer player
+every time. Player 2's view record was reachable through the two view pointers
+at 9 of the 20 moments; at the others the direction from the camera to the
+player's car is used, which had the same yaw wherever both were known.
 
 The race position of player 1 in a single-player race is the byte at
 `801A41F6` plus 1 (found on 2026-12-23): over 42 snapshots of the scripted

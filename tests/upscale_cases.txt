@@ -1,0 +1,18 @@
+# Cases of nr_render_check for DLSS and FSR 2/3 (Windows, Direct3D 12 and Vulkan, a
+# build with -DNR_DLSS=ON and -DNR_FFX=ON, and the vendors' three libraries next to
+# the program). Run them with small pictures: --height 480.
+#
+# The columns are those of render_cases.txt, but the largest difference is a
+# closeness in dB: the last picture against the same one drawn with 16
+# samples per pixel, which the first renderer makes. The plain picture at the
+# same internal resolution, enlarged, is there to compare with. In the pause
+# nothing moves, so the shift of each picture and its direction must be right
+# to get there; in the race the motion must be right too.
+pause_dlss | race_pause | 5760 | 70 | 31 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=dlss vulkan+upscaler=dlss | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance
+pause_fsr2 | race_pause | 5760 | 70 | 28 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=fsr2 vulkan+upscaler=fsr2 | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance
+pause_fsr3 | race_pause | 5760 | 70 | 28 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=fsr3 vulkan+upscaler=fsr3 | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance
+race_dlss | race | 5600 | 40 | 26 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=dlss vulkan+upscaler=dlss | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance
+race_fsr2 | race | 5600 | 40 | 23 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=fsr2 vulkan+upscaler=fsr2 | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance
+race_fsr3 | race | 5600 | 40 | 23 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=fsr3 vulkan+upscaler=fsr3 | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance
+split_dlss | race2p | 5700 | 40 | 26 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=dlss vulkan+upscaler=dlss | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance --pad2
+split_fsr3 | race2p | 5700 | 40 | 23 dB | d3d12+upscaler=off+antialiasing=16+internal_resolution=2 d3d12+upscaler=fsr3 vulkan+upscaler=fsr3 | --pgxp --true-color --filter 1 --upscaler dlss --upscale-mode performance --pad2

@@ -70,7 +70,7 @@ static void usage(void)
         "  --mod LIST            other mods (folders under mods/, comma separated)\n"
         "  --dump-assets DIR     write the textures and sounds the game uses to DIR (to make a pack)\n"
         "\nVideo (enhancements of the displayed picture only):\n"
-        "  --renderer R          auto | opengl | d3d9 | d3d10 | d3d11 | d3d12 | software\n"
+        "  --renderer R          auto | opengl | vulkan | d3d9 | d3d10 | d3d11 | d3d12 | software\n"
         "  --internal-res N      internal resolution 1..8 (1 = console)\n"
         "  --aa N                supersampling anti-aliasing: 1, 2, 4, 8, 16\n"
         "  --true-color          24-bit colour (no 15-bit quantisation)\n"
@@ -87,20 +87,23 @@ static void usage(void)
         "  --anisotropy N        anisotropic filtering 1, 2, 4, 8, 16 with --filter 1/2 (GPU renderers)\n"
         "  --cas S               AMD CAS sharpening 0..1 (0 = off)\n"
         "  --scene KEY=VALUE     a [scene] setting (GPU renderers), e.g. preset=high, shadows=pcss, weather=rain\n"
-        "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (prepared: no renderer runs them yet)\n"
+        "  --upscaler U          off, dlss, fsr2, fsr3, fsr4 (Direct3D 12, Vulkan; needs the vendor's library next to the program)\n"
         "  --upscale-mode M      native, quality, balanced, performance, ultra_performance\n"
-        "  --dlss-model M        cnn or transformer; --frame-gen N: off, 2x, 3x, 4x\n"
+        "  --dlss-model M        default (NVIDIA's choice), k, l or m\n"
         "  --fps MODE            original (default) | 20 | 30 (limit what is shown) | 60 (unlocked)\n"
         "  --scale N             initial window scale (default 3)\n"
         "  --fullscreen          full screen\n"
         "\nEngine:\n"
         "  --overclock N         emulated CPU multiplier (1 = console)\n"
         "  --physics-step S      auto (default) | original | 30 | 60: steady game step in Hz\n"
+        "  --physics-parts P     original (default) | fine: the cars move and are tested in parts of 1/60 s\n"
         "  --no-native           disable the native reimplementations (original code only)\n"
         "  --verify-natives      compare every native call with the original routine\n"
         "  --native-trials       also run the experimental native race routines (alpha; reports calls on exit)\n"
         "  --gpu-instant         disable the GPU drawing-time model\n"
         "  --threads N           software renderer threads (0 = automatic)\n"
+        "  --cpu-limit N         use at most N percent of the processor: 25, 50, 75 (0 = no limit; game window)\n"
+        "  --gpu-limit N         the same for the graphics card\n"
         "\nDiagnostics:\n"
         "  --headless            no window/audio\n"
         "  --frames N            stop after N frames\n"
@@ -189,8 +192,8 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
         s->upscale_mode = (nr_gfx_upscale_mode)lookup(v, um, GFX_UPSCALE_COUNT, GFX_UPSCALE_QUALITY);
     }
     else if (strcmp(key, "dlss_model") == 0) {
-        static const char *const mm[] = { "cnn", "transformer" };
-        s->dlss_model = (nr_gfx_dlss_model)lookup(v, mm, GFX_DLSS_MODEL_COUNT, GFX_DLSS_MODEL_TRANSFORMER);
+        static const char *const mm[] = { "default", "k", "l", "m" };
+        s->dlss_model = (nr_gfx_dlss_model)lookup(v, mm, GFX_DLSS_MODEL_COUNT, GFX_DLSS_MODEL_DEFAULT);
     }
     else if (strcmp(key, "frame_gen") == 0) {
         static const char *const fg[] = { "off", "2x", "3x", "4x" };
@@ -251,6 +254,8 @@ static void apply_config(nr_options *o, const nr_config *c)
         o->gfx.aspect = GFX_AR_16_9;
     }
     o->threads = nr_config_get_int(c, "engine.threads", o->threads);
+    o->cpu_limit = nr_config_get_int(c, "engine.cpu_limit", o->cpu_limit);
+    o->gpu_limit = nr_config_get_int(c, "engine.gpu_limit", o->gpu_limit);
     if ((v = nr_config_get(c, "memcard.slot1", NULL))) nr_strlcpy(o->memcard_path[0], v, sizeof(o->memcard_path[0]));
     if ((v = nr_config_get(c, "memcard.slot2", NULL))) nr_strlcpy(o->memcard_path[1], v, sizeof(o->memcard_path[1]));
     o->scale = nr_config_get_int(c, "video.scale", o->scale);
@@ -263,6 +268,7 @@ static void apply_config(nr_options *o, const nr_config *c)
     if ((v = nr_config_get(c, "video.fps", NULL))) o->fps_mode = nr_strcasecmp(v, "original") == 0 ? 0 : atoi(v);
     o->cpu_overclock = nr_config_get_int(c, "engine.cpu_overclock", o->cpu_overclock);
     if ((v = nr_config_get(c, "engine.physics_step", NULL))) o->physics_step = nr_physics_step_parse(v);
+    if ((v = nr_config_get(c, "engine.physics_parts", NULL))) o->physics_parts = nr_physics_parts_parse(v);
     o->show_fps = nr_config_get_int(c, "video.show_fps", o->show_fps) != 0;
     if ((v = nr_config_get(c, "debug.log_file", NULL)) && *v) nr_strlcpy(o->log_file, v, sizeof(o->log_file));
     o->verify = nr_config_get_int(c, "game.verify", o->verify) != 0;
@@ -386,9 +392,12 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--upscale-mode") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "upscale_mode", v); }
         else if (strcmp(s, "--dlss-model") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "dlss_model", v); }
         else if (strcmp(s, "--frame-gen") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "frame_gen", v); }
+        else if (strcmp(s, "--cpu-limit") == 0) { char *v = NEXT(); if (!v) return false; o->cpu_limit = atoi(v); }
+        else if (strcmp(s, "--gpu-limit") == 0) { char *v = NEXT(); if (!v) return false; o->gpu_limit = atoi(v); }
         else if (strcmp(s, "--threads") == 0) { char *v = NEXT(); if (!v) return false; o->threads = atoi(v); }
         else if (strcmp(s, "--fps") == 0) { char *v = NEXT(); if (!v) return false; o->fps_mode = nr_strcasecmp(v, "original") == 0 ? 0 : atoi(v); }
         else if (strcmp(s, "--physics-step") == 0) { char *v = NEXT(); if (!v) return false; o->physics_step = nr_physics_step_parse(v); }
+        else if (strcmp(s, "--physics-parts") == 0) { char *v = NEXT(); if (!v) return false; o->physics_parts = nr_physics_parts_parse(v); }
         else if (strcmp(s, "--overclock") == 0) { char *v = NEXT(); if (!v) return false; o->cpu_overclock = atoi(v); }
         else if (strcmp(s, "--launcher-session") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->launcher_session, v, sizeof(o->launcher_session)); }
         else if (strcmp(s, "--help") == 0 || strcmp(s, "-h") == 0) { usage(); return false; }
@@ -405,6 +414,8 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
     if (o->frames < 0) o->frames = 0;
     if (o->threads < 0) o->threads = 0;
     if (o->threads > 64) o->threads = 64;
+    o->cpu_limit = nr_use_limit(o->cpu_limit);
+    o->gpu_limit = nr_use_limit(o->gpu_limit);
     if (o->cpu_overclock < 0) o->cpu_overclock = 0;
     if (o->cpu_overclock > 8) o->cpu_overclock = 8;
     return true;
@@ -580,6 +591,10 @@ bool nr_app_start(nr_app *a)
         if (a->report.exe_sha1_match) nr_pace_register(a->p, 300 / hz);
         else NR_WARN("app", "executable differs from the reference: steady physics step disabled");
     }
+    if (a->opt.physics_parts) {
+        if (a->report.exe_sha1_match) nr_parts_register(a->p, a->opt.physics_parts);
+        else NR_WARN("app", "executable differs from the reference: the cars' step stays in one piece");
+    }
     if (a->opt.input_script[0] && !load_script(a, a->opt.input_script)) return false;
     a->fb = (u32 *)calloc(1024 * 512, 4);
     if (!a->fb) { NR_ERR("app", "out of memory"); return false; }
@@ -611,6 +626,13 @@ bool nr_app_start(nr_app *a)
     return true;
 }
 
+int nr_use_limit(int percent)
+{
+    if (percent == 25 || percent == 50 || percent == 75) return percent;
+    if (percent != 0 && percent != 100) NR_WARN("app", "a limit of %d%% is not offered (use 25, 50, 75 or 0): no limit", percent);
+    return 0;
+}
+
 int nr_physics_step_parse(const char *v)
 {
     int n;
@@ -622,6 +644,17 @@ int nr_physics_step_parse(const char *v)
     return -1;
 }
 
+int nr_physics_parts_parse(const char *v)
+{
+    int n;
+    if (!v || !*v || nr_strcasecmp(v, "original") == 0) return 0;
+    if (nr_strcasecmp(v, "fine") == 0) return NR_PARTS_FINE;
+    n = atoi(v);
+    if (n >= 2 && n <= 15) return n;
+    NR_WARN("app", "engine.physics_parts=%s is invalid (use original, fine or 2 to 15 ticks); using original", v);
+    return 0;
+}
+
 void nr_app_set_fps_mode(nr_app *a, int mode)
 {
     if (mode != 0 && mode != 20 && mode != 30 && mode != 60) mode = 0;
@@ -630,7 +663,10 @@ void nr_app_set_fps_mode(nr_app *a, int mode)
 #endif
     a->opt.fps_mode = mode;
     a->p->gpu.timing = !a->opt.gpu_instant && mode != 60;
-    a->p->cpu_overclock = a->opt.cpu_overclock > 0 ? (u32)a->opt.cpu_overclock : (mode == 60 ? (a->opt.physics_step != 0 ? 4u : 3u) : 1u);
+    /* short parts of the cars' step cost up to a tenth of the console's time;
+     * with a steady step a faster processor changes nothing else */
+    a->p->cpu_overclock = a->opt.cpu_overclock > 0 ? (u32)a->opt.cpu_overclock
+                        : mode == 60 ? (a->opt.physics_step != 0 ? 4u : 3u) : a->opt.physics_parts && a->opt.physics_step ? 2u : 1u;
     if (a->p->cpu_overclock > 8) a->p->cpu_overclock = 8;
     if (mode == 60 || a->p->cpu_overclock > 1 || !a->p->gpu.timing)
         NR_INFO("app", "performance mode: GPU %s, CPU x%u (enhancement; changes the pace compared with the console)",
@@ -640,7 +676,7 @@ void nr_app_set_fps_mode(nr_app *a, int mode)
 bool nr_gfx_needs_hires(const nr_gfx_settings *s)
 {
     return s->internal_scale > 1 || s->antialias > 1 || s->true_color || !s->dithering || s->texture_filter > 0 || s->pgxp ||
-           s->widescreen || nr_scene_active(&s->scene);
+           s->widescreen || nr_scene_active(&s->scene) || nr_gfx_hud_apart(s);
 }
 
 void nr_app_watch_tracks(nr_app *a)
@@ -654,9 +690,10 @@ static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
 {
     /* the projection cache also tells 3D from 2D for widescreen, and gives
      * the scene effects (GPU renderers) their depth */
-    bool scene = a->gpu_backend && nr_scene_needs_3d(&s->scene) && a->report.exe_sha1_match;
+    bool scene = a->gpu_backend && (nr_scene_needs_3d(&s->scene) || s->upscaler != GFX_UPSCALER_OFF) && a->report.exe_sha1_match;
     bool pgxp = s->pgxp || scene;
-    bool cache = pgxp || s->widescreen;
+    bool split = a->gpu_backend && nr_gfx_hud_apart(s);      /* it tells where the HUD begins too */
+    bool cache = pgxp || s->widescreen || split;
     if (cache && !a->pgxp) {
         a->pgxp = (struct nr_pgxp_s *)calloc(1, sizeof(nr_pgxp));
         if (!a->pgxp) NR_ERR("render", "PGXP and widescreen presentation disabled: out of memory");
@@ -665,6 +702,7 @@ static void apply_gte_enhancements(nr_app *a, const nr_gfx_settings *s)
         if (pgxp && !a->pgxp->render) NR_INFO("render", "PGXP (sub-pixel vertices, perspective-correct textures) enabled%s", s->pgxp ? "" : " for the scene effects");
         a->pgxp->render = pgxp;
         a->pgxp->widescreen = s->widescreen;
+        a->pgxp->split = split;
     }
     if (scene && a->pgxp) {
         if (!a->scene) a->scene = nr_scene_track_new(a->p);

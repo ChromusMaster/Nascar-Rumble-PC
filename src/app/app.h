@@ -31,6 +31,7 @@ typedef struct {
     char dump_assets[512];         /* mods.dump_assets: write the textures and sounds the game uses there */
     nr_gfx_settings gfx;
     int threads;                   /* software renderer threads (0 = auto) */
+    int cpu_limit, gpu_limit;      /* most of the processor / graphics card the game window may use: 0 = no limit, 25, 50, 75 % */
     bool list_discs;
     char memcard_path[2][1024];
     char screenshot_dir[1024];
@@ -65,6 +66,7 @@ typedef struct {
     int fps_mode;                  /* 0 = original, 20/30 = presentation cap, 60 = unlocked */
     int cpu_overclock;             /* 1 = console; >1 enhancement (60 fps mode) */
     int physics_step;              /* -1 auto, 0 = original variable step, 30 or 60 = steady step (Hz) */
+    int physics_parts;             /* longest part of the cars' step in ticks of 1/300 s, 0 = the original's halves */
     u32 peek[32]; int npeek;       /* debug: RAM words printed at exit */
     u32 watch_pc;                  /* debug: log when PC hits this address */
     int prof_from, prof_to;        /* debug: PC sampling profile between these frames (0 = off) */
@@ -151,6 +153,8 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *value);
 void nr_register_geometry_trials(psx *p);
 void nr_native_register_all(psx *p);
 void nr_pace_register(psx *p, int step_ticks);
+void nr_parts_register(psx *p, int longest);
+void nr_parts_register_unchecked(psx *p, int longest); /* tests: no code check */
 /* Widescreen: widen the game's horizontal view tests while gte.ws_num != 0.
  * nr_widescreen_lens changes one lens (shifts s0, s1 and the sphere margin)
  * for a view num/den as wide in X; false when it cannot be widened. */
@@ -160,5 +164,9 @@ bool nr_widescreen_lens(u8 shift[2], u16 *margin, s32 num, s32 den);
 void nr_native_state_loaded(void);
 void nr_pace_state_loaded(void);
 int nr_physics_step_parse(const char *v);
+#define NR_PARTS_FINE 5
+int nr_physics_parts_parse(const char *v);
+/* engine.cpu_limit and engine.gpu_limit: 25, 50 or 75; anything else is no limit (0) */
+int nr_use_limit(int percent);
 
 #endif

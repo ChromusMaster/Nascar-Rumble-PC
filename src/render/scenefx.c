@@ -57,6 +57,12 @@ struct nr_fx {
     int expo[2];
     bool expo_ok[2];
     float jx, jy;                 /* jitter of this frame, native pixels */
+    u32 seq[2];                   /* per player: where in the series of shifts */
+    u64 shown[2];                 /* per player: vblank of the picture before */
+    bool layer;                   /* the HUD goes into NR_FXT_HUD0.. */
+    int hud_s[2];                 /* pixels of the layer per console pixel */
+    int out_w, out_h;             /* what the picture was enlarged to last */
+    bool up, up_told;             /* a temporal upscaler is at work; it failed */
     /* vertex batches */
     nr_gvtx *v, *pv;
     int n, cap;
@@ -127,17 +133,24 @@ static void to_world(const nr_scene_view *v, const float *p, float *o)
 
 /* ------------------------------------------------------------- sources */
 
-static const char k_pro_glsl[] =
-"#version 330 core\n"
+static const char k_macros_glsl[] =
 "#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define lerp mix\n#define frac fract\n#define atan2 atan\n"
 "#define saturate(x) clamp(x, 0.0, 1.0)\n#define V2(x) vec2(x)\n#define V3(x) vec3(x)\n#define V4(x) vec4(x)\n#define LOOP\n"
-"uniform vec4 K[128];\n"
-"uniform sampler2D T0; uniform sampler2D T1; uniform sampler2D T2; uniform sampler2D T3; uniform sampler2D T4; uniform sampler2D T5;\n"
-"uniform sampler2D T6; uniform sampler2D T7;\n"
-"out vec4 o_col;\n"
 "#define GLOBAL\n#define FETCH(t, x, y) texelFetch(t, ivec2(x, y), 0)\n"
 "#define TEX(t, u) textureLod(t, u, 0.0)\n"
 "#define PNT(t, u, s) texelFetch(t, ivec2(clamp((u) * (s).xy, vec2(0.0), (s).xy - 1.0)), 0)\n";
+static const char k_pro_glsl[] =
+"uniform vec4 K[128];\n"
+"uniform sampler2D T0; uniform sampler2D T1; uniform sampler2D T2; uniform sampler2D T3; uniform sampler2D T4; uniform sampler2D T5;\n"
+"uniform sampler2D T6; uniform sampler2D T7;\n"
+"out vec4 o_col;\n";
+/* set 0: constants, set 1: textures, set 2: the tree of the rays (vb_vulkan.c) */
+static const char k_pro_vk[] =
+"layout(set = 0, binding = 1, std140) uniform FX { vec4 K[128]; };\n"
+"layout(set = 1, binding = 0) uniform sampler2D T0; layout(set = 1, binding = 1) uniform sampler2D T1; layout(set = 1, binding = 2) uniform sampler2D T2;\n"
+"layout(set = 1, binding = 3) uniform sampler2D T3; layout(set = 1, binding = 4) uniform sampler2D T4; layout(set = 1, binding = 5) uniform sampler2D T5;\n"
+"layout(set = 1, binding = 6) uniform sampler2D T6; layout(set = 1, binding = 7) uniform sampler2D T7;\n"
+"layout(location = 0) out vec4 o_col;\n";
 static const char k_end_glsl[] = "void main() { o_col = fx_main(gl_FragCoord.xy); }\n";
 
 static const char k_pro_sm4[] =
@@ -192,6 +205,8 @@ static bool has_air(const nr_scene_settings *s)
 /* does this program trace rays? */
 static bool traces(const nr_scene_settings *s, int p) { return p == NR_FXP_RTSUN || p == NR_FXP_RTLIGHT || (p == NR_FXP_SSR && s->rt_reflections); }
 
+static bool needs_3d(const nr_scene_settings *s) { return s->upscale || nr_scene_needs_3d(s); }
+
 /* does this setting need the program? */
 static bool wants(const nr_scene_settings *s, int p)
 {
@@ -212,7 +227,9 @@ static bool wants(const nr_scene_settings *s, int p)
     case NR_FXP_EXPO: return s->auto_exposure;
     case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: return s->smaa;
     case NR_FXP_LUT: return s->lut[0] != 0;
-    case NR_FXP_LIGHT: case NR_FXP_FINAL: return nr_scene_needs_3d(s);
+    case NR_FXP_LIGHT: case NR_FXP_FINAL: return needs_3d(s);
+    case NR_FXP_HUD: case NR_FXP_FILL: return s->hud_apart;
+    case NR_FXP_UPC: case NR_FXP_UPZ: case NR_FXP_UPM: case NR_FXP_UPO: return s->upscale;
     case NR_FXP_COPY: case NR_FXP_RESOLVE: return true;
     default: return false;
     }
@@ -220,45 +237,136 @@ static bool wants(const nr_scene_settings *s, int p)
 
 static const char *const k_prog_name[NR_FXP_COUNT] = {
     "ao", "blur", "light", "ssr", "fog", "rays", "air", "taa", "mblur", "dof", "bright", "down", "up", "expo", "final", "lut",
-    "smaa1", "smaa2", "smaa3", "copy", "resolve", "probesky", "probeblur", "rtsun", "rtlight", "debug"
+    "smaa1", "smaa2", "smaa3", "copy", "resolve", "probesky", "probeblur", "rtsun", "rtlight", "debug",
+    "hud", "fill", "upc", "upz", "upm", "upo"
 };
+
+/* the options of the programs, F_... in scenefx.fx */
+enum { O_GI, O_SHADOW, O_RTSUN, O_HARD, O_PCSS, O_CONTACT, O_MAT, O_AO, O_BAKED, O_SSR, O_REFL, O_PROBE, O_RT, O_SHAFTS, O_NOISE, O_SKY, O_CLOUDS, O_FOG,
+       O_RAYS, O_GREY, O_RAIN, O_SNOW, O_SHAKE, O_HAZE, O_CHROMA, O_BLOOM, O_FLARE, O_DIRT, O_EXPO, O_GRAIN, O_COUNT };
+static const char *const k_option[NR_FX_FLAGS] = {
+    "F_GI", "F_SHADOW", "F_RTSUN", "F_HARD", "F_PCSS", "F_CONTACT", "F_MAT", "F_AO", "F_BAKED", "F_SSR", "F_REFL", "F_PROBE", "F_RT", "F_SHAFTS", "F_NOISE", "F_SKY", "F_CLOUDS", "F_FOG",
+    "F_RAYS", "F_GREY", "F_RAIN", "F_SNOW", "F_SHAKE", "F_HAZE", "F_CHROMA", "F_BLOOM", "F_FLARE", "F_DIRT", "F_EXPO", "F_GRAIN"
+};
+typedef char nr_fx_flags_check[O_COUNT == NR_FX_FLAGS ? 1 : -1];
+
+u32 nr_fx_flags(int prog, const nr_scene_settings *s)
+{
+    u32 f = 0;
+#define DEF(c, o) if (c) f |= 1u << (o)
+    if (prog == NR_FXP_AO) DEF(s->ao == NR_SC_AO_SSGI, O_GI);
+    if (prog == NR_FXP_LIGHT) {
+        DEF(has_shadows(s) && !s->rt_shadows, O_SHADOW); DEF(s->rt_shadows, O_RTSUN); DEF(s->shadows == NR_SC_SH_HARD, O_HARD); DEF(s->shadows == NR_SC_SH_PCSS, O_PCSS);
+        DEF(s->contact_shadows, O_CONTACT); DEF(s->materials, O_MAT); DEF(s->ao || s->rt_light, O_AO); DEF(s->ao == NR_SC_AO_SSGI || s->rt_light, O_GI);
+        DEF(s->baked_light, O_BAKED); DEF(has_mirror(s), O_SSR); DEF(s->probes || s->rt_reflections, O_REFL);
+    }
+    if (prog == NR_FXP_SSR) { DEF(s->probes, O_PROBE); DEF(s->rt_reflections, O_RT); }
+    if (prog == NR_FXP_FOG) { DEF(s->light_shafts && has_shadows(s), O_SHAFTS); DEF(s->light_shafts, O_NOISE); }
+    if (prog == NR_FXP_AIR) { DEF(s->sky[0], O_SKY); DEF(s->clouds > 0.0f, O_CLOUDS); DEF(has_fog(s), O_FOG); DEF(s->god_rays, O_RAYS); DEF(s->weather != NR_SC_WX_CLEAR && !s->sky[0], O_GREY); }
+    if (prog == NR_FXP_LIGHT || prog == NR_FXP_AIR) { DEF(s->weather == NR_SC_WX_RAIN, O_RAIN); DEF(s->weather == NR_SC_WX_SNOW, O_SNOW); }
+    if (prog == NR_FXP_FINAL) {
+        DEF(s->camera_shake > 0.0f, O_SHAKE); DEF(s->heat_haze > 0.0f, O_HAZE); DEF(s->chromatic > 0.0f, O_CHROMA); DEF(has_bloom(s), O_BLOOM);
+        DEF(s->lens_flare > 0.0f, O_FLARE); DEF(s->lens_dirt > 0.0f, O_DIRT); DEF(s->auto_exposure, O_EXPO); DEF(s->grain > 0.0f, O_GRAIN);
+    }
+#undef DEF
+    return f;
+}
+
+static int rt_steps(const nr_scene_settings *s) { return s->rt_quality == NR_SC_RT_LOW ? 160 : 420; }
+
+bool nr_fx_can_trace(int p) { return p == NR_FXP_RTSUN || p == NR_FXP_RTLIGHT || p == NR_FXP_SSR; }
+
+static const char *const k_body[NR_FXP_COUNT] = {
+    k_fx_ao, k_fx_blur, k_fx_light, k_fx_ssr, k_fx_fog, k_fx_rays, k_fx_air, k_fx_taa, k_fx_mblur, k_fx_dof, k_fx_bright, k_fx_down,
+    k_fx_up, k_fx_expo, k_fx_final, k_fx_lut, k_fx_smaa1, k_fx_smaa2, k_fx_smaa3, k_fx_copy, k_fx_resolve, k_fx_probesky, k_fx_probeblur, k_fx_rtsun, k_fx_rtlight, k_fx_debug,
+    k_fx_hud, k_fx_fill, k_fx_upc, k_fx_upz, k_fx_upm, k_fx_upo
+};
+
+/* A section of scenefx.fx for the programs with all options in one: "#ifdef
+ * F_X ... #else ... #endif" becomes "if (F_X) { ... } else { ... }" inside a
+ * function; around whole functions the lines go. Other directives stay. */
+static void add_ifs(text *t, const char *src)
+{
+    enum { DEEP = 16 };
+    char kind[DEEP], line[4096];
+    int depth = 0, n = 0;
+    while (*src) {
+        size_t l = strcspn(src, "\n");
+        const char *p;
+        if (l + 2 > sizeof(line)) { t->bad = true; return; }
+        memcpy(line, src, l);
+        line[l] = '\n'; line[l + 1] = 0;
+        src += l + (src[l] ? 1 : 0);
+        if (strncmp(line, "#if", 3) == 0) {
+            if (n == DEEP) { t->bad = true; return; }
+            kind[n] = strncmp(line, "#ifdef F_", 9) != 0 ? 'k' : depth ? 'i' : 'd';      /* keep, if, drop */
+            if (kind[n] == 'i') { line[l] = 0; add(t, "if ("); add(t, line + 7); add(t, ") {\n"); }
+            if (kind[n++] != 'k') continue;
+        } else if (strncmp(line, "#else", 5) == 0 || strncmp(line, "#elif", 5) == 0) {
+            if (!n) { t->bad = true; return; }
+            if (kind[n - 1] == 'i') { add(t, "} else {\n"); continue; }
+            if (kind[n - 1] == 'd') { t->bad = true; return; }
+        } else if (strncmp(line, "#endif", 6) == 0) {
+            if (!n) { t->bad = true; return; }
+            if (kind[--n] == 'i') { add(t, "}\n"); continue; }
+            if (kind[n] == 'd') continue;
+        } else if (line[0] != '#') {
+            for (p = line; *p; p++) depth += *p == '{' ? 1 : *p == '}' ? -1 : 0;
+        }
+        add(t, line);
+    }
+    if (n || depth) t->bad = true;
+}
+
+static char *vk_source(int prog, bool rays)
+{
+    static const char k_light[] = "#define REFL_CAR (F_REFL ? 0.06 : 0.05)\n#define REFL_GLASS (F_REFL ? 0.09 : 0.0)\n#define REFL_RIM (F_REFL ? 0.42 : 0.55)\n";
+    text t;
+    char s[100];
+    int i;
+    memset(&t, 0, sizeof(t));
+    add(&t, "#version 460\n");
+    if (rays) add(&t, "#extension GL_EXT_ray_query : require\n#define RQ 1\n");
+    add(&t, k_macros_glsl);
+    add(&t, k_pro_vk);
+    for (i = 0; i < NR_FX_FLAGS; i++) { snprintf(s, sizeof(s), "layout(constant_id = %d) const bool %s = false;\n", i, k_option[i]); add(&t, s); }
+    snprintf(s, sizeof(s), "layout(constant_id = %d) const int RT_STEPS = 420;\n", NR_FX_RT_STEPS_ID);
+    add(&t, s);
+    if (prog == NR_FXP_LIGHT) add(&t, k_light);
+    add_ifs(&t, k_fx_lib);
+    if (prog == NR_FXP_LIGHT || prog == NR_FXP_SSR || prog == NR_FXP_FOG || prog == NR_FXP_AIR || prog == NR_FXP_FINAL) add_ifs(&t, k_fx_noise);
+    if (prog == NR_FXP_SSR || prog == NR_FXP_AIR || prog == NR_FXP_PROBESKY) add_ifs(&t, k_fx_env);
+    if (prog == NR_FXP_SSR) add_ifs(&t, k_fx_probelib);
+    if (nr_fx_can_trace(prog)) add_ifs(&t, k_fx_rtlib);
+    if (prog == NR_FXP_LIGHT || prog == NR_FXP_FOG) add_ifs(&t, k_fx_shadowlib);
+    add_ifs(&t, k_body[prog]);
+    add(&t, k_end_glsl);
+    if (t.bad) { free(t.p); return NULL; }
+    return t.p;
+}
 
 char *nr_fx_source(int language, int prog, const nr_scene_settings *s)
 {
-    static const char *const body[NR_FXP_COUNT] = {
-        k_fx_ao, k_fx_blur, k_fx_light, k_fx_ssr, k_fx_fog, k_fx_rays, k_fx_air, k_fx_taa, k_fx_mblur, k_fx_dof, k_fx_bright, k_fx_down,
-        k_fx_up, k_fx_expo, k_fx_final, k_fx_lut, k_fx_smaa1, k_fx_smaa2, k_fx_smaa3, k_fx_copy, k_fx_resolve, k_fx_probesky, k_fx_probeblur, k_fx_rtsun, k_fx_rtlight, k_fx_debug
-    };
     text t;
-    memset(&t, 0, sizeof(t));
+    u32 f;
+    int i;
     if (prog < 0 || prog >= NR_FXP_COUNT) return NULL;
-    add(&t, language == NR_FXL_GLSL ? k_pro_glsl : language == NR_FXL_SM3 ? k_pro_sm3 : k_pro_sm4);
+    if (language == NR_FXL_VK || language == NR_FXL_VKRQ) return vk_source(prog, language == NR_FXL_VKRQ);
+    memset(&t, 0, sizeof(t));
+    if (language == NR_FXL_GLSL) { add(&t, "#version 330 core\n"); add(&t, k_macros_glsl); add(&t, k_pro_glsl); }
+    else add(&t, language == NR_FXL_SM3 ? k_pro_sm3 : k_pro_sm4);
     if (language == NR_FXL_SM6) add(&t, "#define DXR 1\n");
-#define DEF(c, d) if (c) add(&t, "#define " d " 1\n")
-    if (prog == NR_FXP_AO) DEF(s->ao == NR_SC_AO_SSGI, "F_GI");
-    if (prog == NR_FXP_LIGHT) {
-        DEF(has_shadows(s) && !s->rt_shadows, "F_SHADOW"); DEF(s->rt_shadows, "F_RTSUN"); DEF(s->shadows == NR_SC_SH_HARD, "F_HARD"); DEF(s->shadows == NR_SC_SH_PCSS, "F_PCSS");
-        DEF(s->contact_shadows, "F_CONTACT"); DEF(s->materials, "F_MAT"); DEF(s->ao || s->rt_light, "F_AO"); DEF(s->ao == NR_SC_AO_SSGI || s->rt_light, "F_GI");
-        DEF(s->baked_light, "F_BAKED"); DEF(has_mirror(s), "F_SSR");
-        add(&t, s->probes || s->rt_reflections ? "#define REFL_CAR 0.06\n#define REFL_GLASS 0.09\n#define REFL_RIM 0.42\n" : "#define REFL_CAR 0.05\n#define REFL_GLASS 0.0\n#define REFL_RIM 0.55\n");
-    }
-    if (prog == NR_FXP_SSR) { DEF(s->probes, "F_PROBE"); DEF(s->rt_reflections, "F_RT"); }
-    if (traces(s, prog) && language != NR_FXL_SM6) add(&t, s->rt_quality == NR_SC_RT_LOW ? "#define RT_STEPS 160\n" : "#define RT_STEPS 420\n");
-    if (prog == NR_FXP_FOG) { DEF(s->light_shafts && has_shadows(s), "F_SHAFTS"); DEF(s->light_shafts, "F_NOISE"); }
-    if (prog == NR_FXP_AIR) { DEF(s->sky[0], "F_SKY"); DEF(s->clouds > 0.0f, "F_CLOUDS"); DEF(has_fog(s), "F_FOG"); DEF(s->god_rays, "F_RAYS"); DEF(s->weather != NR_SC_WX_CLEAR && !s->sky[0], "F_GREY"); }
-    if (prog == NR_FXP_LIGHT || prog == NR_FXP_AIR) { DEF(s->weather == NR_SC_WX_RAIN, "F_RAIN"); DEF(s->weather == NR_SC_WX_SNOW, "F_SNOW"); }
-    if (prog == NR_FXP_FINAL) {
-        DEF(s->camera_shake > 0.0f, "F_SHAKE"); DEF(s->heat_haze > 0.0f, "F_HAZE"); DEF(s->chromatic > 0.0f, "F_CHROMA"); DEF(has_bloom(s), "F_BLOOM");
-        DEF(s->lens_flare > 0.0f, "F_FLARE"); DEF(s->lens_dirt > 0.0f, "F_DIRT"); DEF(s->auto_exposure, "F_EXPO"); DEF(s->grain > 0.0f, "F_GRAIN");
-    }
-#undef DEF
+    f = nr_fx_flags(prog, s);
+    for (i = 0; i < NR_FX_FLAGS; i++) if (f >> i & 1u) { add(&t, "#define "); add(&t, k_option[i]); add(&t, " 1\n"); }
+    if (prog == NR_FXP_LIGHT) add(&t, f >> O_REFL & 1u ? "#define REFL_CAR 0.06\n#define REFL_GLASS 0.09\n#define REFL_RIM 0.42\n" : "#define REFL_CAR 0.05\n#define REFL_GLASS 0.0\n#define REFL_RIM 0.55\n");
+    if (traces(s, prog) && language != NR_FXL_SM6) { char d[40]; snprintf(d, sizeof(d), "#define RT_STEPS %d\n", rt_steps(s)); add(&t, d); }
     add(&t, k_fx_lib);
     if (prog == NR_FXP_LIGHT || prog == NR_FXP_SSR || prog == NR_FXP_FOG || prog == NR_FXP_AIR || prog == NR_FXP_FINAL) add(&t, k_fx_noise);
     if (prog == NR_FXP_SSR || prog == NR_FXP_AIR || prog == NR_FXP_PROBESKY) add(&t, k_fx_env);
     if (prog == NR_FXP_SSR && s->probes) add(&t, k_fx_probelib);
     if (traces(s, prog)) add(&t, k_fx_rtlib);
     if (prog == NR_FXP_LIGHT || prog == NR_FXP_FOG) add(&t, k_fx_shadowlib);
-    add(&t, body[prog]);
+    add(&t, k_body[prog]);
     add(&t, language == NR_FXL_GLSL ? k_end_glsl : language == NR_FXL_SM3 ? k_end_sm3 : k_end_sm4);
     if (t.bad) { free(t.p); return NULL; }
     return t.p;
@@ -283,6 +391,9 @@ static void forget(nr_fx *fx)
     fx->expo_ok[0] = fx->expo_ok[1] = false;
     fx->last_w = fx->last_h = 0;
     fx->jx = fx->jy = 0.0f;
+    memset(fx->seq, 0, sizeof(fx->seq));
+    memset(fx->shown, 0, sizeof(fx->shown));
+    memset(fx->hud_s, 0, sizeof(fx->hud_s));
     fx->zenith[0] = 0.10f; fx->zenith[1] = 0.22f; fx->zenith[2] = 0.50f;
     fx->horizon[0] = 0.42f; fx->horizon[1] = 0.50f; fx->horizon[2] = 0.62f;
     fx->shake_v = fx->shake_hit = fx->last_speed = 0.0f;
@@ -324,7 +435,7 @@ void nr_fx_free(nr_fx *fx)
 bool nr_fx_sanitize(nr_gfx_settings *s, const char *renderer, char *why, size_t n)
 {
     if (!nr_scene_active(&s->scene) || nr_strcasecmp(renderer, "software") != 0) return false;
-    snprintf(why, n, "the software renderer does not run them (choose OpenGL or Direct3D)");
+    snprintf(why, n, "the software renderer does not run them (choose OpenGL, Vulkan or Direct3D)");
     nr_scene_preset(&s->scene, NR_SC_PRESET_OFF);
     s->scene.weather = NR_SC_WX_CLEAR;
     s->scene.clouds = 0.0f;
@@ -499,9 +610,12 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
         if (!fx->rt_told) NR_WARN("video", "ray tracing needs Direct3D 10 or later, or OpenGL: turned off");
         fx->rt_told = true;
         fx->s.scene.rt_reflections = fx->s.scene.rt_shadows = fx->s.scene.rt_light = false;
-        s = &fx->s;
     }
-    if (!nr_scene_active(&s->scene)) { fx->ready = false; return; }
+    fx->layer = fx->s.scene.hud_apart = nr_gfx_hud_apart(s);
+    fx->up = fx->s.scene.upscale = s->upscaler != GFX_UPSCALER_OFF && s->upscale_out > 0.0f && fx->o.upscale != NULL;
+    if (fx->up) fx->s.scene.taa = NR_SC_TAA_OFF;      /* the upscaler does its work */
+    s = &fx->s;
+    if (!nr_scene_active(&s->scene) && !fx->layer && !fx->up) { fx->ready = false; return; }
     if (fx->built_once && same_build(&fx->built, &s->scene) && (!has_rays(&s->scene) || fx->built.rt_dxr == s->scene.rt_dxr)) return;
     fx->built = s->scene;
     fx->built_once = true;
@@ -513,6 +627,15 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
         fx->prog[p] = false;
         if (!wants(&s->scene, p) && !(p == NR_FXP_DEBUG && fx->debug)) continue;
         err[0] = 0;
+        if (fx->o.program_vk) {
+            const u32 f = nr_fx_flags(p, &s->scene);
+            const bool card = fx->o.rays && s->scene.rt_dxr && traces(&s->scene, p);
+            ok = card && fx->o.program_vk(fx->o.ctx, p, true, f, rt_steps(&s->scene), err, sizeof(err));
+            if (card && !ok) NR_WARN("video", "scene effects: program '%s' without the ray tracing of the card: %s", k_prog_name[p], err);
+            if (ok) fx->dxr = true;
+            else { err[0] = 0; ok = fx->o.program_vk(fx->o.ctx, p, false, f, rt_steps(&s->scene), err, sizeof(err)); }
+            goto built;
+        }
         if (fx->o.program_dxr && s->scene.rt_dxr && traces(&s->scene, p)) {
             src = nr_fx_source(NR_FXL_SM6, p, &s->scene);
             ok = src && fx->o.program_dxr(fx->o.ctx, p, src, err, sizeof(err));
@@ -524,9 +647,12 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
         src = nr_fx_source(fx->o.language, p, &s->scene);
         ok = src && fx->o.program(fx->o.ctx, p, src, err, sizeof(err));
         free(src);
+    built:
         if (!ok) {
             NR_WARN("video", "scene effects: program '%s' not available: %s", k_prog_name[p], err[0] ? err : "out of memory");
             if (p == NR_FXP_LIGHT || p == NR_FXP_FINAL || p == NR_FXP_COPY || p == NR_FXP_RESOLVE) { fx->ready = false; break; }
+            if (p == NR_FXP_HUD || p == NR_FXP_FILL) fx->layer = false;
+            if (p >= NR_FXP_UPC && p <= NR_FXP_UPO) fx->up = false;
             continue;
         }
         fx->prog[p] = true;
@@ -536,7 +662,8 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
     if (fx->ready && !fx->noise_ok) fx->ready = false;
     fx->env_ok = fx->ready && s->scene.sky[0] && load_sky(fx, s->scene.sky);
     fx->lut_ok = fx->ready && s->scene.lut[0] && fx->prog[NR_FXP_LUT] && load_lut(fx, s->scene.lut);
-    if (fx->ready) NR_INFO("video", "scene effects ready: %d programs%s", n, !has_rays(&s->scene) ? "" : fx->dxr ? ", rays traced by the card (DXR)" : ", rays traced by shaders");
+    if (!nr_scene_active(&s->scene)) { if (fx->ready) NR_DBG("video", "HUD drawn apart from the picture: %d programs", n); }
+    else if (fx->ready) NR_INFO("video", "scene effects ready: %d programs%s", n, !has_rays(&s->scene) ? "" : fx->dxr ? ", rays traced by the card" : ", rays traced by shaders");
     else NR_WARN("video", "scene effects not used");
 }
 
@@ -1448,6 +1575,52 @@ static void proj(float *k, const nr_scene_view *v, const slot *sl, float jx, flo
          (float)sl->h / v->focal[1], ((float)sl->y - 0.5f + jy * -1.0f - v->centre[1]) / v->focal[1]);
 }
 
+/* DLSS or FSR 2/3/4: the picture in cur (linear, W x H) made as large as TW x
+ * TH, with the frames before. Returns the texture with the result, or cur when
+ * it does not work: the next pass enlarges it then. */
+static int upscale_view(nr_fx *fx, const nr_rlist *l, int vi, int si, int cur)
+{
+    const nr_scene_view *v = &l->view[vi];
+    const int W = fx->gw, H = fx->gh, pl = v->player & 1;
+    float (*k)[4] = fx->k;
+    float all[4] = { 0, 0, 1, 1 }, uv[4];
+    int in[4], x0, y0, x1, y1;
+    nr_fx_up u;
+    bool whole;
+    u64 gone;
+    memcpy(uv, k[3], sizeof(uv));
+    x0 = (int)floorf(uv[0] * (float)W + 0.01f); y0 = (int)floorf(uv[1] * (float)H + 0.01f);
+    x1 = (int)ceilf(uv[2] * (float)W - 0.01f); y1 = (int)ceilf(uv[3] * (float)H - 0.01f);
+    whole = x0 <= 0 && y0 <= 0 && x1 >= W && y1 >= H;
+    memset(&u, 0, sizeof(u));
+    u.view = pl;
+    u.in_w = x1 - x0; u.in_h = y1 - y0;
+    u.out_w = (int)((uv[2] - uv[0]) * (float)fx->tw + 0.5f); u.out_h = (int)((uv[3] - uv[1]) * (float)fx->th + 0.5f);
+    if (u.in_w < 32 || u.in_h < 32) return cur;
+    u.color = whole ? cur : NR_FXT_UPC0 + pl; u.depth = NR_FXT_UPZ0 + pl; u.motion = NR_FXT_UPM0 + pl; u.out = NR_FXT_UPO0 + pl;
+    if ((!whole && !tex(fx, u.color, u.in_w, u.in_h, NR_FXF_RGBA16F)) || !tex(fx, u.depth, u.in_w, u.in_h, NR_FXF_R32F) ||
+        !tex(fx, u.motion, u.in_w, u.in_h, NR_FXF_RGBA16F) || !tex(fx, u.out, u.out_w, u.out_h, NR_FXF_RGBA16F) ||
+        (!whole && !tex(fx, NR_FXT_HIST0, fx->tw, fx->th, NR_FXF_RGBA16F))) return cur;
+    in[0] = cur; in[1] = NR_FXT_GBUF0 + si; in[2] = NR_FXT_NOISE; in[3] = NR_FXT_PREV0 + si;
+    u.near_z = 0.1f;
+    set4(k[33], u.near_z, 0, 0, 0);
+    if (!whole) run(fx, NR_FXP_UPC, u.color, u.in_w, u.in_h, all, 1, in);
+    run(fx, NR_FXP_UPZ, u.depth, u.in_w, u.in_h, all, 2, in);
+    run(fx, NR_FXP_UPM, u.motion, u.in_w, u.in_h, all, 4, in);
+    u.jitter[0] = fx->jx * (float)fx->s.internal_scale; u.jitter[1] = fx->jy * (float)fx->s.internal_scale;
+    u.fov_y = 2.0f * atanf(k[2][2] * (uv[3] - uv[1]) * 0.5f);
+    gone = l->display.frame - fx->shown[pl];
+    u.ms = (float)(gone < 1 ? 1 : gone > 12 ? 12 : gone) * 16.683f;
+    u.reset = !fx->hist_ok[pl] || !fx->last_ok[pl] || gone > 12;
+    fx->shown[pl] = l->display.frame;
+    if (!fx->o.upscale(fx->o.ctx, &u)) { fx->up = false; return cur; }
+    fx->hist_ok[pl] = true;
+    if (whole) return u.out;
+    in[0] = u.out;
+    run(fx, NR_FXP_UPO, NR_FXT_HIST0, fx->tw, fx->th, uv, 1, in);
+    return NR_FXT_HIST0;
+}
+
 /* the chain of one player's view; the result goes to NR_FXT_OUT0 + si */
 static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int sy)
 {
@@ -1609,7 +1782,8 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
         cur = o;
     }
     /* ---- time */
-    if (fx->prog[NR_FXP_TAA]) {
+    if (fx->up) cur = upscale_view(fx, l, vi, si, cur);
+    else if (fx->prog[NR_FXP_TAA]) {
         int o = NR_FXT_HIST0 + (fx->hist[pl] ^ 1), in[4] = { cur, gbuf, NR_FXT_HIST0 + fx->hist[pl], prev };
         float up2 = (float)TW / (float)W;
         set4(k[33], fx->hist_ok[pl] && fx->last_ok[pl] ? 1.0f : 0.0f, up2, up2 > 1.5f ? 0.8f : 1.0f, up2 > 1.5f ? 1.1f : 2.6f);
@@ -1720,13 +1894,42 @@ static bool make_textures(nr_fx *fx, int si)
 
 /* ------------------------------------------------------------- frames */
 
+/* The layer of the HUD of one display buffer, fine enough for the size the
+ * picture is shown at. all: emptied; else only what the 3D of this frame
+ * covers (n times uv), for the HUD of the other player's half is there already. */
+static bool hud_layer(nr_fx *fx, int si, bool all, const float *uv, int n)
+{
+    static const float empty[4] = { 0, 0, 0, 1 };
+    const slot *sl = &fx->sl[si];
+    int s = fx->s.internal_scale < 1 ? 1 : fx->s.internal_scale, k, a, b, in[1] = { NR_FXT_NOISE };
+    a = sl->w > 0 ? (fx->out_w + sl->w - 1) / sl->w : 1;
+    b = sl->h > 0 ? (fx->out_h + sl->h - 1) / sl->h : 1;
+    if (b > a) a = b;
+    if (a > 8) a = 8;
+    if (a > s) s = a;
+    if (fx->hud_s[si] != s) all = true;
+    if (!tex(fx, NR_FXT_HUD0 + si, sl->w * s, sl->h * s, NR_FXF_RGBA16F)) return false;
+    fx->hud_s[si] = s;
+    if (all) { fx->o.clear(fx->o.ctx, NR_FXT_HUD0 + si, empty); return true; }
+    memcpy(fx->k[33], empty, sizeof(empty));
+    for (k = 0; k < n; k++) run(fx, NR_FXP_FILL, NR_FXT_HUD0 + si, sl->w * s, sl->h * s, uv + k * 4, 1, in);
+    return true;
+}
+
+/* the part of the display buffer that VRAM pixels x1..x2, y1..y2 are */
+static void part_of(const slot *sl, int x1, int y1, int x2, int y2, float uv[4])
+{
+    uv[0] = clampf((float)(x1 - sl->x) / (float)sl->w, 0, 1); uv[1] = clampf((float)(y1 - sl->y) / (float)sl->h, 0, 1);
+    uv[2] = clampf((float)(x2 + 1 - sl->x) / (float)sl->w, 0, 1); uv[3] = clampf((float)(y2 + 1 - sl->y) / (float)sl->h, 0, 1);
+}
+
 /* console primitives [from, to) that touch the display buffer, drawn over
- * its finished picture */
+ * its finished picture, or into the layer that goes over it */
 static void draw_over(nr_fx *fx, const nr_rlist *l, u32 from, u32 to, int si, nr_gpu_replay_state *st)
 {
     const slot *sl = &fx->sl[si];
     nr_gfx_settings s = fx->s;
-    int S = fx->tw / (sl->w > 0 ? sl->w : 1);
+    const int S = fx->layer ? fx->hud_s[si] : fx->tw / (sl->w > 0 ? sl->w : 1), out = (fx->layer ? NR_FXT_HUD0 : NR_FXT_OUT0) + si;
     u32 i;
     (void)st;
     s.dithering = false;      /* its pattern belongs to the console's pixels */
@@ -1749,7 +1952,7 @@ static void draw_over(nr_fx *fx, const nr_rlist *l, u32 from, u32 to, int si, nr
         for (pass = 0; pass < 2; pass++) {
             if (pass == 1 && !(c->flags & RF_SEMI)) break;
             if (pass == 0 && (c->flags & RF_SEMI) && !(c->flags & RF_TEXTURED)) continue;
-            fx->o.prims(fx->o.ctx, NR_FXD_PRIM, NR_FXT_OUT0 + si, t, n, pass, c->semi_mode, sc);
+            fx->o.prims(fx->o.ctx, fx->layer ? NR_FXD_LAYER : NR_FXD_PRIM, out, t, n, pass, c->semi_mode, sc);
         }
     }
 }
@@ -1779,6 +1982,15 @@ static void follow(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st)
     }
 }
 
+/* the layer of the HUD for the views of a frame */
+static bool view_layer(nr_fx *fx, const nr_rlist *l, int si, bool top)
+{
+    float uv[8];
+    int k;
+    for (k = 0; k < l->nview && k < 2; k++) part_of(&fx->sl[si], l->view[k].clip[0], l->view[k].clip[1], l->view[k].clip[2], l->view[k].clip[3], uv + k * 4);
+    return hud_layer(fx, si, top, uv, k);
+}
+
 static float halton(u32 i, u32 b)
 {
     float f = 1.0f, r = 0.0f;
@@ -1786,26 +1998,18 @@ static float halton(u32 i, u32 b)
     return r;
 }
 
-void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx, int sy, const nr_gpu_ops *ops)
+/* The display buffer a frame whose 3D begins at x0, y0 goes to: with two
+ * players each half of the picture comes in a frame of its own. *top: nothing
+ * of the picture there has to stay. */
+static int take_slot(nr_fx *fx, const nr_rlist *l, int x0, int y0, bool *whole)
 {
-    const nr_scene_settings *s = &fx->s.scene;
-    int S = fx->s.internal_scale < 1 ? 1 : fx->s.internal_scale, si, k, x0, y0, up;
+    int k, si;
     slot *sl;
-    bool ok = false, top;
-    u64 t0;
-    if (!l->nview || !nr_scene_needs_3d(s)) {
-        nr_gpu_replay(st, l, &fx->s, sx, sy, ops);
-        follow(fx, l, st);
-        return;
-    }
-    /* the display buffer the 3D goes to: with two players each half of the
-     * picture comes in a frame of its own */
+    bool top;
     if (!(fx->org[0].ok && fx->org[0].x == (int)l->display.disp_x && fx->org[0].y == (int)l->display.disp_y)) {
         fx->org[1] = fx->org[0];
         fx->org[0].x = (int)l->display.disp_x; fx->org[0].y = (int)l->display.disp_y; fx->org[0].ok = true;
     }
-    x0 = l->view[0].clip[0]; y0 = l->view[0].clip[1];
-    for (k = 1; k < l->nview; k++) { if (l->view[k].clip[0] < x0) x0 = l->view[k].clip[0]; if (l->view[k].clip[1] < y0) y0 = l->view[k].clip[1]; }
     top = true;
     for (k = 0; k < 2; k++) {
         int dw = l->display.width > 0 ? l->display.width : 320, dh = l->display.height > 0 ? l->display.height : 240;
@@ -1822,8 +2026,51 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     if (sl->x + sl->w > 1024) sl->w = 1024 - sl->x;
     if (sl->y + sl->h > 512) sl->h = 512 - sl->y;
     sl->used = ++fx->count;
-    top = top || !sl->valid;      /* false: the other half of the picture is already there */
+    *whole = top || !sl->valid;      /* false: the other half of the picture is already there */
     sl->valid = false;
+    return si;
+}
+
+/* A race without scene effects whose HUD has to stay apart: the picture of
+ * the 3D is taken before the HUD is drawn over it. */
+static void split_frame(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx, int sy, const nr_gpu_ops *ops)
+{
+    const int S = fx->s.internal_scale < 1 ? 1 : fx->s.internal_scale;
+    bool top;
+    int si = take_slot(fx, l, l->area[0], l->area[1], &top), in[1];
+    slot *sl = &fx->sl[si];
+    float uv[4], all[4] = { 0, 0, 1, 1 };
+    fx->gw = fx->tw = sl->w * S; fx->gh = fx->th = sl->h * S;
+    nr_gpu_replay_part(st, l, 0, l->hud_from, &fx->s, sx, sy, ops);
+    part_of(sl, l->area[0], l->area[1], l->area[2], l->area[3], uv);
+    in[0] = NR_FXT_COLOR0 + si;
+    if (tex(fx, in[0], fx->gw, fx->gh, NR_FXF_RGBA8) && tex(fx, NR_FXT_OUT0 + si, fx->gw, fx->gh, NR_FXF_RGBA8) && hud_layer(fx, si, top, uv, 1)) {
+        fx->o.grab(fx->o.ctx, in[0], sl->x, sl->y, sl->w, sl->h);
+        run(fx, NR_FXP_COPY, NR_FXT_OUT0 + si, fx->gw, fx->gh, top ? all : uv, 1, in);
+        sl->valid = true;
+        draw_over(fx, l, l->hud_from, l->n, si, st);
+    }
+    fx->o.resume(fx->o.ctx);
+    nr_gpu_replay_part(st, l, l->hud_from, l->n, &fx->s, sx, sy, ops);
+}
+
+void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx, int sy, const nr_gpu_ops *ops)
+{
+    const nr_scene_settings *s = &fx->s.scene;
+    int S = fx->s.internal_scale < 1 ? 1 : fx->s.internal_scale, si, k, x0, y0, up;
+    slot *sl;
+    bool ok = false, top;
+    u64 t0;
+    if (!l->nview || !needs_3d(s)) {
+        if (fx->layer && l->split) { split_frame(fx, l, st, sx, sy, ops); return; }
+        nr_gpu_replay(st, l, &fx->s, sx, sy, ops);
+        follow(fx, l, st);
+        return;
+    }
+    x0 = l->view[0].clip[0]; y0 = l->view[0].clip[1];
+    for (k = 1; k < l->nview; k++) { if (l->view[k].clip[0] < x0) x0 = l->view[k].clip[0]; if (l->view[k].clip[1] < y0) y0 = l->view[k].clip[1]; }
+    si = take_slot(fx, l, x0, y0, &top);
+    sl = &fx->sl[si];
     fx->frame++;
     fx->t += 1.0 / 30.0;
     if (l->view[0].player_obj >= 0) {
@@ -1836,10 +2083,15 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     fx->gw = sl->w * S; fx->gh = sl->h * S;
     up = s->taa == NR_SC_TAA_TSR && fx->gw <= 2048 ? 2 : 1;
     fx->tw = fx->gw * up; fx->th = fx->gh * up;
+    if (fx->up) { fx->tw = (int)((float)sl->w * fx->s.upscale_out + 0.5f); fx->th = (int)((float)sl->h * fx->s.upscale_out + 0.5f); }
     if (fx->tw != fx->last_w || fx->th != fx->last_h) { fx->hist_ok[0] = fx->hist_ok[1] = false; fx->last_w = fx->tw; fx->last_h = fx->th; }
     fx->jx = fx->jy = 0.0f;
-    if (fx->prog[NR_FXP_TAA]) {
-        u32 n = fx->frame % (up > 1 ? 16u : 8u) + 1u;
+    if (fx->prog[NR_FXP_TAA] || fx->up) {
+        /* each player goes through the whole series: with one list per half
+         * of the screen they would get every other shift each */
+        const float r = fx->up ? fx->s.upscale_out / (float)S : (float)up;
+        const u32 len = fx->up ? (u32)(8.0f * r * r + 0.99f) : up > 1 ? 16u : 8u;
+        u32 n = ++fx->seq[l->view[0].player & 1] % len + 1u;
         fx->jx = (halton(n, 2) - 0.5f) / (float)S;
         fx->jy = (halton(n, 3) - 0.5f) / (float)S;
     }
@@ -1847,7 +2099,7 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     nr_gpu_replay_part(st, l, 0, l->scene_end, &fx->s, sx, sy, ops);
     st->jx = st->jy = 0.0f;
     t0 = nr_time_ns();
-    if (make_textures(fx, si)) {
+    if (make_textures(fx, si) && (!fx->layer || view_layer(fx, l, si, top))) {
         fx->o.grab(fx->o.ctx, NR_FXT_COLOR0 + si, sl->x, sl->y, sl->w, sl->h);
         if (l->depth) draw_geometry(fx, l, si, sx / S > 0 ? sx / S : 1, sy / S > 0 ? sy / S : 1);
         draw_scene_buffer(fx, l, si);
@@ -1871,6 +2123,32 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     fx->drawn++;
     fx->o.resume(fx->o.ctx);
     nr_gpu_replay_part(st, l, l->scene_end, l->n, &fx->s, sx, sy, ops);
+}
+
+static int slot_of(const nr_fx *fx, const nr_rdisplay *d)
+{
+    int k;
+    if (!nr_fx_active(fx) || !d || !d->enabled || d->rgb24) return -1;
+    for (k = 0; k < 2; k++) if (fx->sl[k].valid && (int)d->disp_x == fx->sl[k].x && (int)d->disp_y == fx->sl[k].y) return k;
+    return -1;
+}
+
+bool nr_fx_hud(nr_fx *fx, const nr_rdisplay *d, int w, int h)
+{
+    int k = slot_of(fx, d);
+    if (k < 0 || !fx->layer) return false;
+    fx->out_w = w; fx->out_h = h;      /* the next layers are as fine as this */
+    return w > 0 && h > 0 && fx->hud_s[k] > 0;
+}
+
+int nr_fx_mix(nr_fx *fx, const nr_rdisplay *d, int w, int h)
+{
+    int k = slot_of(fx, d), in[2] = { NR_FXT_SCALED, 0 };
+    float all[4] = { 0, 0, 1, 1 };
+    if (k < 0 || !tex(fx, NR_FXT_MIX, w, h, NR_FXF_RGBA8)) return -1;
+    in[1] = NR_FXT_HUD0 + k;
+    run(fx, NR_FXP_HUD, NR_FXT_MIX, w, h, all, 2, in);
+    return NR_FXT_MIX;
 }
 
 int nr_fx_picture(nr_fx *fx, const nr_rdisplay *d, int *w, int *h)

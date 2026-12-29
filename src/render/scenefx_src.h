@@ -96,6 +96,16 @@ static const char k_fx_rtlib[] =
 "rt_t = q.CommittedRayT(); rt_i = int(q.CommittedInstanceID() + q.CommittedPrimitiveIndex()); rt_b = q.CommittedTriangleBarycentrics(); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }\n"
 "void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {\n"
 "rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }\n"
+"#elif defined(RQ)\n"
+"layout(set = 2, binding = 0) uniform accelerationStructureEXT AS;\n"
+"void ask(float3 o, float3 d, float tmin, uint mask, bool any) {\n"
+"rayQueryEXT q; rayQueryInitializeEXT(q, AS, any ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT, mask, o, tmin, d, rt_t);\n"
+"while (rayQueryProceedEXT(q)) { if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {\n"
+"int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionPrimitiveIndexEXT(q, false); if (picture(i, uv_of(i, rayQueryGetIntersectionBarycentricsEXT(q, false))).a > 0.5) rayQueryConfirmIntersectionEXT(q); } }\n"
+"if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT) { int k = rayQueryGetIntersectionInstanceIdEXT(q, true);\n"
+"rt_t = rayQueryGetIntersectionTEXT(q, true); rt_i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true); rt_b = rayQueryGetIntersectionBarycentricsEXT(q, true); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }\n"
+"void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {\n"
+"rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }\n"
 "#else\n"
 "void walk(float3 o, float3 d, float tmin, int root, int end, float light) {\n"
 "float3 inv = 1.0 / float3(abs(d.x) < 0.0000001 ? 0.0000001 : d.x, abs(d.y) < 0.0000001 ? 0.0000001 : d.y, abs(d.z) < 0.0000001 ? 0.0000001 : d.z); int i = root;\n"
@@ -285,9 +295,9 @@ static const char k_fx_light[] =
 "if (near_k > 0.0) col *= 1.0 + (tri(w, wn, 12.0) + tri(w, wn, 45.0) - 1.0) * 0.30 * near_k * near_k;\n"
 "}\n"
 "#endif\n"
-"float3 amb = V3(1.0);\n"
+"float3 amb = V3(1.0); float4 a = V4(0.0);\n"
 "#ifdef F_AO\n"
-"float4 a = TEX(T2, uv); amb *= lerp(1.0, a.a, PA.x);\n"
+"a = TEX(T2, uv); amb *= lerp(1.0, a.a, PA.x);\n"
 "#endif\n"
 "#ifdef F_BAKED\n"
 "float bk = PNT(T4, uv, GSIZE).a; if (bk > 0.0) amb *= lerp(1.0, saturate(0.25 + (bk - 0.02) * 1.15), 0.75);\n"
@@ -362,10 +372,9 @@ static const char k_fx_ssr[] =
 "float2 uh = vuv(p + r * b), ed = min(uh - RECT.xy, RECT.zw - uh) / (RECT.zw - RECT.xy);\n"
 "ok = saturate(min(ed.x, ed.y) * 12.0) * saturate(1.5 - far_ / 24.0); hit = PNT(T0, uh, OUTS).rgb; }\n"
 "float3 wr = wdir(r); float vis = saturate(dot(r, UPV.xyz) * 1.5 + 0.55);\n"
-"#ifdef F_PROBE\n"
-"float3 sky = K[37].w > 0.5 ? surroundings(wdir(p), wr, c > 2.5 ? 0.0 : 1.0) : env(wr, c > 2.5 ? 0.0 : 1.0) * vis; vis = 1.0;\n"
-"#else\n"
 "float3 sky = env(wr, c > 2.5 ? 0.0 : 1.0);\n"
+"#ifdef F_PROBE\n"
+"sky = K[37].w > 0.5 ? surroundings(wdir(p), wr, c > 2.5 ? 0.0 : 1.0) : sky * vis; vis = 1.0;\n"
 "#endif\n"
 "#ifdef F_RT\n"
 "if (ok < 0.98) { trace(wdir(p + n * 0.02) + K[39].xyz, wr, c > 2.5 ? 0.05 : X0.y, X0.z, c > 2.5 ? 0.25 : 0.03, false);\n"
@@ -629,6 +638,29 @@ static const char k_fx_resolve[] =
 
 static const char k_fx_copy[] =
 "float4 fx_main(float2 px) { return float4(PNT(T0, px * OUTS.zw, OUTS).rgb, 1.0); }\n";
+
+static const char k_fx_hud[] =
+"float4 fx_main(float2 px) { float2 uv = px * OUTS.zw; float4 h = TEX(T1, uv); return float4(saturate(PNT(T0, uv, OUTS).rgb * h.a + h.rgb), 1.0); }\n";
+
+static const char k_fx_fill[] =
+"float4 fx_main(float2 px) { return X0; }\n";
+
+static const char k_fx_upc[] =
+"float2 part(float2 px) { return lerp(RECT.xy, RECT.zw, px * OUTS.zw); }\n"
+"float4 fx_main(float2 px) { return float4(max(PNT(T0, part(px), GSIZE).rgb, V3(0.0)), 1.0); }\n";
+
+static const char k_fx_upz[] =
+"float4 fx_main(float2 px) { float4 g = PNT(T1, lerp(RECT.xy, RECT.zw, px * OUTS.zw), GSIZE); float c = cls(g); return V4(g.x > 0.0 && c > 0.5 && c < 3.5 ? saturate(X0.x / g.x) : 0.0); }\n";
+
+static const char k_fx_upm[] =
+"float4 fx_main(float2 px) {\n"
+"float2 uv = lerp(RECT.xy, RECT.zw, px * OUTS.zw), m = V2(0.0); float c = cls(PNT(T1, uv, GSIZE)); float4 pv = PNT(T3, uv, GSIZE);\n"
+"if (c > 0.5 && c < 4.5 && pv.z > 0.0) m = (float2((pv.x / pv.z - K[36].y) / K[36].x, (pv.y / pv.z - K[36].w) / K[36].z) - uv + TIME.zw) * GSIZE.xy;\n"
+"return float4(m, 0.0, 1.0);\n"
+"}\n";
+
+static const char k_fx_upo[] =
+"float4 fx_main(float2 px) { return float4(TEX(T0, (px * OUTS.zw - RECT.xy) / (RECT.zw - RECT.xy)).rgb, 1.0); }\n";
 
 static const char k_fx_debug[] =
 "float4 fx_main(float2 px) { float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float m = X0.x; float3 c = V3(0.0);\n"

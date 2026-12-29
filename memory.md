@@ -22,7 +22,7 @@ Windows and Linux from the **user's own disc image**.
   SPU, MDEC, DMA, timers, CD-ROM with CD-DA/XA, SIO) and a high-level
   reimplementation of the PlayStation kernel (no BIOS).
 - On top of it: native reimplementations of game routines (verified against
-  the original), enhanced renderers (OpenGL, Direct3D 9/10/11/12, software
+  the original), enhanced renderers (OpenGL, Vulkan, Direct3D 9/10/11/12, software
   high-resolution, PGXP, post-processing), an SDL2/SDL3 frontend, a launcher
   with localisation, translation/file mods, generic USB controller support,
   crash/error reports, and Debian packaging.
@@ -177,9 +177,14 @@ seems to need one, stop and ask the user.
   both). The parallel-build race is the remaining explanation. Sixth
   (2026-12-23, both trees, 4–5 programs each): same; the second build
   links and CTest passes.
-- **Prepared, not active features:** DLSS and FSR 2/3/4 have settings, GPU detection (`src/render/gpucaps.c`) and
-  launcher rows, but no renderer runs them; their SDKs stay outside the
-  repository (`NR_DLSS`, `NR_FFX`).
+- **DLSS and FSR 2/3/4 (working since 2026-12-28, `claude-features-v4`):**
+  Direct3D 12 and Vulkan (`src/platform/upscalers.c`, rules in
+  `src/render/upscale.c`). The SDKs stay outside the repository (`NR_DLSS`,
+  `NR_FFX`) and the player supplies `nvngx_dlss.dll`,
+  `amd_fidelityfx_upscaler_dx12.dll` and `amd_fidelityfx_upscaler_vk.dll`;
+  never commit or package them. Tested on an RTX 3060: DLSS, FSR 2 and FSR 3. Never tested: FSR 4, other cards. Frame
+  generation is not implemented. Say so; do not write that all of it was
+  tested.
 - **AMD FSR 1.0 and CAS (working since 2026-12-22, `claude-features`):** the
   AMD reference code (FidelityFX-FSR, FidelityFX-CAS repositories, MIT) is
   never committed; builds with `-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>` and
@@ -187,9 +192,8 @@ seems to need one, stop and ask the user.
   `<build>/generated/nr_ffx_src.c` (never commit). Without them the options
   are logged and ignored. Passes: `src/render/ffx.h`; glue in the renderers'
   shader headers; `scripts/gen_d3d10.py` regenerates `vb_d3d10.c` after any
-  change to `vb_d3d11.c`. The temporal upscalers
-  still need depth and motion vectors, a decision that is the user's (see
-  `docs/GRAPHICS.md`).
+  change to `vb_d3d11.c`. With them or an upscaler
+  the HUD is drawn apart (`docs/GRAPHICS.md`, "The HUD apart from the 3D").
 - **CHD, asset packs, cheats, RAM map (2026-12-22, `claude-features`):**
   CHD v5 is read by our own decoders (`src/disc/chd*.c`,
   `src/common/inflate.c`); never add a library for it. Test CHDs made from
@@ -300,3 +304,10 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-28 — Claude (claude-features-v3) — DXR on Direct3D 12 (`rt_dxr`); after a change to scenefx.fx run scripts/gen_scenefx.py, build, then scripts/gen_dxr.py. Load limit of 25% for builds and tests added to the working facts.
 - 2026-12-28 — Claude (claude-features-v3) — full test run after DXR (3,139 ok with the disc, renderers compared in 15 scenes); measured times and loads recorded, every document refreshed.
 - 2026-12-28 — Claude (claude-features-v3) — merged into main at the user's request; Claude's next branch is claude-features-v4.
+- 2026-12-28 — Claude (claude-features-v4) — 3D sound with two listeners in split screen: the pan byte of the game's voice records (`+0x06`) says which player a voice is for (docs/RAM_MAP.md).
+- 2026-12-28 — Claude (claude-features-v4) — limits of the processor and the graphics card for players (docs/GRAPHICS.md, "Limit of the graphics card"); explanations of every option in the launcher: a new option needs its `S_H_*` and, per choice, `S_C_*` text in English and Portuguese, checked with `NRLAUNCHER_TEST_AUDIT=1`.
+- 2026-12-28 — Claude (claude-features-v4) — jumping logo on the selection screens fixed from the user's recording (docs/STATUS.md, item 000): menus with a model are 4:3, and the PGXP CPU tracking no longer takes counters and 2D corners for vertices.
+- 2026-12-28 — Claude (claude-features-v4) — DLSS and FSR 2/3/4 on Direct3D 12 with the player's library, the HUD drawn apart from the 3D on the five GPU renderers (docs/GRAPHICS.md), closeness cases for `nr_render_check` (tests/upscale_cases.txt).
+- 2026-12-28 — Claude (claude-features-v4) — the cars and their collisions: read, documented (docs/NATIVE.md, "The cars"), run through the instruction-level models (`MODEL_ONLY`), and `engine.physics_parts` for shorter parts. Not written again in C: that code is the game's tuning, and a line-by-line copy is ruled out by docs/LEGAL.md.
+- 2026-12-28 — Claude (claude-features-v4) — Vulkan renderer (`src/platform/vulkan/`, docs/GRAPHICS.md, "Vulkan"). After a change to `gl_shaders.h` or `scenefx.fx`: gen_scenefx.py, build, gen_spirv.py, gen_dxr.py; an `#ifdef F_...` in scenefx.fx must also be right as an `if` block. Linux only prepared (`scripts/test_linux.sh`, `scripts/test_linux_docker.sh`): the user runs a test phase for it later.
+- 2026-12-28 — Claude (claude-features-v4) — merged into main at the user's request; Claude's next branch is claude-features-v5.

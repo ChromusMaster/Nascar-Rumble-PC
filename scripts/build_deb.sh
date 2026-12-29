@@ -6,7 +6,7 @@ DIST=${DIST_DIR:-$ROOT/dist}
 
 for tool in cmake cpack dpkg-deb; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "error: '$tool' was not found. Run: sudo apt install build-essential cmake libsdl3-dev dpkg-dev file" >&2
+        echo "error: '$tool' was not found. Run: sudo apt install build-essential cmake libsdl3-dev libvulkan-dev dpkg-dev file" >&2
         exit 1
     fi
 done

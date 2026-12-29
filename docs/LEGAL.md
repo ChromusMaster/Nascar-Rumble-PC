@@ -34,13 +34,15 @@ contain no game content; captures of the running game are never committed.
 - the Steam Audio SDK and `phonon.dll` (Apache-2.0, optional: a build that
   uses it takes the headers from a folder outside the repository and loads
   the library at run time);
-- the AMD FidelityFX FSR 1.0 and CAS code and the FidelityFX SDK (FSR 2/3/4; a build
-  that uses them takes them from a folder outside the repository; FSR 1.0 and
-  CAS are embedded in the executables of such a build, which then carries
-  AMD's MIT notice, see `THIRD_PARTY_NOTICES.md`);
-- the NVIDIA DLSS SDK or its DLL (proprietary; a build that uses it takes it
-  from a folder outside the repository and ships the DLL under NVIDIA's
-  licence).
+- the AMD FidelityFX FSR 1.0 and CAS code (a build that uses it takes it from
+  a folder outside the repository and embeds it, and then carries AMD's MIT
+  notice, see `THIRD_PARTY_NOTICES.md`);
+- the AMD FSR SDK (FSR 2/3/4) and the NVIDIA DLSS SDK, and their libraries
+  `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_upscaler_vk.dll` and
+  `nvngx_dlss.dll`: a build that uses
+  them reads the declarations from a folder outside the repository and loads
+  the library that the player got from its maker, under the maker's licence.
+  The packages of NR Engine do not hold them.
 
 This applies to the source archive, the Windows zip and the Debian package
 alike. The user supplies their **own legal copy** of the game by selecting the

@@ -25,21 +25,19 @@ option(NR_TEST_HOOKS "Build the test hooks driven by environment variables" OFF)
 if(NR_TEST_HOOKS)
   add_compile_definitions(NR_TEST_HOOKS=1)
 endif()
-# NVIDIA DLSS (preparation): the SDK is never part of the repository. With
-# -DNR_DLSS=ON -DNR_DLSS_SDK_DIR=<extracted DLSS SDK> the build checks the SDK
-# and records that it is present; the renderer integration is not written yet,
-# so DLSS stays unavailable at run time either way.
-option(NR_DLSS "Look for the NVIDIA DLSS SDK (outside the repository)" OFF)
+# NVIDIA DLSS (Direct3D 12 renderer, src/platform/upscalers.c). The SDK is
+# never part of the repository: -DNR_DLSS=ON -DNR_DLSS_SDK_DIR=<extracted SDK>
+# compiles against its headers. Nothing of it goes into the programs; at run
+# time the user's nvngx_dlss.dll is loaded from the program's folder.
+option(NR_DLSS "Build DLSS for the Direct3D 12 renderer (NVIDIA DLSS SDK outside the repository)" OFF)
 set(NR_DLSS_SDK_DIR "" CACHE PATH "Folder of the extracted NVIDIA DLSS SDK (contains include/nvsdk_ngx.h)")
 if(NR_DLSS)
-  if(NOT WIN32)
-    message(FATAL_ERROR "NR_DLSS: DLSS needs Direct3D 11/12 (Windows); this engine has no Vulkan renderer")
-  endif()
   if(NOT EXISTS "${NR_DLSS_SDK_DIR}/include/nvsdk_ngx.h")
     message(FATAL_ERROR "NR_DLSS: set NR_DLSS_SDK_DIR to the extracted NVIDIA DLSS SDK (include/nvsdk_ngx.h not found in '${NR_DLSS_SDK_DIR}')")
   endif()
   add_compile_definitions(NR_DLSS_SDK=1)
-  message(STATUS "NVIDIA DLSS SDK: ${NR_DLSS_SDK_DIR} (renderer integration not implemented yet)")
+  list(APPEND NR_UPSCALE_INCLUDE "${NR_DLSS_SDK_DIR}/include")
+  message(STATUS "NVIDIA DLSS SDK: ${NR_DLSS_SDK_DIR} (nvngx_dlss.dll loaded at run time)")
 endif()
 
 # AMD FidelityFX CAS and FSR 1.0: the AMD reference code (MIT) stays outside
@@ -67,21 +65,22 @@ if(NR_CAS)
   message(STATUS "AMD CAS code: ${NR_CAS_SDK_DIR} (embedded)")
 endif()
 
-# AMD FidelityFX SDK for FSR 2/3/4 (preparation, outside the repository, like
-# DLSS): checks the SDK and records that it is present. FSR 2/3/4 need
-# Direct3D 12 (Windows); the renderer integration is not written yet.
-option(NR_FFX "Look for the AMD FidelityFX SDK (FSR 2/3/4, outside the repository)" OFF)
-set(NR_FFX_SDK_DIR "" CACHE PATH "Folder of the extracted AMD FidelityFX SDK")
+# AMD FSR 2/3/4 (Direct3D 12 renderer), the same way: the headers of the AMD FSR
+# SDK 2.x (the former FidelityFX SDK) at build time, and the user's
+# amd_fidelityfx_upscaler_dx12.dll at run time.
+option(NR_FFX "Build FSR 2/3/4 for the Direct3D 12 renderer (AMD FSR SDK 2.x outside the repository)" OFF)
+set(NR_FFX_SDK_DIR "" CACHE PATH "Folder of the AMD FSR SDK 2.x (contains Kits/FidelityFX)")
 if(NR_FFX)
   if(NOT WIN32)
-    message(FATAL_ERROR "NR_FFX: FSR 2/3/4 need Direct3D 12 (Windows); this engine has no Vulkan renderer")
+    message(FATAL_ERROR "NR_FFX: AMD makes the library of FSR 2/3/4 for Windows only")
   endif()
-  if(NOT EXISTS "${NR_FFX_SDK_DIR}/sdk/include/FidelityFX/host/ffx_fsr3.h" AND NOT EXISTS "${NR_FFX_SDK_DIR}/ffx-api/include/ffx_api/ffx_upscale.h"
-     AND NOT EXISTS "${NR_FFX_SDK_DIR}/Kits/FidelityFX/api/include/ffx_api.h")
-    message(FATAL_ERROR "NR_FFX: set NR_FFX_SDK_DIR to the extracted AMD FidelityFX SDK (FSR 3 / FSR API headers not found in '${NR_FFX_SDK_DIR}')")
+  if(NOT EXISTS "${NR_FFX_SDK_DIR}/Kits/FidelityFX/upscalers/include/ffx_upscale.h")
+    message(FATAL_ERROR "NR_FFX: set NR_FFX_SDK_DIR to the AMD FSR SDK 2.x (Kits/FidelityFX/upscalers/include/ffx_upscale.h not found in '${NR_FFX_SDK_DIR}')")
   endif()
   add_compile_definitions(NR_FFX_SDK=1)
-  message(STATUS "AMD FidelityFX SDK: ${NR_FFX_SDK_DIR} (renderer integration not implemented yet)")
+  list(APPEND NR_UPSCALE_INCLUDE "${NR_FFX_SDK_DIR}/Kits/FidelityFX/api/include" "${NR_FFX_SDK_DIR}/Kits/FidelityFX/api/include/dx12" "${NR_FFX_SDK_DIR}/Kits/FidelityFX/api/include/vk"
+       "${NR_FFX_SDK_DIR}/Kits/FidelityFX/upscalers/include")
+  message(STATUS "AMD FSR SDK: ${NR_FFX_SDK_DIR} (amd_fidelityfx_upscaler_dx12.dll loaded at run time)")
 endif()
 
 # AMD FSR 1.0: see NR_CAS above (same rules, FidelityFX-FSR repository).
@@ -99,6 +98,41 @@ if(NR_FSR)
   endif()
   add_compile_definitions(NR_FSR_SDK=1)
   message(STATUS "AMD FSR 1.0 code: ${NR_FSR_SDK_DIR} (embedded)")
+endif()
+
+# Vulkan renderer (Windows and Linux). Only Khronos' headers are needed to build
+# it (the packages vulkan-headers or libvulkan-dev, the Vulkan SDK, or any
+# folder with vulkan/vulkan_core.h given in NR_VULKAN_INCLUDE_DIR): its library
+# is part of the driver of the graphics card and loaded at run time.
+set(NR_VULKAN "AUTO" CACHE STRING "Vulkan renderer: AUTO (when Khronos' headers are found), ON or OFF")
+set(NR_VULKAN_INCLUDE_DIR "" CACHE PATH "Folder that contains vulkan/vulkan_core.h (empty: look for it)")
+set(NR_VULKAN_INCLUDE "")
+if(NOT NR_VULKAN STREQUAL "OFF")
+  if(NR_VULKAN_INCLUDE_DIR)
+    if(EXISTS "${NR_VULKAN_INCLUDE_DIR}/vulkan/vulkan_core.h")
+      set(NR_VULKAN_INCLUDE "${NR_VULKAN_INCLUDE_DIR}")
+    endif()
+  else()
+    find_path(NR_VULKAN_FOUND_DIR vulkan/vulkan_core.h HINTS "$ENV{VULKAN_SDK}/include" "$ENV{VULKAN_SDK}/Include")
+    if(NR_VULKAN_FOUND_DIR)
+      set(NR_VULKAN_INCLUDE "${NR_VULKAN_FOUND_DIR}")
+    endif()
+  endif()
+  if(NR_VULKAN_INCLUDE)
+    file(STRINGS "${NR_VULKAN_INCLUDE}/vulkan/vulkan_core.h" _nr_vk REGEX "define VK_HEADER_VERSION [0-9]+")
+    string(REGEX REPLACE ".* ([0-9]+)$" "\\1" _nr_vk "${_nr_vk}")
+    if(_nr_vk LESS 162)
+      message(WARNING "The Vulkan headers in ${NR_VULKAN_INCLUDE} are too old (version ${_nr_vk}, 162 needed): no Vulkan renderer")
+      set(NR_VULKAN_INCLUDE "")
+    endif()
+  endif()
+  if(NR_VULKAN_INCLUDE)
+    message(STATUS "Vulkan renderer: headers ${NR_VULKAN_INCLUDE} (version ${_nr_vk})")
+  elseif(NR_VULKAN STREQUAL "ON")
+    message(FATAL_ERROR "NR_VULKAN: vulkan/vulkan_core.h not found (packages vulkan-headers, libvulkan-dev; or NR_VULKAN_INCLUDE_DIR)")
+  else()
+    message(STATUS "Vulkan renderer: not built (vulkan/vulkan_core.h not found)")
+  endif()
 endif()
 
 # Valve Steam Audio (Apache-2.0) as an optional backend of the spatial audio:
@@ -160,8 +194,8 @@ set(NR_CORE_SOURCES
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/eares.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/native/native.c src/native/pace.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
-  src/render/rlist.c src/render/gfx.c src/render/scene_settings.c src/render/scenefx.c src/render/tess.c src/render/wear.c src/render/rtgeo.c src/render/scene_files.c src/render/dynres.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/fxaa.c src/render/gpu_replay.c
+  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/platform/vulkan/vk_glsl.c src/native/native.c src/native/pace.c src/native/parts.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
+  src/render/rlist.c src/render/gfx.c src/render/scene_settings.c src/render/scenefx.c src/render/tess.c src/render/wear.c src/render/rtgeo.c src/render/scene_files.c src/render/dynres.c src/render/gpulimit.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/fxaa.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c src/mods/assets.c src/mods/models.c
   src/audio/rtscene.c src/audio/spatial.c src/audio/steamaudio.c src/audio/ambience.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
@@ -335,11 +369,40 @@ if(NR_BUILD_SDL)
   set(NR_INPUT_SOURCES src/input/input.c src/input/hidraw.c)
   set(NR_FRONTEND_SOURCES src/platform/sdl2/main_sdl.c src/ui/font8x8.c src/ui/canvas.c src/ui/ui.c src/platform/sysinfo.c ${NR_INPUT_SOURCES})
   # the renderers: a library, compiled once for the engine and for the check of the renderers
-  set(NR_VIDEO_SOURCES src/platform/present.c src/platform/video.c src/platform/sdl2/vb_software.c src/platform/sdl2/vb_opengl.c)
+  set(NR_VIDEO_SOURCES src/platform/present.c src/platform/gpuload.c src/platform/video.c src/platform/sdl2/vb_software.c src/platform/sdl2/vb_opengl.c)
+  if(NR_VULKAN_INCLUDE)
+    list(APPEND NR_VIDEO_SOURCES src/platform/vulkan/vb_vulkan.c)
+    if(NR_VULKAN_INCLUDE IN_LIST CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES)
+      set(NR_VULKAN_SYSTEM ON)      # /usr/include: the compiler looks there by itself
+    endif()
+    if(NR_VULKAN_SYSTEM)
+      set_source_files_properties(src/platform/vulkan/vb_vulkan.c PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
+    elseif(NOT MSVC)
+      set_source_files_properties(src/platform/vulkan/vb_vulkan.c PROPERTIES COMPILE_OPTIONS "-isystem${NR_VULKAN_INCLUDE};-Wno-missing-field-initializers")
+    else()
+      set_source_files_properties(src/platform/vulkan/vb_vulkan.c PROPERTIES COMPILE_OPTIONS "/external:W0;/external:I${NR_VULKAN_INCLUDE}")
+    endif()
+  endif()
   if(WIN32)
     list(APPEND NR_VIDEO_SOURCES src/platform/win32/vb_d3d9.c
          src/platform/win32/vb_d3d10.c src/platform/win32/vb_d3d11.c src/platform/win32/vb_d3d12.c
          src/platform/win32/d3d_common.c)
+  endif()
+  if(WIN32 OR NR_VULKAN_INCLUDE)
+    list(APPEND NR_VIDEO_SOURCES src/platform/upscalers.c)
+    if(NR_VULKAN_INCLUDE AND NOT NR_VULKAN_SYSTEM)
+      list(APPEND NR_UPSCALE_INCLUDE "${NR_VULKAN_INCLUDE}")
+    endif()
+    if(NR_UPSCALE_INCLUDE)
+      # the vendors' headers are taken as they are: no warnings, and for MSVC as C++ (they use its attributes)
+      if(MSVC)
+        list(TRANSFORM NR_UPSCALE_INCLUDE PREPEND "/external:I" OUTPUT_VARIABLE NR_UPSCALE_FLAGS)
+        set_source_files_properties(src/platform/upscalers.c PROPERTIES COMPILE_OPTIONS "/TP;/external:W0;${NR_UPSCALE_FLAGS}")
+      else()
+        list(TRANSFORM NR_UPSCALE_INCLUDE PREPEND "-isystem" OUTPUT_VARIABLE NR_UPSCALE_FLAGS)
+        set_source_files_properties(src/platform/upscalers.c PROPERTIES COMPILE_OPTIONS "${NR_UPSCALE_FLAGS}")
+      endif()
+    endif()
   endif()
   if(NR_SDL_TARGET)
     message(STATUS "Building launcher and frontend with SDL${NR_SDL_MAJOR}")
@@ -355,8 +418,49 @@ if(NR_BUILD_SDL)
     if(NR_SDL_MAJOR EQUAL 3)
       target_compile_definitions(nrvideo PUBLIC NR_SDL3=1)
     endif()
+    if(NR_VULKAN_INCLUDE)
+      target_compile_definitions(nrvideo PUBLIC NR_VULKAN=1)
+      # AMD's passes for it: compiled here, because their code is not in the repository
+      set(_nr_spv "")
+      if(NR_CAS)
+        list(APPEND _nr_spv cas)
+      endif()
+      if(NR_FSR)
+        list(APPEND _nr_spv easu rcas)
+      endif()
+      find_program(NR_GLSLANG NAMES glslangValidator glslang HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/Bin")
+      if(_nr_spv AND NR_GLSLANG)
+        set(_nr_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/vkffx")
+        file(MAKE_DIRECTORY "${_nr_dir}")
+        add_executable(nr_vkffx src/tools/vkffx.c)
+        target_link_libraries(nr_vkffx nrcore)
+        set(_nr_glsl "")
+        set(_nr_hdr "")
+        set(_nr_inc "/* Generated by CMake. Do not edit or commit. */\n#include <stdint.h>\n")
+        foreach(p ${_nr_spv})
+          list(APPEND _nr_glsl "${_nr_dir}/${p}.frag")
+          list(APPEND _nr_hdr "${_nr_dir}/${p}.h")
+          string(APPEND _nr_inc "#include \"vkffx/${p}.h\"\n")
+        endforeach()
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/nr_vk_ffx.h.tmp" "${_nr_inc}")
+        configure_file("${CMAKE_CURRENT_BINARY_DIR}/generated/nr_vk_ffx.h.tmp" "${CMAKE_CURRENT_BINARY_DIR}/generated/nr_vk_ffx.h" COPYONLY)
+        add_custom_command(OUTPUT ${_nr_glsl} COMMAND nr_vkffx "${_nr_dir}" DEPENDS nr_vkffx VERBATIM)
+        foreach(p ${_nr_spv})
+          add_custom_command(OUTPUT "${_nr_dir}/${p}.h" COMMAND "${NR_GLSLANG}" -V --quiet --target-env vulkan1.0 --vn k_spv_${p} -o "${_nr_dir}/${p}.h" "${_nr_dir}/${p}.frag"
+                             DEPENDS "${_nr_dir}/${p}.frag" VERBATIM)
+        endforeach()
+        target_sources(nrvideo PRIVATE ${_nr_hdr})
+        set_property(SOURCE src/platform/vulkan/vb_vulkan.c APPEND PROPERTY COMPILE_DEFINITIONS NR_VK_FFX=1)
+        set_property(SOURCE src/platform/vulkan/vb_vulkan.c APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")
+        set_property(SOURCE src/platform/vulkan/vb_vulkan.c APPEND PROPERTY OBJECT_DEPENDS "${_nr_hdr}")
+      elseif(_nr_spv)
+        message(STATUS "Vulkan renderer: without AMD FSR 1.0 and CAS (glslangValidator not found)")
+      endif()
+    endif()
     if(WIN32)
-      target_link_libraries(nrvideo PUBLIC dxguid uuid)
+      target_link_libraries(nrvideo PUBLIC dxguid uuid version)
+    else()
+      target_link_libraries(nrvideo PUBLIC ${CMAKE_DL_LIBS})
     endif()
     add_executable(nrengine WIN32 ${NR_FRONTEND_SOURCES})
     target_link_libraries(nrengine nrvideo nrcore ${NR_SDL_LIBS})
@@ -364,6 +468,9 @@ if(NR_BUILD_SDL)
     add_executable(nrlauncher WIN32 src/launcher/launcher.c src/platform/sysinfo.c src/launcher/lui.c src/launcher/ltext.c src/launcher/lfont.c src/launcher/l10n.c
                    src/ui/font8x8.c ${NR_INPUT_SOURCES})
     target_link_libraries(nrlauncher nrcore ${NR_SDL_LIBS})
+    if(NR_VULKAN_INCLUDE)
+      target_compile_definitions(nrlauncher PRIVATE NR_VULKAN=1)
+    endif()
     if(WIN32)
       target_sources(nrlauncher PRIVATE packaging/icons/nrlauncher.rc)
       target_include_directories(nrlauncher PRIVATE packaging/icons)
@@ -545,7 +652,7 @@ controller support. No game data is included.")
     endif()
   endif()
   set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "fontconfig, fonts-noto-cjk")
-  set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libgl1")
+  set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libgl1, libvulkan1, mesa-vulkan-drivers")
   set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION TRUE)
   set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_SOURCE_DIR}/packaging/debian/postinst")
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")

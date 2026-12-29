@@ -75,7 +75,8 @@ typedef struct {
     rt_tex fxt[NR_FXT_COUNT];
     ID3D11PixelShader *fxp[NR_FXP_COUNT], *ps_scene;
     ID3D11Buffer *fxcb;
-    ID3D11BlendState *bs_max;
+    ID3D11BlendState *bs_max, *bs_layer[5];   /* opaque, then the four blends */
+    ID3D11ShaderResourceView *scaled;         /* the picture nr_fx_mix reads */
     struct { ID3D11Texture2D *tex; ID3D11DepthStencilView *view; int w, h; } fxz[NR_FXZ_COUNT];
     int fxz_now;
     ID3D11DepthStencilState *dss_write, *dss_test;
@@ -281,6 +282,7 @@ static bool fx_program(void *ctx, int id, const char *src, char *err, size_t n)
         const char *parts[2];
         char *full;
         bool ok;
+        int i;
         memset(&bd, 0, sizeof(bd));
         bd.ByteWidth = NR_FX_CONSTS * 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         memset(&sd, 0, sizeof(sd));
@@ -293,6 +295,12 @@ static bool fx_program(void *ctx, int id, const char *src, char *err, size_t n)
         free(full);
         if (!ok) return false;
         d->bs_max = blend(d, TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_MAX, D3D11_BLEND_ONE, D3D11_BLEND_ZERO);
+        d->bs_layer[0] = blend(d, TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ZERO);
+        d->bs_layer[1] = blend(d, TRUE, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_BLEND_FACTOR);
+        d->bs_layer[2] = blend(d, TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ONE);
+        d->bs_layer[3] = blend(d, TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_REV_SUBTRACT, D3D11_BLEND_ZERO, D3D11_BLEND_ONE);
+        d->bs_layer[4] = blend(d, TRUE, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ONE);
+        for (i = 0; i < 5; i++) if (!d->bs_layer[i]) { snprintf(err, n, "blend states of the HUD"); return false; }
         if (!d->bs_max || (!d->smp && FAILED(ID3D11Device_CreateSamplerState(d->dev, &sd, &d->smp))) ||
             FAILED(ID3D11Device_CreateBuffer(d->dev, &bd, NULL, &d->fxcb))) { snprintf(err, n, "states of the scene effects"); return false; }
     }
@@ -338,7 +346,7 @@ static void fx_pass(void *ctx, int prog, int out, const int *in, int nin, const 
     ID3D11ShaderResourceView *srv[NR_FX_INPUTS] = { NULL };
     nr_gvtx q[6];
     int i;
-    for (i = 0; i < nin; i++) srv[i] = in[i] == NR_FXT_VRAM ? d->vread.srv : d->fxt[in[i]].srv;
+    for (i = 0; i < nin; i++) srv[i] = in[i] == NR_FXT_VRAM ? d->vread.srv : in[i] == NR_FXT_SCALED ? d->scaled : d->fxt[in[i]].srv;
     set_target(d, d->fxt[out].rtv, d->fxt[out].w, d->fxt[out].h);
     set_cb(d);
     ID3D11DeviceContext_UpdateSubresource(d->ctx, (ID3D11Resource *)d->fxcb, 0, NULL, k, 0, 0);
@@ -407,7 +415,8 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
     }
     d->cbd.pass[0] = (float)pass;
     set_cb(d);
-    if (what == NR_FXD_PRIM) bind(d, d->ps_prim, d->vread.srv, pass ? d->bs_semi[mode & 3] : d->bs_opaque, (mode & 3) == 3 ? 0.25f : 0.5f);
+    if (what == NR_FXD_LAYER) bind(d, d->ps_prim, d->vread.srv, d->bs_layer[pass ? 1 + (mode & 3) : 0], (mode & 3) == 3 ? 0.25f : 0.5f);
+    else if (what == NR_FXD_PRIM) bind(d, d->ps_prim, d->vread.srv, pass ? d->bs_semi[mode & 3] : d->bs_opaque, (mode & 3) == 3 ? 0.25f : 0.5f);
     else bind(d, d->ps_scene, d->vread.srv, what == NR_FXD_SHADOW ? d->bs_max : d->bs_opaque, 0);
     scissor(d, sc[0], sc[1], sc[2], sc[3]);
     draw_verts(d, v, n);
@@ -800,27 +809,33 @@ static void d11_present(nr_vbackend *b, const nr_vpresent *p)
     if (src) {
         nr_ffx_plan fx;
         int scaling = (int)d->s.scaling, native_h = p->native_h > 0 ? p->native_h : sh;
-        bool effects = d->s.post_fx != GFX_FX_OFF;
+        bool effects = d->s.post_fx != GFX_FX_OFF, hud, grade, big = false;
         nr_video_frame_rect(&d->s, p, d->bb_w, d->bb_h, sw, sh, &x, &y, &w, &h);
         fx = nr_ffx_plan_frame(&d->s, d->ps_easu && d->ps_rcas, d->ps_cas != NULL, sw, sh, w, h);
+        /* the HUD waits in a layer: everything before it is drawn off screen,
+         * and the colour and the effects come last, over both */
+        hud = p->use_hires && nr_fx_hud(d->fx, p->display, w, h);
+        grade = !hud;
         d->cbd.pfx[0] = (float)native_h;
         d->cbd.pfx[1] = (float)d->s.post_fx; d->cbd.pfx[2] = d->s.post_fx_strength;
-        grade_cb(d, true);
+        grade_cb(d, grade);
         d->cbd.pmisc[0] = (float)(p->frame & 0xFFFF);
         /* order (src/render/ffx.h): tone mapping and colour, then FSR 1.0 or
          * CAS, then the screen effects */
         if (fx.fsr1 && rt_make(d, &d->ffx_a, w, h, true) && rt_make(d, &d->ffx_b, w, h, true)) {
             /* EASU grades its input and enlarges to the output size; present
              * then maps 1:1 and adds the effects only */
-            ffx_pass(d, d->ps_easu, src, sw, sh, &d->ffx_a, 0.0f, true);
+            ffx_pass(d, d->ps_easu, src, sw, sh, &d->ffx_a, 0.0f, grade);
             ffx_pass(d, d->ps_rcas, d->ffx_a.srv, w, h, &d->ffx_b, d->s.fsr1_sharpness, false);
             src = d->ffx_b.srv; sw = w; sh = h; scaling = GFX_SCALE_NEAREST;
+            big = true;
             grade_cb(d, false);
         }
-        if (fx.cas && (!rt_make(d, &d->ffx_a, w, h, true) || (effects && !rt_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        if (fx.cas && (!rt_make(d, &d->ffx_a, w, h, true) || ((effects || hud) && !rt_make(d, &d->ffx_b, w, h, true)))) fx.cas = false;
+        if (hud && !big && !fx.cas) big = !rt_make(d, &d->ffx_a, w, h, true);
         d->cbd.psize[0] = (float)sw; d->cbd.psize[1] = (float)sh; d->cbd.psize[2] = (float)w; d->cbd.psize[3] = (float)h;
         d->cbd.pmisc[1] = (float)scaling;
-        if (fx.cas) {
+        if (fx.cas || (hud && !big)) {
             /* scaling, tone mapping and colour off screen, then CAS; the
              * effects are applied to CAS's result */
             set_target(d, d->ffx_a.rtv, w, h);
@@ -829,7 +844,8 @@ static void d11_present(nr_vbackend *b, const nr_vpresent *p)
             quad_draw(d, d->ps_present, src, 0, 0, w, h);
             d->cbd.psize[0] = (float)w; d->cbd.psize[1] = (float)h;
             d->cbd.color[0] = d->s.cas_sharpness;
-            if (effects) {
+            if (!fx.cas) { src = d->ffx_a.srv; sw = w; sh = h; d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST; }
+            else if (effects || hud) {
                 set_target(d, d->ffx_b.rtv, w, h);
                 quad_draw(d, d->ps_cas, d->ffx_a.srv, 0, 0, w, h);
                 src = d->ffx_b.srv; sw = w; sh = h;
@@ -838,6 +854,14 @@ static void d11_present(nr_vbackend *b, const nr_vpresent *p)
                 grade_cb(d, false);
                 fx.cas = false;
             }
+        }
+        if (hud) {
+            int id;
+            d->scaled = src;
+            id = nr_fx_mix(d->fx, p->display, w, h);
+            if (id >= 0) { src = d->fxt[id].srv; sw = w; sh = h; d->cbd.pmisc[1] = (float)GFX_SCALE_NEAREST; }
+            d->cbd.pfx[1] = (float)d->s.post_fx;
+            grade_cb(d, true);
         }
         set_target(d, d->bb_rtv, d->bb_w, d->bb_h);
         ID3D11DeviceContext_ClearRenderTargetView(d->ctx, d->bb_rtv, black);
@@ -888,7 +912,7 @@ static void d11_shutdown(nr_vbackend *b)
     REL(d->ps_cas, ID3D11PixelShader); REL(d->ps_easu, ID3D11PixelShader); REL(d->ps_rcas, ID3D11PixelShader);
     REL(d->ps_msresolve, ID3D11PixelShader); REL(d->ps_scene, ID3D11PixelShader);
     for (i = 0; i < NR_FXP_COUNT; i++) REL(d->fxp[i], ID3D11PixelShader);
-    REL(d->fxcb, ID3D11Buffer); REL(d->bs_max, ID3D11BlendState); REL(d->smp, ID3D11SamplerState);
+    REL(d->fxcb, ID3D11Buffer); REL(d->bs_max, ID3D11BlendState); for (i = 0; i < 5; i++) REL(d->bs_layer[i], ID3D11BlendState); REL(d->smp, ID3D11SamplerState);
     REL(d->vb, ID3D11Buffer); REL(d->cb, ID3D11Buffer);
     for (i = 0; i < 4; i++) REL(d->bs_semi[i], ID3D11BlendState);
     REL(d->bs_opaque, ID3D11BlendState); REL(d->bs_alpha, ID3D11BlendState); REL(d->rs, ID3D11RasterizerState);

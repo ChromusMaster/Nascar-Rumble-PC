@@ -11,6 +11,9 @@ bool nr_video_create(const char *name, nr_vbackend *b)
 {
     if (strcmp(name, "software") == 0) return nr_vb_software_create(b);
     if (strcmp(name, "opengl") == 0) return nr_vb_opengl_create(b);
+#ifdef NR_VULKAN
+    if (strcmp(name, "vulkan") == 0) return nr_vb_vulkan_create(b);
+#endif
 #ifdef _WIN32
     if (strcmp(name, "d3d9") == 0) return nr_vb_d3d9_create(b);
     if (strcmp(name, "d3d10") == 0) return nr_vb_d3d10_create(b);

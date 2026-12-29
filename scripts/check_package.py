@@ -24,12 +24,13 @@ PROJECT_IMAGES = {
     "packaging/icons/nrlauncher.ico": "f8db84b036987a7785cbb66344d4d0355faa1b2543a7c2fd0a7197fdc1e46b0f",
     # launcher captures (2026-12-23); the Advanced tab is left out: it shows
     # the folders and hardware of the machine that took them
-    "docs/images/launcher-general.png": "b39395a7a5c77a2b9acf3af00faecb5b12fd04257f37da89cf2d0b73811befbc",
+    "docs/images/launcher-general.png": "500d8a582d821cb0fd273ddac7a1c7ef79cce9a9c01b025066a2128c4af51948",
     "docs/images/launcher-graphics.png": "242207232ed3662660ae7d78bab435ec3291053702761281716b858cfe923f08",
     "docs/images/launcher-effects.png": "e11ddfac3234959d71ba5ffee436317e8b9550b70e72220e673f67c4a24f25b9",
     "docs/images/launcher-audio.png": "769a6f9bfe8813cb9fa2c557afa3796ccbdc9f6e6dae7c2f7cc5f7a0333daeaf",
-    "docs/images/launcher-scene-3d.png": "2bbcc0f4ad6c4ee4cde7be15fab8d949f5f6fc5f6599c1ed505941be440df2b3",
+    "docs/images/launcher-scene-3d.png": "d7ac12beb323270c6a3b20279685bf282f93e78478fc67ea5042997830aa5cf6",
     "docs/images/launcher-scene.png": "225439f717635273ef7350b0feae6b1bc15b362c8faae830c7e929d32dfa78b7",
+    "docs/images/launcher-tips.png": "2f7d916ab108e695512cfcb7b81587cbc4f90586d010079c3c3264acfbb198a3",
     "docs/images/launcher-controls.png": "9ae0ec75d3db5ca12b408ed3c2d1e0be263097d4e440711a5ef751980488e4a7",
     # synthetic CD made by tests/data/gen_chd_synth.py (no game data)
     "tests/data/chd_synth.chd": "9cef2e3342c70b23a332eec1e533ab1aa0fa8776370ab00a209359c8b2615311",

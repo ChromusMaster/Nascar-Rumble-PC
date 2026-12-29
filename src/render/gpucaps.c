@@ -55,12 +55,18 @@ static void detect_nvidia(const char *name, nr_gpu_caps *c)
 static void detect_amd(const char *name, nr_gpu_caps *c)
 {
     const char *p = find_word(name, "rx");
-    /* Radeon RX 9060 / 9070 (XT, GRE): RDNA 4. RX 7000 and older: RDNA 3 or earlier. */
+    /* Radeon RX 9060 / 9070 (XT, GRE): RDNA 4; RX 7000: RDNA 3; RX 6000: RDNA 2.
+     * RX 5000 is RDNA 1, which FSR 4 does not run on */
     if (p) {
         p += 2;
         while (*p == ' ') p++;
-        if (*p == '9' && isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2]) && isdigit((unsigned char)p[3])) { c->rdna = 4; return; }
+        if (*p >= '6' && *p <= '9' && *p != '8' && isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2]) && isdigit((unsigned char)p[3])) {
+            c->rdna = *p == '9' ? 4 : *p == '7' ? 3 : 2;
+            return;
+        }
     }
+    /* the graphics of the Ryzen AI 300 and 400 (RDNA 3.5) */
+    if (find_word(name, "880m") || find_word(name, "890m") || find_word(name, "8040s") || find_word(name, "8050s") || find_word(name, "8060s")) { c->rdna = 3; return; }
     /* Radeon AI PRO R9700 and similar RDNA 4 workstation cards */
     p = find_ci(name, "ai pro r9");
     if (p) c->rdna = 4;

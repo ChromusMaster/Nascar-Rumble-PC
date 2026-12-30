@@ -119,9 +119,16 @@ seems to need one, stop and ask the user.
 ## Working facts
 
 - **Build (development, Windows):** MSYS2 UCRT64 (GCC 16, SDL3):
-  `cmake -S . -B build-ucrt -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON`
-  then `cmake --build build-ucrt` and `ctest --test-dir build-ucrt`.
+  `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON`
+  then `cmake --build build` and `ctest --test-dir build`.
   Linux: `scripts/build.sh Debug`. Details: `docs/BUILD.md`.
+- **One build folder (the user, 2026-12-29):** `build/`, and no other: never
+  create `build-something`, here or outside the repository. Another compiler,
+  type or option (Debug, MSVC, AddressSanitizer, test hooks) goes into the same
+  folder, one after the other, with `cmake --fresh`. The build the user plays
+  with has one folder too, `dist/NR-Engine`: refresh it in place, without a
+  version or date in its name, and keep the user's files in it
+  (`nrengine.ini`, memory cards, `gamedata/`, `mods/`, `screenshots/`, logs).
 - **Game tests:** set `NR_DISC` to the user's `.cue`; the `[game data]` group
   must reproduce the golden VRAM CRCs in `tests/golden_slus01068.txt`
   (`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
@@ -160,7 +167,7 @@ seems to need one, stop and ask the user.
   after incremental builds, cause unknown. If it happens again, keep a copy
   of the broken lib and inspect it (`lib /list`, `dumpbin /headers`) to find
   the bad member before changing the build; deleting
-  `build-msvc/Debug/nrcore.lib` and building again works around it.
+  `build/Debug/nrcore.lib` and building again works around it.
   Third occurrence (2026-12-22, both MSVC trees, 2 of 9 test programs): the
   lib copied right after the failed build lists all 63 members (`lib -list`)
   and `dumpbin -headers` reads them all; building again **without**
@@ -311,3 +318,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-28 — Claude (claude-features-v4) — the cars and their collisions: read, documented (docs/NATIVE.md, "The cars"), run through the instruction-level models (`MODEL_ONLY`), and `engine.physics_parts` for shorter parts. Not written again in C: that code is the game's tuning, and a line-by-line copy is ruled out by docs/LEGAL.md.
 - 2026-12-28 — Claude (claude-features-v4) — Vulkan renderer (`src/platform/vulkan/`, docs/GRAPHICS.md, "Vulkan"). After a change to `gl_shaders.h` or `scenefx.fx`: gen_scenefx.py, build, gen_spirv.py, gen_dxr.py; an `#ifdef F_...` in scenefx.fx must also be right as an `if` block. Linux only prepared (`scripts/test_linux.sh`, `scripts/test_linux_docker.sh`): the user runs a test phase for it later.
 - 2026-12-28 — Claude (claude-features-v4) — merged into main at the user's request; Claude's next branch is claude-features-v5.
+- 2026-12-29 — Claude (claude-features-v5) — old build folders removed at the user's request; one build folder, `build/`, for every script, and one folder for the user's build, `dist/NR-Engine` ("One build folder" above).

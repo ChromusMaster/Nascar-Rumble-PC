@@ -10,6 +10,13 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (claude-features-v5)
+
+- One build folder, `build/`: every script uses it, and starts it again when
+  the configuration is not the one of the last time (`scripts/build_folder.sh`).
+  Before, each script and compiler had a folder of its own
+  ([BUILD.md](docs/BUILD.md#32-build-with-the-helper-script)).
+
 ## Unreleased (0.0.5-alpha; branch `claude-features-v4`, merged into `main` on 2026-12-28)
 
 - Fixed: 3D sound in split screen. The game plays every sound of a two-player

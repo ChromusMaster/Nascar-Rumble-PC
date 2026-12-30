@@ -1,7 +1,8 @@
 #!/bin/sh
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BUILD=${BUILD_DIR:-$ROOT/build-deb}
+BUILD=${BUILD_DIR:-$ROOT/build}
+. "$ROOT/scripts/build_folder.sh"
 DIST=${DIST_DIR:-$ROOT/dist}
 
 for tool in cmake cpack dpkg-deb; do
@@ -12,7 +13,7 @@ for tool in cmake cpack dpkg-deb; do
 done
 
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+nr_configure -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
       -DNR_BUILD_SDL=ON -DNR_REQUIRE_SDL=ON -DNR_SDL_VERSION=${NR_SDL_VERSION:-3} "$@"
 cmake --build "$BUILD" --parallel "$JOBS"
 if [ ! -e "$BUILD/nrlauncher" ]; then

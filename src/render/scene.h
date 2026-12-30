@@ -30,6 +30,7 @@
 enum {
     NR_SOBJ_WORLD = 0,     /* scenery: seen at the same place of the world before */
     NR_SOBJ_FIRST = 1,
+    NR_SOBJ_EFFECT = 249,  /* a puff of smoke, a flame, a spark: what the game's emitters draw */
     NR_SOBJ_OTHER = 250,   /* something that moves and is not a race object */
     NR_SOBJ_SKY = 251,     /* the backdrop: sky dome, mountains */
     NR_SOBJ_FRESH = 252,   /* placed like the world but not seen before: scenery that came
@@ -50,6 +51,7 @@ typedef struct {
 typedef struct {
     u32 serial;          /* changes with every view; 0 = empty */
     int player;
+    double eye[3];         /* where the camera is; the console draws the world from `cam`, up to 2.4 cm beside it */
     double cam[3];       /* camera position, metres, y up */
     float rot[9];        /* world to view, rows: right, down, forward */
     float focal[2];      /* native pixels (x narrowed in widescreen) */

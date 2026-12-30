@@ -873,6 +873,7 @@ void nr_app_frame(nr_app *a)
     a->frame++;
     if (a->scene && a->rec && a->rec->nview) {
         int seen = nr_trackfiles_seen(a->tracks);
+        if (a->geom) nr_scene_geom_backdrop(a->geom, a->rec);
         nr_scene_track_materials(a->scene, a->rec);
         if (a->geom) nr_scene_geom_frame(a->geom, a->rec, &a->opt.gfx);
         if (a->light && seen >= 0 && seen + 1 != a->light_of) {

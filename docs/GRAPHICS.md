@@ -281,7 +281,9 @@ render").
   frame drawn after the next one was projected still finds its vertices.
   Open addressing never replaces a live entry while there is room. Vertices
   of different depths on the same pixel are all kept, and each polygon takes
-  the depths that agree with its other vertices (`nr_pgxp_choose`).
+  the depths that agree with its other vertices (`nr_pgxp_choose`), rather
+  those that a polygon just before it has too (they would not meet, a black
+  crack in the sky), and rather all from the same frame.
 - **CPU tracking** (`src/psx/pgxp_cpu.c`). Vertices that the game computes
   from projected ones (a billboard corner, a midpoint, a coordinate unpacked,
   moved and packed again) keep their precision through loads, stores,
@@ -289,6 +291,14 @@ render").
   shadow is valid only while the register still holds the value it
   describes, so code that does not report (routine-level natives, HLE) only
   makes it stale. Instruction-level models report like the interpreter.
+  Of several vertices on one pixel the CPU gets the one projected last: the
+  corners of a puff of smoke are made from its middle right after that was
+  projected (since 2026-12-30; before, many got the distance of a wall on that
+  pixel). Beside it, a number that looks like an older vertex, such as the size
+  of the puff, is a number. The two halves of a word make a vertex only when
+  they are written close together (`NR_PGXP_PAIR`): a word of the stack once
+  written by halves for something else stayed out of step for ever, and the
+  glow of a lamp lost corners.
   Vertices are found by value, so three rules keep other numbers out (since
   2026-12-28): a word between -65536 and 65535 is never a vertex (loop
   counters became "vertices" after one landed on pixel 0,0), two plain
@@ -303,7 +313,9 @@ render").
   found, it keeps the precise positions within one pixel of the integer
   ones, and gets a depth estimated from the known vertices when they agree
   within 20 %; otherwise it is affine like on the console. Lines get precise
-  ends.
+  ends. A blended polygon among the 3D of which nothing is known goes with the
+  one it touches (a bolt of lightning): with widescreen it was taken for a part
+  of the HUD.
 - **2D over the 3D**. The HUD is drawn after the last projected polygon of
   a frame. Thousands of pixels are projected every frame, so a HUD vertex
   sometimes falls on one by chance: everything drawn after the last
@@ -490,10 +502,40 @@ is written to the RAM or the VRAM, and nothing is stored on disk.
   the 3D (smoke) take the depth of what the console drew just before them.
   The picture is drawn at the internal resolution times SSAA; MSAA does not
   apply to it. Texture sizes are chosen by distance from the game's own four.
+- **Effects of the game** (flames, smoke, the shock wave, the shield, the
+  protection of the tyres, the tornado; since 2026-12-30). They are drawn over
+  the lit picture, mixed as on the console (`draw_effects`, programs `show` and
+  `effect`): they are light and smoke already, and with the scene they got the
+  shadows and the haze of what is behind them. What they add is not brightened
+  by the automatic exposure.
+  - Puffs of smoke and fire (what the game's emitters draw, at `8003C19C`) have
+    a place of their own and are compared by distance, a little nearer than
+    they are so that the ground does not cut them. So does the funnel of the
+    tornado, a model of the game without normals (`ghost_body`): ours covers
+    half of what is behind it and then adds or takes the light the console
+    does. The puffs keep the order the console draws them in (`keep_order`).
+  - What belongs to a car is made for a console without depth: the ring of the
+    shock wave dips under the road, a flame stands in the middle of a car.
+    Compared by distance it was cut up. A second depth buffer holds, for every
+    pixel, which of the console's solid triangles came last, and such an effect
+    shows where none came after it.
+
+  What a prize places with a car's transform is told from the car by its
+  picture, and the look the game gives a car while a prize works (the shield
+  makes its faces blended) is taken over in the same picture. Motion blur, TAA, the
+  upscalers and the automatic exposure know where effects are (`mask`), so
+  they stay sharp, leave no trail and do not darken the picture after a flash.
+- **Backdrop** (`nr_scene_geom_backdrop`): the triangles before the first one
+  that has a picture of the track and lies on its vertices.
+- **Camera**. The console rounds the camera to 16 units (2.4 cm) before it
+  places the world, but not the cars; our geometry is drawn from the real place.
+- **Models around the camera** (a replay drives a car through it): only the
+  faces the console drew.
 - **Curved models and track** (`models`, `terrain`; `src/render/tess.c`):
   curved PN triangles, split until the error is under half a pixel. An edge
   bends only where both faces agree on its normals, and both use the same new
-  vertices, so no cracks open. Distant cars use the most detailed model.
+  vertices, so no cracks open. A new vertex starts on the straight edge and
+  moves to its place while the camera comes nearer. Distant cars use the most detailed model.
 - **Relief**: noise up to 11 cm on rock, 4.5 cm on soil and grass, none on
   the road, on buildings or on edges other parts may touch.
 - **Cars on the new ground**: the physics keeps the game's ground. The
@@ -527,6 +569,12 @@ compiled in `d3d12_dxil.h` (after a change to `scenefx.fx`:
 
 About 16,000 triangles per frame with everything on; the detail is lowered
 above 26,000. The work is spread over up to 8 threads.
+
+A cut of the camera starts everything that adds up over several pictures again
+(TAA, upscaler, exposure, light around the sun). The rays around the sun and the
+flare follow over some pictures, so a post before the sun does not switch them
+off and on, and at night, where the light of the track stands low over the
+horizon like a sun, they are weak.
 
 Dynamic resolution (`scene.dynamic_resolution`) lowers the internal
 resolution one step when a quarter of the frames of a second are late because

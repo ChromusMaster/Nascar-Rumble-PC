@@ -55,7 +55,8 @@ bool nr_game_track_tex(const u8 *ram, const nr_game_track *t, int level, u32 reg
 /* colour of a table entry, 128 = the texture as it is */
 void nr_game_track_colour(const u8 *ram, const nr_game_track *t, u8 entry, u8 rgb[3]);
 
-enum { NR_GM_GOURAUD = 1, NR_GM_LIT = 2, NR_GM_SHINE = 4, NR_GM_SHINE2 = 8, NR_GM_QUAD = 16 };
+enum { NR_GM_GOURAUD = 1, NR_GM_LIT = 2, NR_GM_SHINE = 4, NR_GM_SHINE2 = 8, NR_GM_QUAD = 16,
+       NR_GM_SEMI = 32 };     /* blended where its texels say so: the game sets it while the shield works */
 
 typedef struct {
     u8 v[4], n[4];         /* vertex and normal of each corner; a triangle repeats corner 2 in 3 */
@@ -75,6 +76,9 @@ typedef struct {
 
 bool nr_game_model_read(const u8 *ram, u32 model, int lod, nr_game_model *m);
 void nr_game_model_free(nr_game_model *m);
+/* a number that changes with the shape or the pictures of a model, cheap
+ * enough for every model of every frame; 0 = not a model */
+u32 nr_game_model_sig(const u8 *ram, u32 model, int lod);
 
 /* a model the game is about to draw */
 typedef struct {

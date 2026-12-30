@@ -23,13 +23,16 @@
 #define NR_PGXP_SIZE 524288u /* power of two */
 #define NR_PGXP_PROBE 64u
 #define NR_PGXP_MAX_AGE 4u
-#define NR_PGXP_CAND 4u
+#define NR_PGXP_CAND 8u
 #define NR_PGXP_PRES (1u << 20) /* presence filter: one byte per hash */
+#define NR_PGXP_LAST 8u /* a power of two */
+#define NR_PGXP_NEAR 256u /* triangles between two that share a corner (the rows of the sky) */
 
 typedef struct {
     u32 key;
     u32 gen; /* frame + 1; 0 = never used */
     float x, y, w;
+    u32 used;  /* nr_pgxp.tris when a triangle took it last, 0 = none did */
 } nr_pgxp_entry;
 
 /* Precise shadow of a CPU register (src/psx/pgxp_cpu.c). */
@@ -40,14 +43,17 @@ typedef struct {
     u32 gen;     /* generation of that vertex (the older one of two) */
     u8 kind;
     u8 derived;  /* computed, not a copy of a projected vertex */
+    u8 just;     /* of a vertex projected right before it was read */
 } nr_pgxp_reg;
 
 /* A word being written one half at a time (SH). */
 #define NR_PGXP_HALVES 4096u
+#define NR_PGXP_PAIR 8u  /* halves written in between, at most */
 typedef struct {
     u32 addr;
     float v[2], w;
     u32 gen;
+    u32 at;      /* nr_pgxp.nhalf when a half was written last */
     u16 raw[2];
     u8 have;
 } nr_pgxp_half;
@@ -71,6 +77,8 @@ typedef struct nr_pgxp_s {
      * scan only as far as a live entry can be. */
     u8 reach[8];
     u32 now;
+    u32 last[NR_PGXP_LAST], nlast;   /* entries stored last, a ring */
+    u32 tris;                        /* triangles recorded */
     /* The cache also tells 3D from 2D for widescreen: `render` is set only
      * when the precise positions are drawn (video.pgxp). */
     bool render, widescreen;
@@ -84,7 +92,9 @@ typedef struct nr_pgxp_s {
     u64 ws_frames_3d, ws_frames_2d, ws_hud, ws_billboards;
     u64 overlay;           /* triangles drawn after the 3D whose match was a coincidence */
     nr_pgxp_reg reg[32];
+    u8 just;     /* nr_pgxp_reg.just for the register written next */
     nr_pgxp_half half[NR_PGXP_HALVES];
+    u32 nhalf;             /* halves written */
     u64 derived; /* vertices the CPU built from projected ones */
     /* Scene effects (scene.h): `classify` is called when the game loads
      * another transform; it sets tag, mul and world for the vertices that
@@ -119,7 +129,8 @@ typedef struct nr_pgxp_s {
 typedef struct {
     float x, y, w;
     u32 at;                /* entry number */
-    bool old;              /* from the generation before the newest (scene effects) */
+    u8 old;                /* how many generations before the newest, 0..2 (scene effects) */
+    u8 shared;             /* a triangle just before has this very vertex */
 } nr_pgxp_vtx;
 
 /* scene effects: the view-space position that goes with entry `at` */
@@ -158,6 +169,8 @@ static inline bool nr_pgxp_fixed(nr_pgxp *c, const s16 v[3])
     put->x = x; put->y = y; put->z = z; put->fixed = false; put->epoch = c->cam_epoch;
     return false;
 }
+
+static inline void nr_pgxp_stored(nr_pgxp *c, u32 at) { c->last[c->nlast++ & (NR_PGXP_LAST - 1)] = at; }
 
 static inline u32 nr_pgxp_slot(u32 key) { return (key * 2654435761u) >> 13; }
 static inline u32 nr_pgxp_pres_slot(u32 key) { return (key * 0x85EBCA6Bu) >> 12; }
@@ -206,14 +219,15 @@ static inline void nr_pgxp_store_gen(nr_pgxp *c, u32 key, float x, float y, floa
         u32 at = (s + i) & (NR_PGXP_SIZE - 1);
         nr_pgxp_entry *e = &c->e[at];
         if (!nr_pgxp_live(c, e)) {
-            e->key = key; e->gen = gen; e->x = x; e->y = y; e->w = w;
+            e->key = key; e->gen = gen; e->x = x; e->y = y; e->w = w; e->used = 0;
             nr_pgxp_place(c, at, x, y, w);
+            nr_pgxp_stored(c, at);
             if (i > *reach) *reach = (u8)i;
             return;
         }
         if (e->key == key && e->gen == gen) {
             /* the same vertex again: keep it once */
-            if (nr_pgxp_same_depth(e->w, w)) { e->x = x; e->y = y; e->w = w; nr_pgxp_place(c, at, x, y, w); return; }
+            if (nr_pgxp_same_depth(e->w, w)) { e->x = x; e->y = y; e->w = w; nr_pgxp_place(c, at, x, y, w); nr_pgxp_stored(c, at); return; }
             if (!seen) { c->conflicts++; seen = true; }
             continue;
         }
@@ -223,8 +237,9 @@ static inline void nr_pgxp_store_gen(nr_pgxp *c, u32 key, float x, float y, floa
     c->dropped++;
     *reach = NR_PGXP_PROBE - 1;
     c->e[victim].key = key; c->e[victim].gen = gen;
-    c->e[victim].x = x; c->e[victim].y = y; c->e[victim].w = w;
+    c->e[victim].x = x; c->e[victim].y = y; c->e[victim].w = w; c->e[victim].used = 0;
     nr_pgxp_place(c, victim, x, y, w);
+    nr_pgxp_stored(c, victim);
 }
 
 static inline void nr_pgxp_store(nr_pgxp *c, u32 key, float x, float y, float w) { nr_pgxp_store_gen(c, key, x, y, w, c->now + 1); }
@@ -245,33 +260,41 @@ static inline unsigned nr_pgxp_find(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP
     for (i = 0; i < reach; i++) {
         const nr_pgxp_entry *e = &c->e[(s + i) & (NR_PGXP_SIZE - 1)];
         if (!e->gen || e->key != key) continue;
+        if (n < NR_PGXP_CAND) out[n].shared = 0;
         if (!nr_pgxp_live(c, e)) { stale = true; continue; }
         if (c->scene) {
             /* the scene effects need the right depth even when a display flip
-             * fell between the vertices of a frame: the generation before the
-             * newest counts too (nr_pgxp_choose tells them apart) */
+             * fell between the vertices of a frame, which the GPU draws while
+             * the CPU projects the next: the two generations before the newest
+             * count too (nr_pgxp_choose tells them apart) */
             if (e->gen > best) {
                 unsigned k, m = 0;
-                for (k = 0; k < n; k++) if (g[k] + 1 >= e->gen) { out[m] = out[k]; g[m++] = g[k]; }
+                for (k = 0; k < n; k++) if (g[k] + 2 >= e->gen) { out[m] = out[k]; g[m++] = g[k]; }
                 n = m;
                 best = e->gen;
             }
-            if (e->gen + 1 >= best && n < NR_PGXP_CAND) {
+            if (e->gen + 2 >= best && n < NR_PGXP_CAND) {
                 out[n].x = e->x; out[n].y = e->y; out[n].w = e->w; out[n].at = (s + i) & (NR_PGXP_SIZE - 1);
                 g[n++] = e->gen;
             }
             continue;
         }
         if (e->gen > best) { best = e->gen; n = 0; }
-        if (e->gen == best && n < NR_PGXP_CAND) { out[n].x = e->x; out[n].y = e->y; out[n].w = e->w; out[n].at = (s + i) & (NR_PGXP_SIZE - 1); out[n].old = false; n++; }
+        if (e->gen == best && n < NR_PGXP_CAND) { out[n].x = e->x; out[n].y = e->y; out[n].w = e->w; out[n].at = (s + i) & (NR_PGXP_SIZE - 1); out[n].old = 0; n++; }
     }
     if (c->scene && n) {
-        /* the newest ones first */
+        /* the newest ones first; one of before at the same depth is the same
+         * vertex: with it a triangle would not meet the one beside it */
         nr_pgxp_vtx t[NR_PGXP_CAND];
-        unsigned k, m = 0;
-        for (k = 0; k < n; k++) if (g[k] == best) { t[m] = out[k]; t[m++].old = false; }
-        for (k = 0; k < n; k++) if (g[k] != best) { t[m] = out[k]; t[m++].old = true; }
-        for (k = 0; k < n; k++) out[k] = t[k];
+        unsigned k, m = 0, a, i2;
+        for (a = 0; a < 3; a++)
+            for (k = 0; k < n; k++) {
+                if (g[k] + a != best) continue;
+                for (i2 = 0; i2 < m; i2++) if (t[i2].old < a && nr_pgxp_same_depth(t[i2].w, out[k].w)) break;
+                if (i2 == m) { t[m] = out[k]; t[m++].old = (u8)a; }
+            }
+        for (k = 0; k < m; k++) out[k] = t[k];
+        n = m;
     }
     if (n) c->hits++;
     else { c->misses++; if (stale) c->expired++; }
@@ -285,6 +308,33 @@ static inline unsigned nr_pgxp_peek(nr_pgxp *c, u32 key, nr_pgxp_vtx out[NR_PGXP
     unsigned n = nr_pgxp_find(c, key, out);
     c->hits = h; c->misses = m; c->expired = x;
     return n;
+}
+
+/* What the CPU has just read: of the vertices on that pixel the one that was
+ * projected (or made) last. The corners of a puff of smoke are made from its
+ * middle right after that was projected; with any other vertex there they got
+ * the distance of the wall behind it. */
+static inline bool nr_pgxp_just(const nr_pgxp *c, u32 key, nr_pgxp_vtx *out)
+{
+    u32 i;
+    for (i = 1; i <= NR_PGXP_LAST && i <= c->nlast; i++) {
+        const u32 at = c->last[(c->nlast - i) & (NR_PGXP_LAST - 1)];
+        const nr_pgxp_entry *e = &c->e[at];
+        if (e->key != key || !nr_pgxp_live(c, e)) continue;
+        out->x = e->x; out->y = e->y; out->w = e->w; out->at = at; out->old = out->shared = 0;
+        return true;
+    }
+    return false;
+}
+
+static inline bool nr_pgxp_read(nr_pgxp *c, u32 key, nr_pgxp_vtx *out)
+{
+    nr_pgxp_vtx v[NR_PGXP_CAND];
+    c->just = nr_pgxp_just(c, key, out);
+    if (c->just) return true;
+    if (!nr_pgxp_peek(c, key, v)) return false;
+    *out = v[0];
+    return true;
 }
 
 /* Kept for callers that need a single answer: the only candidate. */
@@ -313,10 +363,20 @@ static inline bool nr_pgxp_choose(const nr_pgxp_vtx c[3][NR_PGXP_CAND], const un
                 float lo = w0 < w1 ? (w0 < w2 ? w0 : w2) : (w1 < w2 ? w1 : w2);
                 float hi = w0 > w1 ? (w0 > w2 ? w0 : w2) : (w1 > w2 ? w1 : w2);
                 float spread = lo > 0.0f ? hi / lo : 1e30f;
-                /* an older vertex must fit much better than a current one */
-                if (c[0][a].old) spread *= 1.6f;
-                if (c[1][b].old) spread *= 1.6f;
-                if (c[2][d].old) spread *= 1.6f;
+                /* Older vertices must fit much better than current ones, and
+                 * those of two generations better still: while the GPU draws
+                 * a frame the CPU projects the next, and a wall must not take
+                 * a corner of the smoke that is to come before it. */
+                {
+                    const unsigned o0 = c[0][a].old, o1 = c[1][b].old, o2 = c[2][d].old;
+                    const unsigned oldest = o0 > o1 ? (o0 > o2 ? o0 : o2) : (o1 > o2 ? o1 : o2);
+                    if (oldest) spread *= oldest > 1 ? 2.0f : 1.6f;
+                    if (o0 != o1 || o1 != o2) spread *= 1.6f;
+                }
+                /* triangles that share a corner meet there */
+                if (c[0][a].shared) spread *= 0.75f;
+                if (c[1][b].shared) spread *= 0.75f;
+                if (c[2][d].shared) spread *= 0.75f;
                 if (!found || spread < best) { best = spread; pick[0] = a; pick[1] = b; pick[2] = d; found = true; }
             }
     return found;

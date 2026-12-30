@@ -134,6 +134,30 @@ static void test_reader(void)
     w32(ram, MODEL + 0x404 + 4, 7u << 16);
     CHECK(nr_game_model_read(ram, MODEL, 0, &m) && m.id == k);
     nr_game_model_free(&m);
+    /* the shield: the game marks the faces as blended; the same model, another look */
+    k = nr_game_model_sig(ram, MODEL, 0);
+    CHECK(k && k == nr_game_model_sig(ram, MODEL, 0) && !nr_game_model_sig(ram, MODEL, 1) && !nr_game_model_sig(ram, 0x12345678u, 0));
+    {
+        u32 id;
+        CHECK(nr_game_model_read(ram, MODEL, 0, &m) && !(m.f[1].flags & NR_GM_SEMI));
+        id = m.id;
+        nr_game_model_free(&m);
+        w32(ram, MODEL + 0x404 + 24, 0x0002043Eu);
+        CHECK(nr_game_model_read(ram, MODEL, 0, &m) && (m.f[1].flags & NR_GM_SEMI) && !(m.f[0].flags & NR_GM_SEMI) && m.id == id);
+        nr_game_model_free(&m);
+        CHECK(nr_game_model_sig(ram, MODEL, 0) != k);
+        w32(ram, MODEL + 0x404 + 24, 0x0002043Cu);
+        CHECK(nr_game_model_sig(ram, MODEL, 0) == k);
+        /* the funnel of the tornado: no light, so no normals; with light they are needed */
+        w32(ram, MODEL + 0x300, 0);
+        CHECK(!nr_game_model_read(ram, MODEL, 0, &m));
+        for (i = 0; i < 6; i++) w32(ram, MODEL + 0x404 + 24 * (u32)i, 0x0000042Eu);
+        CHECK(nr_game_model_read(ram, MODEL, 0, &m) && m.nv == 8 && m.nn == 0 && m.nf == 6 && (m.f[0].flags & NR_GM_SEMI) && nr_game_model_sig(ram, MODEL, 0));
+        nr_game_model_free(&m);
+        for (i = 0; i < 6; i++) w32(ram, MODEL + 0x404 + 24 * (u32)i, 0x0002043Cu);
+        w32(ram, MODEL + 0x300, 8);
+        CHECK(nr_game_model_sig(ram, MODEL, 0) == k);
+    }
     CHECK(!nr_game_model_read(ram, MODEL, 1, &m) && !nr_game_model_read(ram, 0x12345678u, 0, &m) && !nr_game_model_read(ram, 0x801FFFF0u, 0, &m));
     nr_game_track_free(&t);
     /* damaged memory: refused or read, never outside of it */
@@ -147,6 +171,7 @@ static void test_reader(void)
         }
         if (nr_game_track_read(bad, &t)) nr_game_track_free(&t);
         if (nr_game_model_read(bad, MODEL, 0, &m)) nr_game_model_free(&m);
+        nr_game_model_sig(bad, MODEL, (int)(rnd() % 4));
         for (k = 0; (int)k < nr_game_instances(bad) && k < 3; k++) { nr_game_instance g; nr_game_light l; if (nr_game_instance_get(bad, (int)k, &g)) nr_game_light_get(bad, g.light, &l); }
     }
     free(ram); free(bad);
@@ -168,6 +193,48 @@ static void on_tri(void *user, const u32 id[3], const float b[3][3])
         for (i = 0; i < g_ne; i++) if (g_e[i].a == q && g_e[i].b == p) { g_e[i].n++; break; }
         if (i == g_ne && g_ne < 200000) { g_e[g_ne].a = p; g_e[g_ne].b = q; g_e[g_ne++].n = 1; }
     }
+}
+
+/* the relief grows out of the flat ground while the camera comes nearer: a
+ * new vertex that appeared in its place would make the ground jump */
+static float g_off;
+static const nr_tess *g_tess;
+static void on_height(void *user, const u32 id[3], const float b[3][3])
+{
+    int k;
+    (void)user; (void)b;
+    g_nt++;
+    for (k = 0; k < 3; k++) g_off = fmaxf(g_off, fabsf(nr_tess_pos(g_tess, id[k])[1] - 900.0f));
+}
+static void test_growth(void)
+{
+    static const float at[3][3] = { { -2500, 900, 9000 }, { 2500, 900, 9000 }, { 0, 900, 13000 } }, up[3] = { 0, -1, 0 };
+    nr_tess *t = nr_tess_new();
+    nr_tess_params p;
+    float last = 0.0f, most = 0.0f;
+    int i, k, cut = 0;
+    g_tess = t;
+    p.tolerance = 0.45f; p.reach = 60000.0f; p.strength = 1.0f; p.depth = 5;
+    for (i = 0; i < 400; i++) {
+        nr_tess_tri in;
+        memset(&in, 0, sizeof(in));
+        p.focal = 5.0f * powf(1.02f, (float)i);
+        nr_tess_begin(t);
+        for (k = 0; k < 3; k++) {
+            in.id[k] = nr_tess_vertex(t, at[k]);
+            memcpy(in.n[k], up, 12); memcpy(in.rn[k], up, 12);
+            in.relief[k] = 70.0f;
+            in.w[k][0] = at[k][0] / 675.0f; in.w[k][1] = 3.3f; in.w[k][2] = at[k][2] / 675.0f;
+        }
+        g_nt = 0; g_off = 0.0f;
+        nr_tess_run(t, &in, &p, on_height, NULL);
+        if (g_nt > 1 && !cut) { cut = 1; CHECK(g_off < 6.0f); }
+        CHECK(fabsf(g_off - last) < 8.0f);
+        last = g_off;
+        most = fmaxf(most, g_off);
+    }
+    CHECK(cut && most > 20.0f);
+    nr_tess_free(t);
 }
 
 static void test_patches(void)
@@ -381,6 +448,22 @@ static void test_frame(void)
     w32(p->ram, NR_GS_OBJ_LIST, 0x801FFFF0u);
     CHECK(nr_gamestate_object(p, 0) == 0);
     w32(p->ram, NR_GS_OBJ_LIST, CAR);
+    {
+        /* a replay changes to a camera far away: the picture is drawn from the
+         * view record, the player's camera follows one picture later */
+        static const s16 m[3][3] = { { 4096, 0, 0 }, { 0, -4096, 0 }, { 0, 0, 4096 } }, other[3][3] = { { 0, 0, -4096 }, { 0, -4096, 0 }, { 4096, 0, 0 } };
+        const u32 view = WORK + 0x2000;
+        nr_gs_camera cam;
+        w32(p->ram, NR_GS_PLAYER_CARS, CAR);
+        w32(p->ram, NR_GS_VIEW_PTR0, view);
+        for (k = 0; k < 3; k++) { w32(p->ram, view + NR_GS_VIEW_MATRIX + 16 * k, 0x10000); w32(p->ram, view + NR_GS_VIEW_POS + 4 * k, 500000 + 1000 * (u32)k); w32(p->ram, NR_GS_CAM_POS + 4 * k, 2000); }
+        CHECK(nr_gamestate_camera(p, 0, &cam) && !cam.from_view);
+        CHECK(nr_gamestate_drawn_view(p, m, &cam) && cam.from_view && cam.pos[0] == 500000 && cam.pos[2] == 502000 && cam.fwd[2] == 1.0f);
+        CHECK(!nr_gamestate_drawn_view(p, other, &cam));
+        for (k = 0; k < 3; k++) w32(p->ram, NR_GS_CAM_POS + 4 * k, 500000 + 1000 * (u32)k);
+        CHECK(nr_gamestate_camera(p, 0, &cam) && cam.from_view);
+        w32(p->ram, NR_GS_PLAYER_CARS, 0);
+    }
     g = nr_scene_geom_new(p);
     CHECK(g != NULL);
     nr_gfx_defaults(&s);
@@ -405,7 +488,9 @@ static void test_frame(void)
         memset(v, 0, sizeof(*v));
         v->serial = 1;
         /* over the near end, looking along z and a little down */
-        v->cam[0] = (16000.0 + 5000.0) / 675.0; v->cam[1] = (500.0 + 4.0 * 230.0) * 16.0 / 675.0 + 4.0; v->cam[2] = 32000.0 / 675.0 - 3.0;
+        v->cam[0] = (16000.0 + 5000.0) / 675.0;
+        v->cam[1] = (500.0 + 4.0 * 230.0) * 16.0 / 675.0 + 4.0; v->cam[2] = 32000.0 / 675.0 - 3.0;
+        memcpy(v->eye, v->cam, sizeof(v->eye));
         v->rot[0] = 1; v->rot[4] = -1; v->rot[8] = 1;
         v->focal[0] = v->focal[1] = 240; v->centre[0] = 160; v->centre[1] = 120; v->clip[2] = 319; v->clip[3] = 239;
         v->player_obj = 0; v->nobj = 1;
@@ -445,6 +530,83 @@ static void test_frame(void)
         if (mode == 1) memcpy(flat, l->model[0][0].pos, 12);
         else CHECK(fabsf(l->model[0][0].pos[1] - flat[1]) < 0.12f * 675.0f);     /* moved to the drawn ground, a little */
     }
+    /* what the game places with the car's transform: a face of the car is
+     * ours, the glow of a prize is not; the faces blended from one frame to
+     * the next by the shield are blended in ours at once */
+    for (mode = 0; mode < 3; mode++) {
+        int blended = 0;
+        for (k = 0; k < 2; k++) {
+            c = &l->cmd[k];
+            c->tp_x = k ? 832 : 640; c->clut_x = 0; c->clut_y = k ? 480 : 490; c->uv_min_u = c->uv_min_v = 0; c->uv_max_u = c->uv_max_v = 31;
+            if (mode) c->flags |= RF_SEMI;
+            l->sc[k].obj = NR_SOBJ_FIRST; l->sc[k].model = 1; l->sc[k].view = 0; l->sc[k].ours = false;
+        }
+        for (i = 0; i < 6; i++) w32(p->ram, MODEL + 0x404 + 24 * i, mode == 1 ? 0x0002043Eu : 0x0002043Cu);
+        l->nx = 0; l->nplace = 0; l->model[0][0].pos[2] = 7000.0f + 675.0f * 3.0f;
+        nr_scene_geom_frame(g, l, &s);
+        CHECK(l->sc[0].ours && !l->sc[1].ours);
+        for (i = (int)l->x_from[0][1]; i < (int)l->x_from[0][2]; i++) blended += l->x[i].obj == NR_SOBJ_FIRST;
+        CHECK((blended > 0) == (mode == 1));
+    }
+    /* the funnel of the tornado: large, all of it blended, nobody's. Ours
+     * covers half of what is behind it and then does what the console does;
+     * the console's is not drawn, wherever its picture has moved to. Small,
+     * it is a prize on the road and stays the console's. */
+    for (k = 0; k < 16; k++) p->gpu.vram[490 * 1024 + k] |= 0x8000u;      /* no texel is solid */
+    for (mode = 0; mode < 3; mode++) {
+        const u32 page = 10u | (mode == 1 ? 2u : 1u) << 5;
+        const int size = mode == 2 ? 1 : 6;
+        int cover = 0, own = 0;
+        static const s8 q[8][3] = { { -1, -1, -1 }, { 1, -1, -1 }, { 1, 1, -1 }, { -1, 1, -1 }, { -1, -1, 1 }, { 1, -1, 1 }, { 1, 1, 1 }, { -1, 1, 1 } };
+        for (i = 0; i < 8; i++) for (k = 0; k < 3; k++) w16(p->ram, MODEL + 0x204 + 8 * (u32)i + 2 * (u32)k, (u16)(s16)(q[i][k] * (k == 2 ? 1700 : 600) * size));
+        w32(p->ram, MODEL + 0x300, 0);
+        for (i = 0; i < 6; i++) { w32(p->ram, MODEL + 0x404 + 24 * (u32)i, 0x0000042Eu); w32(p->ram, MODEL + 0x40C + 24 * (u32)i, 31u | page << 16); }
+        for (k = 0; k < 2; k++) {
+            c = &l->cmd[k];
+            c->flags |= RF_SEMI; c->semi_mode = (u8)(mode == 1 ? 2 : 1);
+            c->tp_x = k ? 832 : 640; c->clut_x = 0; c->clut_y = k ? 480 : 490; c->uv_min_u = c->uv_min_v = 40; c->uv_max_u = c->uv_max_v = 71;
+            c->v[0].r = 200; c->v[0].g = 100;
+            l->sc[k].obj = NR_SOBJ_OTHER; l->sc[k].model = 1; l->sc[k].view = 0; l->sc[k].ours = false;
+        }
+        l->nx = 0; l->nplace = 0; l->model[0][0].obj = -1; l->model[0][0].pos[2] = 7000.0f + 675.0f * 30.0f;
+        nr_scene_geom_frame(g, l, &s);
+        for (i = (int)l->x_from[0][1]; i < (int)l->x_from[0][2]; i++) {
+            const nr_rcmd *t = &l->xt[l->x[i].tex];
+            if (l->x[i].obj != NR_SOBJ_OTHER) continue;
+            if (t->flags & RF_TEXTURED) { own++; CHECK(t->semi_mode == (mode == 1 ? 2 : 1)); }
+            else { cover++; CHECK(t->semi_mode == 0 && l->x[i].v[0].c[0] == 0.0f); }
+        }
+        CHECK(l->sc[0].ours == (mode < 2) && !l->sc[1].ours && l->nplace == 0);
+        CHECK(mode < 2 ? cover > 0 && own == cover : !cover && !own);
+    }
+    for (k = 0; k < 16; k++) p->gpu.vram[490 * 1024 + k] &= 0x7FFFu;
+    l->model[0][0].obj = 0;
+    /* the backdrop ends with the first triangle on vertices of the track that
+     * has a picture of it */
+    for (mode = 0; mode < 2; mode++) {
+        const nr_scene_view *w = &l->view[0];
+        nr_game_track t;
+        CHECK(nr_game_track_read(p->ram, &t));
+        nr_rlist_clear(l);
+        for (i = 0; i < 4; i++) {
+            nr_rscene *sc;
+            c = nr_rlist_push(l);
+            c->type = R_TRI; c->flags = RF_TEXTURED | RF_PROJECTED | RF_PROJECTED_ALL | RF_PRECISE; c->tp_x = i == 2 || (mode && i == 0) ? 512 : 832; c->clut_y = 480;
+            sc = nr_rlist_scene(l, c);
+            sc->view = 0; sc->model = 0; sc->obj = i == 3 ? NR_SOBJ_SKY : i == 1 ? NR_SOBJ_OTHER : NR_SOBJ_WORLD;
+            for (k = 0; k < 3; k++) {
+                const float *q = t.v[t.tri[5].v[k]];
+                float d[3];
+                int j;
+                for (j = 0; j < 3; j++) d[j] = q[j] - (float)(w->cam[j] * 675.0) + (i == 0 && mode ? 700.0f : 10.0f);
+                sc->vp[k][0] = d[0]; sc->vp[k][1] = -d[1]; sc->vp[k][2] = d[2];
+            }
+        }
+        l->nview = 1; l->scene_from = 0; l->scene_end = l->n; l->nmodel[0] = 0;
+        nr_scene_geom_backdrop(g, l);
+        CHECK(l->sc[0].obj == NR_SOBJ_SKY && l->sc[1].obj == NR_SOBJ_SKY && l->sc[2].obj == NR_SOBJ_WORLD && l->sc[3].obj == NR_SOBJ_WORLD);
+        nr_game_track_free(&t);
+    }
     /* no track in memory: the console's picture stays */
     w32(p->ram, NR_GD_TRACK, 0);
     l->sc[0].ours = false;
@@ -463,6 +625,7 @@ int main(void)
     nr_log_set_level(NR_LOG_ERROR);
     test_reader();
     test_patches();
+    test_growth();
     test_rays();
     test_models();
     test_wear();

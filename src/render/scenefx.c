@@ -25,6 +25,7 @@ typedef struct { float x[3], y[3], l[3]; double c[3]; float r; } cascade;   /* w
 typedef struct {
     bool valid;
     int x, y, w, h;               /* VRAM rectangle */
+    int tw, th;                   /* pixels of its finished picture: they differ when one of two is without effects */
     u64 used;
 } slot;
 
@@ -36,7 +37,7 @@ typedef struct {
 } move;
 
 /* a semi-transparent or 2D primitive among the 3D, drawn after the solid ones */
-typedef struct { float z; u32 i; u8 pass; bool ours; } late;
+typedef struct { float z; u32 i; u8 pass; bool ours, over; } late;     /* over: an effect, not something that lies on the ground */
 
 struct nr_fx {
     nr_fx_ops o;
@@ -56,6 +57,9 @@ struct nr_fx {
     bool hist_ok[2];
     int expo[2];
     bool expo_ok[2];
+    int rays[2];                  /* per player: rays around the sun drawn last, and where the sun was */
+    bool rays_ok[2];
+    float rays_at[2][2];
     float jx, jy;                 /* jitter of this frame, native pixels */
     u32 seq[2];                   /* per player: where in the series of shifts */
     u64 shown[2];                 /* per player: vblank of the picture before */
@@ -68,10 +72,14 @@ struct nr_fx {
     int n, cap;
     late *late_list;              /* what is blended over the finished 3D */
     int nlate, late_cap;
+    bool ordered;                 /* NR_FXZ_ORDER is of this frame */
+    int order_fx;                 /* the buffer with the same for draw_effects, 0 = not drawn */
+    bool mask;                    /* NR_FXT_MASK holds where the effects of the game are in this view */
     vnormal *vn;
     u32 stamp;
     /* sky colours of the game, linear */
     float zenith[3], horizon[3];
+    struct { u32 id; float light; } lit[2][NR_SCENE_OBJS];     /* per player: baked light of the objects, followed slowly */
     bool sky_seen;                /* once in this race */
     float shake_v, shake_hit, last_speed;
     bool noise_ok, env_ok, lut_ok;
@@ -197,6 +205,8 @@ static bool has_rays(const nr_scene_settings *s) { return s->rt_reflections || s
 static bool has_mirror(const nr_scene_settings *s) { return s->reflections || s->probes || s->rt_reflections; }
 static bool has_fog(const nr_scene_settings *s) { return s->fog > 0.0f || s->weather != NR_SC_WX_CLEAR; }
 static bool has_bloom(const nr_scene_settings *s) { return s->bloom > 0.0f || s->lens_flare > 0.0f || s->lens_dirt > 0.0f; }
+/* the values kept from picture to picture: brightness, sight of the sun */
+static bool has_eye(const nr_scene_settings *s) { return s->auto_exposure || s->lens_flare > 0.0f || s->lens_dirt > 0.0f; }
 static bool has_air(const nr_scene_settings *s)
 {
     return has_fog(s) || s->god_rays || s->clouds > 0.0f || s->sky[0] || s->weather != NR_SC_WX_CLEAR;
@@ -224,12 +234,13 @@ static bool wants(const nr_scene_settings *s, int p)
     case NR_FXP_MBLUR: return s->motion_blur > 0.0f;
     case NR_FXP_DOF: return s->depth_of_field > 0.0f;
     case NR_FXP_BRIGHT: case NR_FXP_DOWN: case NR_FXP_UP: return has_bloom(s);
-    case NR_FXP_EXPO: return s->auto_exposure;
+    case NR_FXP_EXPO: return has_eye(s);
     case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: return s->smaa;
     case NR_FXP_LUT: return s->lut[0] != 0;
-    case NR_FXP_LIGHT: case NR_FXP_FINAL: return needs_3d(s);
+    case NR_FXP_LIGHT: case NR_FXP_FINAL: case NR_FXP_SHOW: case NR_FXP_EFFECT: return needs_3d(s);
     case NR_FXP_HUD: case NR_FXP_FILL: return s->hud_apart;
-    case NR_FXP_UPC: case NR_FXP_UPZ: case NR_FXP_UPM: case NR_FXP_UPO: return s->upscale;
+    case NR_FXP_UPC: case NR_FXP_UPZ: case NR_FXP_UPM: case NR_FXP_UPO: case NR_FXP_UPB: return s->upscale;
+    case NR_FXP_MASK: return s->auto_exposure || s->upscale || s->taa != NR_SC_TAA_OFF || s->motion_blur > 0.0f || s->depth_of_field > 0.0f;
     case NR_FXP_COPY: case NR_FXP_RESOLVE: return true;
     default: return false;
     }
@@ -238,7 +249,7 @@ static bool wants(const nr_scene_settings *s, int p)
 static const char *const k_prog_name[NR_FXP_COUNT] = {
     "ao", "blur", "light", "ssr", "fog", "rays", "air", "taa", "mblur", "dof", "bright", "down", "up", "expo", "final", "lut",
     "smaa1", "smaa2", "smaa3", "copy", "resolve", "probesky", "probeblur", "rtsun", "rtlight", "debug",
-    "hud", "fill", "upc", "upz", "upm", "upo"
+    "hud", "fill", "upc", "upz", "upm", "upo", "mask", "upb", "show", "effect"
 };
 
 /* the options of the programs, F_... in scenefx.fx */
@@ -279,7 +290,7 @@ bool nr_fx_can_trace(int p) { return p == NR_FXP_RTSUN || p == NR_FXP_RTLIGHT ||
 static const char *const k_body[NR_FXP_COUNT] = {
     k_fx_ao, k_fx_blur, k_fx_light, k_fx_ssr, k_fx_fog, k_fx_rays, k_fx_air, k_fx_taa, k_fx_mblur, k_fx_dof, k_fx_bright, k_fx_down,
     k_fx_up, k_fx_expo, k_fx_final, k_fx_lut, k_fx_smaa1, k_fx_smaa2, k_fx_smaa3, k_fx_copy, k_fx_resolve, k_fx_probesky, k_fx_probeblur, k_fx_rtsun, k_fx_rtlight, k_fx_debug,
-    k_fx_hud, k_fx_fill, k_fx_upc, k_fx_upz, k_fx_upm, k_fx_upo
+    k_fx_hud, k_fx_fill, k_fx_upc, k_fx_upz, k_fx_upm, k_fx_upo, k_fx_mask, k_fx_upb, k_fx_show, k_fx_effect
 };
 
 /* A section of scenefx.fx for the programs with all options in one: "#ifdef
@@ -389,11 +400,13 @@ static void forget(nr_fx *fx)
     memset(fx->hist, 0, sizeof(fx->hist));
     memset(fx->expo, 0, sizeof(fx->expo));
     fx->expo_ok[0] = fx->expo_ok[1] = false;
+    fx->rays_ok[0] = fx->rays_ok[1] = false;
     fx->last_w = fx->last_h = 0;
     fx->jx = fx->jy = 0.0f;
     memset(fx->seq, 0, sizeof(fx->seq));
     memset(fx->shown, 0, sizeof(fx->shown));
     memset(fx->hud_s, 0, sizeof(fx->hud_s));
+    memset(fx->lit, 0, sizeof(fx->lit));
     fx->zenith[0] = 0.10f; fx->zenith[1] = 0.22f; fx->zenith[2] = 0.50f;
     fx->horizon[0] = 0.42f; fx->horizon[1] = 0.50f; fx->horizon[2] = 0.62f;
     fx->shake_v = fx->shake_hit = fx->last_speed = 0.0f;
@@ -650,9 +663,9 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
     built:
         if (!ok) {
             NR_WARN("video", "scene effects: program '%s' not available: %s", k_prog_name[p], err[0] ? err : "out of memory");
-            if (p == NR_FXP_LIGHT || p == NR_FXP_FINAL || p == NR_FXP_COPY || p == NR_FXP_RESOLVE) { fx->ready = false; break; }
+            if (p == NR_FXP_LIGHT || p == NR_FXP_FINAL || p == NR_FXP_SHOW || p == NR_FXP_EFFECT || p == NR_FXP_COPY || p == NR_FXP_RESOLVE) { fx->ready = false; break; }
             if (p == NR_FXP_HUD || p == NR_FXP_FILL) fx->layer = false;
-            if (p >= NR_FXP_UPC && p <= NR_FXP_UPO) fx->up = false;
+            if ((p >= NR_FXP_UPC && p <= NR_FXP_UPO) || p == NR_FXP_UPB) fx->up = false;
             continue;
         }
         fx->prog[p] = true;
@@ -675,6 +688,7 @@ void nr_fx_reset(nr_fx *fx)
     if (fx->epoch != g_epoch) forget(fx);
     fx->sl[0].valid = fx->sl[1].valid = false;
     fx->hist_ok[0] = fx->hist_ok[1] = false;
+    fx->rays_ok[0] = fx->rays_ok[1] = false;
     fx->last_ok[0] = fx->last_ok[1] = false;
     fx->sky_seen = false;
     memset(fx->cs_ok, 0, sizeof(fx->cs_ok));
@@ -760,6 +774,15 @@ static void make_move(const nr_scene_view *v, const nr_scene_view *p, const nr_s
     m->ok = true;
 }
 
+/* another shot: the camera jumped, or looks elsewhere at once */
+static bool another_shot(const nr_scene_view *v, const nr_scene_view *p)
+{
+    double d = 0;
+    int i;
+    for (i = 0; i < 3; i++) d += (v->cam[i] - p->cam[i]) * (v->cam[i] - p->cam[i]);
+    return d > 12.0 * 12.0 || dot3(v->rot + 6, p->rot + 6) < 0.5f;
+}
+
 static void moves(const nr_fx *fx, const nr_scene_view *v, move *world, move *sky, move obj[NR_SCENE_OBJS])
 {
     const nr_scene_view *p = &fx->last[v->player & 1];
@@ -767,13 +790,7 @@ static void moves(const nr_fx *fx, const nr_scene_view *v, move *world, move *sk
     memset(world, 0, sizeof(*world));
     memset(sky, 0, sizeof(*sky));
     memset(obj, 0, sizeof(move) * NR_SCENE_OBJS);
-    if (!fx->last_ok[v->player & 1]) return;
-    {
-        /* a jump of the camera (another shot): no motion */
-        double d = 0;
-        for (i = 0; i < 3; i++) d += (v->cam[i] - p->cam[i]) * (v->cam[i] - p->cam[i]);
-        if (d > 12.0 * 12.0) return;
-    }
+    if (!fx->last_ok[v->player & 1]) return;      /* also after a jump of the camera (another shot) */
     make_move(v, p, NULL, NULL, world);
     *sky = *world;
     sky->b[0] = sky->b[1] = sky->b[2] = 0.0f;
@@ -925,6 +942,19 @@ static float baked_object(const nr_scene_view *v, int o)
     return b < 0.0f ? 1.0f : 0.02f + 0.98f * b;
 }
 
+/* the same for all objects of a view, on its way from the one of the picture
+ * before: from place to place it changes in steps */
+static void baked_objects(nr_fx *fx, const nr_scene_view *v, float o[NR_SCENE_OBJS])
+{
+    const int pl = v->player & 1;
+    int i, j;
+    for (i = 0; i < v->nobj; i++) {
+        o[i] = baked_object(v, i);
+        for (j = 0; fx->last_ok[pl] && j < NR_SCENE_OBJS; j++) if (fx->lit[pl][j].id == v->obj[i].id + 1u) { o[i] = fx->lit[pl][j].light + (o[i] - fx->lit[pl][j].light) * 0.2f; break; }
+    }
+    for (i = 0; i < NR_SCENE_OBJS; i++) { fx->lit[pl][i].id = i < v->nobj ? v->obj[i].id + 1u : 0; fx->lit[pl][i].light = i < v->nobj ? o[i] : 1.0f; }
+}
+
 /* where a view draws, in pixels of a target S times the display buffer */
 static bool clip_rect(const slot *sl, int x1, int y1, int x2, int y2, int sx, int sy, int o[4])
 {
@@ -943,7 +973,7 @@ static void draw_scene_buffer(nr_fx *fx, const nr_rlist *l, int si)
     const slot *sl = &fx->sl[si];
     move world[2], sky[2], (*obj)[NR_SCENE_OBJS];
     int sc[4] = { 0, 0, 0, 0 }, S = fx->s.internal_scale, m, k, z = 0;
-    float zero[4] = { 0, 0, 0, 0 }, last_z = 1e6f;
+    float zero[4] = { 0, 0, 0, 0 }, last_z = 1e6f, olight[2][NR_SCENE_OBJS];
     bool seen3d = false, depth = l->depth && fx->o.depth(fx->o.ctx, NR_FXZ_SCENE, fx->gw, fx->gh);
     const bool bake = g_probe && fx->s.scene.baked_light;
     u32 i;
@@ -951,7 +981,10 @@ static void draw_scene_buffer(nr_fx *fx, const nr_rlist *l, int si)
     fx->o.clear(fx->o.ctx, NR_FXT_GBUF0 + si, zero);
     fx->o.clear(fx->o.ctx, NR_FXT_PREV0 + si, zero);
     if (!obj) return;
-    for (m = 0; m < l->nview; m++) moves(fx, &l->view[m], &world[m], &sky[m], obj[m]);
+    for (m = 0; m < l->nview; m++) {
+        moves(fx, &l->view[m], &world[m], &sky[m], obj[m]);
+        if (bake) baked_objects(fx, &l->view[m], olight[m]);
+    }
     /* smooth normals: the faces around each vertex */
     fx->stamp++;
     for (i = l->scene_from; i < l->scene_end; i++) {
@@ -997,8 +1030,8 @@ static void draw_scene_buffer(nr_fx *fx, const nr_rlist *l, int si)
                 int o = s->obj - NR_SOBJ_FIRST;
                 id = v->obj[o].car ? 3.0f : 2.0f;
                 if (obj[s->view][o].ok) mv = &obj[s->view][o];
-                if (bake) obj_light = baked_object(v, o);
-            } else if (s->obj == NR_SOBJ_OTHER) id = 2.0f;
+                if (bake) obj_light = olight[s->view][o];
+            } else if (s->obj == NR_SOBJ_OTHER || s->obj == NR_SOBJ_EFFECT) id = 2.0f;
             else id = 1.0f + 8.0f * (float)s->mat;
             for (k = 0; k < 3; k++) {
                 float d = c->v[k].fw / UPM, p[3], nn[3], baked = obj_light;
@@ -1041,13 +1074,11 @@ static void draw_scene_buffer(nr_fx *fx, const nr_rlist *l, int si)
         /* our own geometry */
         for (m = 0; m < l->nview; m++) {
             const nr_scene_view *v = &l->view[m];
-            float olight[NR_SCENE_OBJS];
             xwork q;
             u32 n = l->x_from[m][1] - l->x_from[m][0];
             if (!n || !clip_rect(sl, v->clip[0], v->clip[1], v->clip[2], v->clip[3], S, S, sc) || !room(fx, (int)n * 3)) continue;
-            if (bake) for (k = 0; k < v->nobj; k++) olight[k] = baked_object(v, k);
             q.fx = fx; q.l = l; q.sl = sl; q.from = l->x_from[m][0]; q.to = l->x_from[m][1]; q.sx = q.sy = S;
-            q.g = fx->v; q.h = fx->pv; q.world = &world[m]; q.obj = obj[m]; q.light = bake ? olight : NULL;
+            q.g = fx->v; q.h = fx->pv; q.world = &world[m]; q.obj = obj[m]; q.light = bake ? olight[m] : NULL;
             xmake(&q);
             fx->n = (int)n * 3;
             flush_scene(fx, si, sc, NR_FXD_DEPTH);
@@ -1068,7 +1099,7 @@ static void draw_scene_buffer(nr_fx *fx, const nr_rlist *l, int si)
 
 /* ------------------------------------------------------------- the 3D with a depth buffer */
 
-static void keep_late(nr_fx *fx, float z, u32 i, u8 pass, bool ours)
+static void keep_late(nr_fx *fx, float z, u32 i, u8 pass, bool ours, bool over)
 {
     if (fx->nlate == fx->late_cap) {
         int nc = fx->late_cap ? fx->late_cap * 2 : 1024;
@@ -1076,19 +1107,56 @@ static void keep_late(nr_fx *fx, float z, u32 i, u8 pass, bool ours)
         if (!p) return;
         fx->late_list = p; fx->late_cap = nc;
     }
-    fx->late_list[fx->nlate].z = z; fx->late_list[fx->nlate].i = i; fx->late_list[fx->nlate].pass = pass; fx->late_list[fx->nlate++].ours = ours;
+    fx->late_list[fx->nlate].z = z; fx->late_list[fx->nlate].i = i; fx->late_list[fx->nlate].pass = pass; fx->late_list[fx->nlate].over = over; fx->late_list[fx->nlate++].ours = ours;
+}
+
+/* a puff of smoke or fire: one distance for all of it */
+static bool even_puff(const nr_rlist *l, u32 i)
+{
+    const nr_rvtx *v = l->cmd[i].v;
+    return in_scene(l, &l->cmd[i]) && l->sc[i].obj == NR_SOBJ_EFFECT && fabsf(v[0].fw - v[1].fw) + fabsf(v[0].fw - v[2].fw) < v[0].fw * 0.02f;
+}
+
+/* The console draws from back to front, but in steps, and what stands close
+ * together in any order. Its effects stay in its order, or black smoke and the
+ * fire in it change places from picture to picture. For ours to come between
+ * them (the funnel of the tornado in its clouds) they get the falling
+ * distances that fit those of the puffs best: neighbours that do not fall are
+ * given their mean. Nothing else goes behind the puff before it. */
+static void keep_order(nr_fx *fx, const nr_rlist *l)
+{
+    struct run { double sum; int n; } *r = (struct run *)malloc(sizeof(*r) * (size_t)(fx->nlate + 1));
+    int i, k = 0, left = 0;
+    float z = -1.0f;
+    if (!r) return;
+    for (i = 0; i < fx->nlate; i++) {
+        if (!fx->late_list[i].over || !even_puff(l, fx->late_list[i].i)) continue;
+        r[k].sum = fx->late_list[i].z; r[k++].n = 1;
+        while (k > 1 && r[k - 1].sum * r[k - 2].n > r[k - 2].sum * r[k - 1].n) { r[k - 2].sum += r[k - 1].sum; r[k - 2].n += r[k - 1].n; k--; }
+    }
+    for (i = 0, k = -1; i < fx->nlate; i++) {
+        late *q = &fx->late_list[i];
+        if (!q->over) continue;
+        if (even_puff(l, q->i)) {
+            if (!left) left = r[++k].n;
+            q->z = z = (float)(r[k].sum / r[k].n);
+            left--;
+        } else if (z >= 0.0f) q->z = fminf(q->z, z);
+    }
+    free(r);
 }
 
 static int cmp_late(const void *a, const void *b)
 {
     const late *p = (const late *)a, *q = (const late *)b;
+    if (p->over != q->over) return p->over ? 1 : -1;
     if (p->ours == q->ours && p->i == q->i) return (int)p->pass - (int)q->pass;
     if (p->z != q->z) return p->z > q->z ? -1 : 1;
     if (p->ours != q->ours) return p->ours ? -1 : 1;
     return p->i < q->i ? -1 : 1;
 }
 
-typedef struct { int what, pass, mode, sc[4]; } batch;
+typedef struct { int what, pass, mode, sc[4], z; } batch;       /* z: NR_FXZ_* */
 
 static void flush_prims(nr_fx *fx, int out, const batch *b)
 {
@@ -1107,6 +1175,63 @@ static void add_prim(nr_fx *fx, int out, batch *b, int what, int pass, int mode,
     fx->n += n;
 }
 
+static void use_depth(nr_fx *fx, int out, batch *b, int z)
+{
+    if (b->z == z) return;
+    flush_prims(fx, out, b);
+    fx->o.depth(fx->o.ctx, z, 0, 0);
+    b->z = z;
+}
+
+/* The console has no depth: what it draws later covers what is there. Its
+ * effects are made for that: the ring of the shock wave dips under the road,
+ * a flame stands in the middle of a car. So they are not compared with the
+ * distances of our geometry but with the order the console draws in: its
+ * solid triangles, those we replace included, go into a buffer that holds for
+ * every pixel which one came last, and an effect shows where none came after
+ * it. */
+static float order_of(const nr_rlist *l, u32 i, float ahead) { return ((float)(i - l->scene_from) + 1.0f + ahead) / ((float)(l->scene_end - l->scene_from) + 3.0f); }
+static void order_depth(nr_gvtx *t, int n, float d)
+{
+    int k;
+    for (k = 0; k < n; k++) { if (t[k].pad0 <= 0.0f) t[k].pad0 = 1.0f; t[k].pad1 = d * t[k].pad0; }
+}
+
+static bool draw_order(nr_fx *fx, const nr_rlist *l, const slot *sl, int depth, int out, int W, int H, int sx, int sy)
+{
+    batch b;
+    u32 i;
+    if (!fx->o.depth(fx->o.ctx, depth, W, H)) return false;
+    memset(&b, 0, sizeof(b));
+    b.z = depth;
+    fx->n = 0;
+    for (i = l->scene_from; i < l->scene_end; i++) {
+        const nr_rcmd *c = &l->cmd[i];
+        nr_gvtx t[6];
+        int sc[4], k, n;
+        if (c->type != R_TRI || ((c->flags & RF_SEMI) && !(c->flags & RF_TEXTURED)) || (in_scene(l, c) && l->sc[i].obj == NR_SOBJ_SKY)) continue;
+        if (!clip_rect(sl, c->clip_x1, c->clip_y1, c->clip_x2, c->clip_y2, sx, sy, sc)) continue;
+        n = nr_gpu_primitive(c, &fx->s, sx, sy, fx->jx, fx->jy, t);
+        for (k = 0; k < n; k++) { t[k].x -= (float)(sl->x * sx); t[k].y -= (float)(sl->y * sy); }
+        order_depth(t, n, order_of(l, i, 0.0f));
+        add_prim(fx, out, &b, NR_FXD_PRIM | NR_FXD_DEPTH, 0, 0, sc, t, n);
+    }
+    flush_prims(fx, out, &b);
+    return true;
+}
+
+/* does it stand in the air (one distance everywhere), or lie on something?
+ * The shadow of a car is plain and takes light away. */
+static bool stands(const nr_rlist *l, u32 i)
+{
+    const nr_rcmd *c = &l->cmd[i];
+    float lo, hi;
+    if (!(c->flags & RF_TEXTURED) && c->semi_mode == 2) return false;
+    if (!in_scene(l, c) || l->sc[i].obj != NR_SOBJ_WORLD) return true;
+    lo = fminf(c->v[0].fw, fminf(c->v[1].fw, c->v[2].fw)); hi = fmaxf(c->v[0].fw, fmaxf(c->v[1].fw, c->v[2].fw));
+    return hi < lo * 1.02f;
+}
+
 /* The picture of the 3D once more, into NR_FXT_COLOR0 + si: the backdrop as
  * the console draws it, then everything solid with a depth buffer (the
  * console's triangles that nr_rlist.x does not replace, and those of
@@ -1122,6 +1247,8 @@ static void draw_geometry(nr_fx *fx, const nr_rlist *l, int si, int ax, int ay)
     nr_gvtx t[6];
     u32 i;
     memset(&b, 0, sizeof(b));
+    b.z = NR_FXZ_GEOM;
+    fx->nlate = 0; fx->ordered = false;
     if (ax * ay > 1) {
         int in[1];
         if (!fx->o.texture(fx->o.ctx, NR_FXT_GEOM, W, H, NR_FXF_RGBA8, true)) return;
@@ -1129,6 +1256,13 @@ static void draw_geometry(nr_fx *fx, const nr_rlist *l, int si, int ax, int ay)
         out = NR_FXT_GEOM;
         run(fx, NR_FXP_COPY, out, W, H, all, 1, in);
     }
+    /* shadows and marks of the console, for the ground we raised: only those need its order here */
+    for (i = l->scene_from; i < l->scene_end && !fx->ordered; i++) {
+        const nr_rcmd *c = &l->cmd[i];
+        if ((c->flags & RF_SEMI) && (c->type == R_TRI || c->type == R_LINE) && in_scene(l, c) && l->sc[i].obj != NR_SOBJ_SKY && !l->sc[i].ours && !stands(l, i)) fx->ordered = true;
+    }
+    /* draws again what the picture shows already */
+    fx->ordered = fx->ordered && draw_order(fx, l, sl, NR_FXZ_ORDER, out, W, H, sx, sy);
     if (!fx->o.depth(fx->o.ctx, NR_FXZ_GEOM, W, H)) return;
     fx->n = 0; fx->nlate = 0;
     for (i = l->scene_from; i < l->scene_end; i++) {
@@ -1140,8 +1274,8 @@ static void draw_geometry(nr_fx *fx, const nr_rlist *l, int si, int ax, int ay)
         if (scene && !back) { seen3d = true; last_z = mean_z(c); }
         if (scene && l->sc[i].ours) continue;
         if (seen3d && !back && (semi || !scene)) {
-            if (!only && !scene) keep_late(fx, last_z, i, 0, false);
-            if (semi) keep_late(fx, last_z, i, 1, false);
+            if (!only && !scene) keep_late(fx, last_z, i, 0, false, true);
+            if (semi) keep_late(fx, scene ? mean_z(c) : last_z, i, 1, false, stands(l, i));
             if (only || !scene) continue;
         }
         if (!clip_rect(sl, c->clip_x1, c->clip_y1, c->clip_x2, c->clip_y2, sx, sy, sc)) continue;
@@ -1154,10 +1288,11 @@ static void draw_geometry(nr_fx *fx, const nr_rlist *l, int si, int ax, int ay)
         }
     }
     flush_prims(fx, out, &b);
+    keep_order(fx, l);
     for (vi = 0; vi < l->nview; vi++) {
         const nr_scene_view *v = &l->view[vi];
         xwork q;
-        for (i = l->x_from[vi][1]; i < l->x_from[vi][2]; i++) keep_late(fx, (l->x[i].v[0].p[2] + l->x[i].v[1].p[2] + l->x[i].v[2].p[2]) / 3.0f, i, 1, true);
+        for (i = l->x_from[vi][1]; i < l->x_from[vi][2]; i++) keep_late(fx, (l->x[i].v[0].p[2] + l->x[i].v[1].p[2] + l->x[i].v[2].p[2]) / 3.0f, i, 1, true, l->x[i].obj >= NR_SOBJ_FIRST);
         n = (int)(l->x_from[vi][1] - l->x_from[vi][0]) * 3;
         if (!n || !clip_rect(sl, v->clip[0], v->clip[1], v->clip[2], v->clip[3], sx, sy, sc) || !room(fx, n)) continue;
         memset(&q, 0, sizeof(q));
@@ -1169,7 +1304,8 @@ static void draw_geometry(nr_fx *fx, const nr_rlist *l, int si, int ax, int ay)
     if (fx->nlate) qsort(fx->late_list, (size_t)fx->nlate, sizeof(late), cmp_late);
     for (i = 0; i < (u32)fx->nlate; i++) {
         const late *q = &fx->late_list[i];
-        int mode;
+        int mode, depth = NR_FXZ_GEOM;
+        if (q->over) break;      /* sorted last: draw_effects */
         if (q->ours) {
             const nr_xtri *x = &l->x[q->i];
             const nr_scene_view *v = &l->view[x->view];
@@ -1181,11 +1317,13 @@ static void draw_geometry(nr_fx *fx, const nr_rlist *l, int si, int ax, int ay)
             if (!clip_rect(sl, c->clip_x1, c->clip_y1, c->clip_x2, c->clip_y2, sx, sy, sc)) continue;
             n = nr_gpu_primitive(c, &fx->s, sx, sy, fx->jx, fx->jy, t);
             mode = c->semi_mode;
-            /* what lies on a surface (shadows, marks) is drawn over it */
-            if (in_scene(l, c)) for (k = 0; k < n; k++) t[k].pad1 = NR_GV_NEAR / 0.98f;
+            /* without the order: what lies on a surface (shadows, marks) is drawn over it */
+            if (fx->ordered) { order_depth(t, n, order_of(l, q->i, 0.5f)); depth = NR_FXZ_ORDER; }
+            else if (in_scene(l, c)) for (k = 0; k < n; k++) t[k].pad1 = NR_GV_NEAR / 0.98f;
             else flat_depth(t, n, q->z, 0.97f);
         }
         for (k = 0; k < n; k++) { t[k].x -= (float)(sl->x * sx); t[k].y -= (float)(sl->y * sy); }
+        use_depth(fx, out, &b, depth);
         add_prim(fx, out, &b, NR_FXD_PRIM | NR_FXD_TEST, q->pass, mode, sc, t, n);
     }
     flush_prims(fx, out, &b);
@@ -1195,6 +1333,92 @@ static void draw_geometry(nr_fx *fx, const nr_rlist *l, int si, int ax, int ay)
         set4(fx->k[33], (float)ax, (float)ay, 1.0f / (float)W, 1.0f / (float)H);
         run(fx, NR_FXP_RESOLVE, color, fx->gw, fx->gh, all, 1, in);
     }
+}
+
+/* Effects of the game that stand at a place of their own (smoke, flames, the
+ * tornado, the glow of a lamp): how far, and how much nearer than that they
+ * may count, so that a puff is not cut by the ground it lies on. false: no
+ * place is known, or it belongs to a car (the shock wave, the plate before
+ * it): those follow the order of the console. */
+static bool own_place(const nr_rlist *l, u32 i, float *z, float *pull)
+{
+    const nr_rcmd *c = &l->cmd[i];
+    const nr_rscene *s = &l->sc[i];
+    float mid[3], r = 0.0f;
+    int k, j;
+    if (!in_scene(l, c) || !(c->flags & RF_PROJECTED_ALL) || (s->obj != NR_SOBJ_EFFECT && s->obj != NR_SOBJ_WORLD)) return false;
+    for (j = 0; j < 3; j++) mid[j] = (s->vp[0][j] + s->vp[1][j] + s->vp[2][j]) / 3.0f;
+    for (k = 0; k < 3; k++) { float d[3]; for (j = 0; j < 3; j++) d[j] = s->vp[k][j] - mid[j]; r = fmaxf(r, sqrtf(dot3(d, d))); }
+    *z = mean_z(c);
+    r = fminf(r * 0.5f, 2.0f * UPM);
+    *pull = fmaxf(*z - r, NR_GV_NEAR * 2.0f) / *z;
+    return true;
+}
+
+/* The effects of the game over the lit scene (cur) of one view, as the console
+ * mixes them: into NR_FXT_EFFECT, the scene in the console's colours. They are
+ * light and smoke already, and drawn with the scene they would get the
+ * shadows, the reflections and the haze of what is behind them, so that a lamp
+ * post showed through a black cloud. Not a layer like the HUD's: what many
+ * black puffs take away more than there is would be missing in the fire drawn
+ * over them. false: none there. */
+static bool draw_effects(nr_fx *fx, const nr_rlist *l, int si, int vi, const float uv[4], int cur)
+{
+    const slot *sl = &fx->sl[si];
+    const nr_scene_view *view = &l->view[vi];
+    const int S = fx->s.internal_scale, W = fx->gw, H = fx->gh, out = NR_FXT_EFFECT;
+    const float fog = has_fog(&fx->s.scene) ? 0.011f * (fx->s.scene.weather && fx->s.scene.fog < 0.25f ? 0.25f : fx->s.scene.fog) : 0.0f;
+    float z, pull;
+    bool first = true;
+    batch b;
+    int i, k, n, mode, sc[4], in[2];
+    nr_gvtx t[6];
+    if (!l->depth) return false;
+    for (i = 0; i < fx->nlate && !fx->late_list[i].over; i++) { }
+    if (i == fx->nlate) return false;
+    if (!fx->order_fx) {
+        bool need = false;
+        for (k = i; k < fx->nlate && !need; k++) need = !fx->late_list[k].ours && !own_place(l, fx->late_list[k].i, &z, &pull);
+        if (need && draw_order(fx, l, sl, NR_FXZ_ORDER_FX, out, W, H, S, S)) fx->order_fx = NR_FXZ_ORDER_FX;
+    }
+    in[0] = cur;
+    run(fx, NR_FXP_SHOW, out, W, H, uv, 1, in);
+    memset(&b, 0, sizeof(b));
+    b.z = -1;
+    fx->n = 0;
+    for (; i < fx->nlate; i++) {
+        const late *q = &fx->late_list[i];
+        int depth = NR_FXZ_SCENE;
+        if (q->ours) {
+            const nr_xtri *x = &l->x[q->i];
+            if (x->view != vi || !clip_rect(sl, view->clip[0], view->clip[1], view->clip[2], view->clip[3], S, S, sc)) continue;
+            nr_gpu_xtriangle(l, x, &fx->s, S, S, fx->jx, fx->jy, t);
+            n = 3; mode = l->xt[x->tex].semi_mode;
+        } else {
+            const nr_rcmd *c = &l->cmd[q->i];
+            if (!clip_rect(sl, c->clip_x1 > view->clip[0] ? c->clip_x1 : view->clip[0], c->clip_y1 > view->clip[1] ? c->clip_y1 : view->clip[1],
+                           c->clip_x2 < view->clip[2] ? c->clip_x2 : view->clip[2], c->clip_y2 < view->clip[3] ? c->clip_y2 : view->clip[3], S, S, sc)) continue;
+            n = nr_gpu_primitive(c, &fx->s, S, S, fx->jx, fx->jy, t);
+            mode = c->semi_mode;
+            if (own_place(l, q->i, &z, &pull)) {
+                /* what adds or takes light loses it in the haze */
+                const float left = q->pass && mode ? expf(-fog * z / UPM) : 1.0f;
+                for (k = 0; k < n; k++) { t[k].pad1 = NR_GV_NEAR / pull; t[k].r *= left; t[k].g *= left; t[k].b *= left; }
+            } else if (fx->order_fx) { order_depth(t, n, order_of(l, q->i, 0.5f)); depth = fx->order_fx; }
+            else flat_depth(t, n, q->z, 0.97f);
+        }
+        for (k = 0; k < n; k++) { t[k].x -= (float)(sl->x * S); t[k].y -= (float)(sl->y * S); }
+        if (first) { fx->o.depth(fx->o.ctx, depth, 0, 0); b.z = depth; first = false; }
+        use_depth(fx, out, &b, depth);
+        add_prim(fx, out, &b, NR_FXD_PRIM | NR_FXD_TEST, q->pass, mode, sc, t, n);
+    }
+    flush_prims(fx, out, &b);
+    if (fx->prog[NR_FXP_MASK]) {
+        in[0] = out; in[1] = cur;
+        run(fx, NR_FXP_MASK, NR_FXT_MASK, W, H, uv, 2, in);
+        fx->mask = true;
+    }
+    return true;
 }
 
 /* ------------------------------------------------------------- sun */
@@ -1597,9 +1821,9 @@ static int upscale_view(nr_fx *fx, const nr_rlist *l, int vi, int si, int cur)
     u.in_w = x1 - x0; u.in_h = y1 - y0;
     u.out_w = (int)((uv[2] - uv[0]) * (float)fx->tw + 0.5f); u.out_h = (int)((uv[3] - uv[1]) * (float)fx->th + 0.5f);
     if (u.in_w < 32 || u.in_h < 32) return cur;
-    u.color = whole ? cur : NR_FXT_UPC0 + pl; u.depth = NR_FXT_UPZ0 + pl; u.motion = NR_FXT_UPM0 + pl; u.out = NR_FXT_UPO0 + pl;
+    u.color = whole ? cur : NR_FXT_UPC0 + pl; u.depth = NR_FXT_UPZ0 + pl; u.motion = NR_FXT_UPM0 + pl; u.out = NR_FXT_UPO0 + pl; u.mask = NR_FXT_UPB0 + pl;
     if ((!whole && !tex(fx, u.color, u.in_w, u.in_h, NR_FXF_RGBA16F)) || !tex(fx, u.depth, u.in_w, u.in_h, NR_FXF_R32F) ||
-        !tex(fx, u.motion, u.in_w, u.in_h, NR_FXF_RGBA16F) || !tex(fx, u.out, u.out_w, u.out_h, NR_FXF_RGBA16F) ||
+        !tex(fx, u.motion, u.in_w, u.in_h, NR_FXF_RGBA16F) || !tex(fx, u.mask, u.in_w, u.in_h, NR_FXF_RGBA16F) || !tex(fx, u.out, u.out_w, u.out_h, NR_FXF_RGBA16F) ||
         (!whole && !tex(fx, NR_FXT_HIST0, fx->tw, fx->th, NR_FXF_RGBA16F))) return cur;
     in[0] = cur; in[1] = NR_FXT_GBUF0 + si; in[2] = NR_FXT_NOISE; in[3] = NR_FXT_PREV0 + si;
     u.near_z = 0.1f;
@@ -1607,6 +1831,8 @@ static int upscale_view(nr_fx *fx, const nr_rlist *l, int vi, int si, int cur)
     if (!whole) run(fx, NR_FXP_UPC, u.color, u.in_w, u.in_h, all, 1, in);
     run(fx, NR_FXP_UPZ, u.depth, u.in_w, u.in_h, all, 2, in);
     run(fx, NR_FXP_UPM, u.motion, u.in_w, u.in_h, all, 4, in);
+    if (fx->mask) { in[0] = NR_FXT_MASK; run(fx, NR_FXP_UPB, u.mask, u.in_w, u.in_h, all, 1, in); }
+    else { static const float none[4] = { 0, 0, 0, 0 }; fx->o.clear(fx->o.ctx, u.mask, none); }
     u.jitter[0] = fx->jx * (float)fx->s.internal_scale; u.jitter[1] = fx->jy * (float)fx->s.internal_scale;
     u.fov_y = 2.0f * atanf(k[2][2] * (uv[3] - uv[1]) * 0.5f);
     gone = l->display.frame - fx->shown[pl];
@@ -1630,7 +1856,7 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
     const int W = fx->gw, H = fx->gh, HW = (W + 1) / 2, HH = (H + 1) / 2, TW = fx->tw, TH = fx->th;
     const int color = NR_FXT_COLOR0 + si, gbuf = NR_FXT_GBUF0 + si, prev = NR_FXT_PREV0 + si, out = NR_FXT_OUT0 + si;
     static const float lum[3] = { 0.2126f, 0.7152f, 0.0722f }, grey[3] = { 0.94f, 0.98f, 1.04f };
-    float uv[4], sun[3], sv[3], w[3], bright;
+    float uv[4], sun[3], sv[3], w[3], bright, day;
     float (*k)[4] = fx->k;
     int cur, ldr, i, pl = v->player & 1;
     bool front, rays;
@@ -1657,6 +1883,9 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
     }
     set4(k[9], (float)(fx->t - floor(fx->t / 3600.0) * 3600.0), (float)(fx->frame & 63u), fx->jx / (float)sl->w, fx->jy / (float)sl->h);
     bright = clampf((fx->horizon[0] * 0.2126f + fx->horizon[1] * 0.7152f + fx->horizon[2] * 0.0722f) * 2.2f, 0.12f, 1.0f);
+    /* no sun to look into at night: its rays, haze and reflections in the lens
+     * would wash the dark picture out */
+    day = clampf(((fx->horizon[0] * 0.2126f + fx->horizon[1] * 0.7152f + fx->horizon[2] * 0.0722f) - 0.03f) * 9.0f, 0.12f, 1.0f);
     set4(k[10], 1.0f * bright, 0.93f * bright, 0.82f * bright, s->weather ? 0.6f : 3.0f);
     {
         /* the sky of rain and snow is grey */
@@ -1687,7 +1916,7 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
     if (front) {
         /* fades when the sun is far outside the picture */
         float ex = fmaxf(fmaxf(uv[0] - k[19][0], k[19][0] - uv[2]), 0.0f), ey = fmaxf(fmaxf(uv[1] - k[19][1], k[19][1] - uv[3]), 0.0f);
-        k[19][2] = clampf(1.0f - (ex + ey) * 2.0f, 0.0f, 1.0f) * clampf((sv[2] - 0.05f) * 6.0f, 0.0f, 1.0f) * (s->weather ? 0.25f : 1.0f);
+        k[19][2] = clampf(1.0f - (ex + ey) * 2.0f, 0.0f, 1.0f) * clampf((sv[2] - 0.05f) * 6.0f, 0.0f, 1.0f) * (s->weather ? 0.25f : 1.0f) * day;
     }
     {
         /* the frame before was drawn in the other display buffer */
@@ -1768,47 +1997,66 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
         cur = NR_FXT_HDR1;
     }
     if (fx->prog[NR_FXP_AIR]) {
-        int in[6] = { cur, gbuf, NR_FXT_FOG, NR_FXT_RAYS, fx->env_ok ? NR_FXT_ENV : NR_FXT_NOISE, NR_FXT_NOISE }, o = cur == NR_FXT_HDR0 ? NR_FXT_HDR1 : NR_FXT_HDR0;
+        int in[6] = { cur, gbuf, NR_FXT_FOG, fx->prog[NR_FXP_RAYS] ? NR_FXT_RAYS0 + pl * 2 + fx->rays[pl] : NR_FXT_NOISE, fx->env_ok ? NR_FXT_ENV : NR_FXT_NOISE, NR_FXT_NOISE }, o = cur == NR_FXT_HDR0 ? NR_FXT_HDR1 : NR_FXT_HDR0;
         if (fx->prog[NR_FXP_FOG]) {
             int fi[6] = { NR_FXT_NOISE, gbuf, NR_FXT_NOISE, has_shadows(s) ? NR_FXT_SHADOW : NR_FXT_NOISE, NR_FXT_NOISE, NR_FXT_NOISE };
+            set4(k[33], day, 0, 0, 0);
             run(fx, NR_FXP_FOG, NR_FXT_FOG, HW, HH, uv, 6, fi);
         }
         if (fx->prog[NR_FXP_RAYS]) {
-            int ri[2] = { NR_FXT_NOISE, gbuf };
-            if (k[19][2] > 0.0f) run(fx, NR_FXP_RAYS, NR_FXT_RAYS, HW, HH, uv, 2, ri);
+            int ri[2] = { NR_FXT_RAYS0 + pl * 2 + fx->rays[pl], gbuf };
+            if (k[19][2] > 0.0f) {
+                set4(k[33], fx->rays_ok[pl] ? 1.0f : 0.0f, fx->rays_at[pl][0] - k[19][0], fx->rays_at[pl][1] - k[19][1], 0);
+                fx->rays[pl] ^= 1;
+                in[3] = NR_FXT_RAYS0 + pl * 2 + fx->rays[pl];
+                run(fx, NR_FXP_RAYS, in[3], HW, HH, uv, 2, ri);
+                fx->rays_at[pl][0] = k[19][0]; fx->rays_at[pl][1] = k[19][1];
+            }
+            fx->rays_ok[pl] = k[19][2] > 0.0f;
         }
         set4(k[34], fx->env_ok ? 1.0f : 0.0f, 1.0f, 0, 0);
         run(fx, NR_FXP_AIR, o, W, H, uv, 6, in);
         cur = o;
     }
+    fx->mask = false;
+    if (draw_effects(fx, l, si, vi, uv, cur)) {
+        const bool eye = fx->prog[NR_FXP_EXPO] && fx->expo_ok[pl];
+        int in[3] = { cur, NR_FXT_EFFECT, eye ? NR_FXT_EXPO0 + pl * 2 + fx->expo[pl] : NR_FXT_NOISE }, o = cur == NR_FXT_HDR0 ? NR_FXT_HDR1 : NR_FXT_HDR0;
+        set4(k[33], eye ? 1.0f : 0.0f, 0, 0, 0);
+        run(fx, NR_FXP_EFFECT, o, W, H, uv, 3, in);
+        cur = o;
+    }
     /* ---- time */
     if (fx->up) cur = upscale_view(fx, l, vi, si, cur);
     else if (fx->prog[NR_FXP_TAA]) {
-        int o = NR_FXT_HIST0 + (fx->hist[pl] ^ 1), in[4] = { cur, gbuf, NR_FXT_HIST0 + fx->hist[pl], prev };
+        int o = NR_FXT_HIST0 + (fx->hist[pl] ^ 1), in[5] = { cur, gbuf, NR_FXT_HIST0 + fx->hist[pl], prev, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE };
         float up2 = (float)TW / (float)W;
         set4(k[33], fx->hist_ok[pl] && fx->last_ok[pl] ? 1.0f : 0.0f, up2, up2 > 1.5f ? 0.8f : 1.0f, up2 > 1.5f ? 1.1f : 2.6f);
-        run(fx, NR_FXP_TAA, o, TW, TH, uv, 4, in);
+        set4(k[34], fx->mask ? 1.0f : 0.0f, 0, 0, 0);
+        run(fx, NR_FXP_TAA, o, TW, TH, uv, 5, in);
         cur = o;
         fx->hist[pl] ^= 1;
         fx->hist_ok[pl] = true;
     }
     if (fx->prog[NR_FXP_MBLUR] && fx->last_ok[pl]) {
-        int in[4] = { cur, gbuf, NR_FXT_NOISE, prev };
+        int in[4] = { cur, gbuf, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE, prev };
+        set4(k[33], fx->mask ? 1.0f : 0.0f, 0, 0, 0);
         run(fx, NR_FXP_MBLUR, NR_FXT_POST0, TW, TH, uv, 4, in);
         cur = NR_FXT_POST0;
     }
     if (fx->prog[NR_FXP_DOF]) {
-        int in[2] = { cur, gbuf }, o = cur == NR_FXT_POST0 ? NR_FXT_POST1 : NR_FXT_POST0;
-        run(fx, NR_FXP_DOF, o, TW, TH, uv, 2, in);
+        int in[3] = { cur, gbuf, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE }, o = cur == NR_FXT_POST0 ? NR_FXT_POST1 : NR_FXT_POST0;
+        set4(k[33], fx->mask ? 1.0f : 0.0f, 0, 0, 0);
+        run(fx, NR_FXP_DOF, o, TW, TH, uv, 3, in);
         cur = o;
     }
     /* ---- lens */
     if (fx->prog[NR_FXP_EXPO]) {
         float all[4] = { 0, 0, 1, 1 };
-        int in[3] = { cur, NR_FXT_EXPO0 + pl * 2 + fx->expo[pl], gbuf };
-        set4(k[33], fx->expo_ok[pl] ? 1.0f : 0.0f, 0, 0, 0);
+        int in[4] = { cur, NR_FXT_EXPO0 + pl * 2 + fx->expo[pl], gbuf, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE };
+        set4(k[33], fx->expo_ok[pl] ? 1.0f : 0.0f, fx->mask ? 1.0f : 0.0f, 0, 0);
         fx->expo[pl] ^= 1;
-        run(fx, NR_FXP_EXPO, NR_FXT_EXPO0 + pl * 2 + fx->expo[pl], 1, 1, all, 3, in);
+        run(fx, NR_FXP_EXPO, NR_FXT_EXPO0 + pl * 2 + fx->expo[pl], 1, 1, all, 4, in);
         fx->expo_ok[pl] = true;
     }
     if (fx->prog[NR_FXP_BRIGHT] && fx->prog[NR_FXP_DOWN] && fx->prog[NR_FXP_UP]) {
@@ -1832,7 +2080,7 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
         bool smaa = s->smaa && fx->prog[NR_FXP_SMAA1] && fx->prog[NR_FXP_SMAA2] && fx->prog[NR_FXP_SMAA3];
         int in[6] = { cur, gbuf, NR_FXT_UP0, NR_FXT_EXPO0 + pl * 2 + fx->expo[pl], NR_FXT_NOISE, NR_FXT_NOISE };
         if (!has_bloom(s)) in[2] = NR_FXT_NOISE;
-        if (!s->auto_exposure) in[3] = NR_FXT_NOISE;
+        if (!has_eye(s)) in[3] = NR_FXT_NOISE;
         if (s->camera_shake > 0.0f) {
             /* the road felt through the camera, and a jolt when the car hits something */
             float a = s->camera_shake * (0.0016f * clampf(v->speed / 60.0f, 0.0f, 1.3f) + fx->shake_hit * 0.010f);
@@ -1867,23 +2115,26 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
 }
 
 /* all textures of the settings; false when one cannot be made */
-static bool make_textures(nr_fx *fx, int si)
+static bool make_textures(nr_fx *fx, int si, bool depth)
 {
     const nr_scene_settings *s = &fx->s.scene;
     const int W = fx->gw, H = fx->gh, HW = (W + 1) / 2, HH = (H + 1) / 2, TW = fx->tw, TH = fx->th;
     int i, w = TW, h = TH;
     bool ok = tex(fx, NR_FXT_COLOR0 + si, W, H, NR_FXF_RGBA8) && tex(fx, NR_FXT_GBUF0 + si, W, H, NR_FXF_RGBA16F) &&
               tex(fx, NR_FXT_PREV0 + si, W, H, NR_FXF_RGBA32F) && tex(fx, NR_FXT_OUT0 + si, TW, TH, NR_FXF_RGBA8) && tex(fx, NR_FXT_HDR0, W, H, NR_FXF_RGBA16F);
-    if (ok && (has_mirror(s) || has_air(s))) ok = tex(fx, NR_FXT_HDR1, W, H, NR_FXF_RGBA16F);
+    if (ok && fx->prog[NR_FXP_MASK]) ok = tex(fx, NR_FXT_MASK, W, H, NR_FXF_RGBA16F);
+    if (ok && depth) ok = tex(fx, NR_FXT_EFFECT, W, H, NR_FXF_RGBA8);
+    if (ok && (has_mirror(s) || has_air(s) || depth)) ok = tex(fx, NR_FXT_HDR1, W, H, NR_FXF_RGBA16F);
     if (ok && s->rt_shadows) ok = tex(fx, NR_FXT_RTSUN, W, H, NR_FXF_RGBA16F) && tex(fx, NR_FXT_RTSUN2, W, H, NR_FXF_RGBA16F);
     if (ok && (s->ao || s->rt_light)) ok = tex(fx, NR_FXT_AO, HW, HH, NR_FXF_RGBA16F) && tex(fx, NR_FXT_AO2, HW, HH, NR_FXF_RGBA16F);
     if (ok && has_shadows(s)) ok = tex(fx, NR_FXT_SHADOW, SHADOW_SIZE, SHADOW_SIZE, NR_FXF_RGBA16F);
-    if (ok && has_air(s)) ok = tex(fx, NR_FXT_FOG, HW, HH, NR_FXF_RGBA16F) && tex(fx, NR_FXT_RAYS, HW, HH, NR_FXF_RGBA16F);
+    if (ok && has_air(s)) ok = tex(fx, NR_FXT_FOG, HW, HH, NR_FXF_RGBA16F);
+    if (ok && s->god_rays) for (i = 0; i < 4 && ok; i++) ok = tex(fx, NR_FXT_RAYS0 + i, HW, HH, NR_FXF_RGBA16F);
     if (ok && s->taa) ok = tex(fx, NR_FXT_HIST0, TW, TH, NR_FXF_RGBA16F) && tex(fx, NR_FXT_HIST1, TW, TH, NR_FXF_RGBA16F);
     if (ok && (s->motion_blur > 0.0f || s->depth_of_field > 0.0f)) ok = tex(fx, NR_FXT_POST0, TW, TH, NR_FXF_RGBA16F) && tex(fx, NR_FXT_POST1, TW, TH, NR_FXF_RGBA16F);
     if (ok && (s->smaa || fx->lut_ok || fx->debug)) ok = tex(fx, NR_FXT_LDR0, TW, TH, NR_FXF_RGBA8) && tex(fx, NR_FXT_LDR1, TW, TH, NR_FXF_RGBA8);
     if (ok && s->smaa) ok = tex(fx, NR_FXT_EDGE, TW, TH, NR_FXF_RGBA8) && tex(fx, NR_FXT_AREA, TW, TH, NR_FXF_RGBA8);
-    if (ok && s->auto_exposure) for (i = 0; i < 4 && ok; i++) ok = tex(fx, NR_FXT_EXPO0 + i, 1, 1, NR_FXF_RGBA16F);
+    if (ok && has_eye(s)) for (i = 0; i < 4 && ok; i++) ok = tex(fx, NR_FXT_EXPO0 + i, 1, 1, NR_FXF_RGBA16F);
     if (ok && has_bloom(s))
         for (i = 0; i < 6 && ok; i++) {
             w = w > 2 ? (w + 1) / 2 : 1; h = h > 2 ? (h + 1) / 2 : 1;
@@ -1929,7 +2180,7 @@ static void draw_over(nr_fx *fx, const nr_rlist *l, u32 from, u32 to, int si, nr
 {
     const slot *sl = &fx->sl[si];
     nr_gfx_settings s = fx->s;
-    const int S = fx->layer ? fx->hud_s[si] : fx->tw / (sl->w > 0 ? sl->w : 1), out = (fx->layer ? NR_FXT_HUD0 : NR_FXT_OUT0) + si;
+    const int S = fx->layer ? fx->hud_s[si] : sl->tw / (sl->w > 0 ? sl->w : 1), out = (fx->layer ? NR_FXT_HUD0 : NR_FXT_OUT0) + si;
     u32 i;
     (void)st;
     s.dithering = false;      /* its pattern belongs to the console's pixels */
@@ -1971,6 +2222,8 @@ static void follow(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st)
         if (!sl->valid) continue;
         for (i = 0; i < l->n && sl->valid; i++) {
             const nr_rcmd *c = &l->cmd[i];
+            /* the game ends a list with a copy of two pixels onto themselves */
+            if (c->type == R_COPY && c->sx == c->x && c->sy == c->y) continue;
             if (c->type == R_FILL || c->type == R_UPLOAD || c->type == R_COPY) { if (hits(sl, c->x, c->y, c->w, c->h)) sl->valid = false; }
             else if (c->clip_x2 >= sl->x && c->clip_x1 < sl->x + sl->w && c->clip_y2 >= sl->y && c->clip_y1 < sl->y + sl->h) {
                 drawn = true;
@@ -2040,7 +2293,7 @@ static void split_frame(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, i
     int si = take_slot(fx, l, l->area[0], l->area[1], &top), in[1];
     slot *sl = &fx->sl[si];
     float uv[4], all[4] = { 0, 0, 1, 1 };
-    fx->gw = fx->tw = sl->w * S; fx->gh = fx->th = sl->h * S;
+    fx->gw = fx->tw = sl->tw = sl->w * S; fx->gh = fx->th = sl->th = sl->h * S;
     nr_gpu_replay_part(st, l, 0, l->hud_from, &fx->s, sx, sy, ops);
     part_of(sl, l->area[0], l->area[1], l->area[2], l->area[3], uv);
     in[0] = NR_FXT_COLOR0 + si;
@@ -2084,7 +2337,14 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     up = s->taa == NR_SC_TAA_TSR && fx->gw <= 2048 ? 2 : 1;
     fx->tw = fx->gw * up; fx->th = fx->gh * up;
     if (fx->up) { fx->tw = (int)((float)sl->w * fx->s.upscale_out + 0.5f); fx->th = (int)((float)sl->h * fx->s.upscale_out + 0.5f); }
+    sl->tw = fx->tw; sl->th = fx->th;
     if (fx->tw != fx->last_w || fx->th != fx->last_h) { fx->hist_ok[0] = fx->hist_ok[1] = false; fx->last_w = fx->tw; fx->last_h = fx->th; }
+    /* nothing of the shot before is of use in another one: not the pictures
+     * the upscaler and TAA add up, not the exposure the eye had there */
+    for (k = 0; k < l->nview; k++) {
+        const int pl = l->view[k].player & 1;
+        if (fx->last_ok[pl] && another_shot(&l->view[k], &fx->last[pl])) fx->last_ok[pl] = fx->hist_ok[pl] = fx->expo_ok[pl] = fx->rays_ok[pl] = false;
+    }
     fx->jx = fx->jy = 0.0f;
     if (fx->prog[NR_FXP_TAA] || fx->up) {
         /* each player goes through the whole series: with one list per half
@@ -2099,9 +2359,13 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     nr_gpu_replay_part(st, l, 0, l->scene_end, &fx->s, sx, sy, ops);
     st->jx = st->jy = 0.0f;
     t0 = nr_time_ns();
-    if (make_textures(fx, si) && (!fx->layer || view_layer(fx, l, si, top))) {
+    if (make_textures(fx, si, l->depth) && (!fx->layer || view_layer(fx, l, si, top))) {
         fx->o.grab(fx->o.ctx, NR_FXT_COLOR0 + si, sl->x, sl->y, sl->w, sl->h);
-        if (l->depth) draw_geometry(fx, l, si, sx / S > 0 ? sx / S : 1, sy / S > 0 ? sy / S : 1);
+        fx->order_fx = 0;
+        if (l->depth) {
+            draw_geometry(fx, l, si, sx / S > 0 ? sx / S : 1, sy / S > 0 ? sy / S : 1);
+            if (fx->ordered && sx <= S && sy <= S) fx->order_fx = NR_FXZ_ORDER;      /* of the same size: no need to draw it again */
+        }
         draw_scene_buffer(fx, l, si);
         if (top) {
             /* parts of the buffer no camera covers */
@@ -2159,7 +2423,7 @@ int nr_fx_picture(nr_fx *fx, const nr_rdisplay *d, int *w, int *h)
     for (k = 0; k < 2; k++) {
         const slot *sl = &fx->sl[k];
         if (!sl->valid || (int)d->disp_x != sl->x || (int)d->disp_y != sl->y) continue;
-        *w = fx->tw; *h = fx->th;
+        *w = sl->tw; *h = sl->th;
         return NR_FXT_OUT0 + k;
     }
     if (fx->lut_ok) {

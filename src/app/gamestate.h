@@ -95,6 +95,11 @@ u32 nr_gamestate_object(psx *p, int i);
 int nr_gamestate_cars(psx *p, nr_gs_car *out, int max);
 /* camera of player 0 or 1; false when not in a race */
 bool nr_gamestate_camera(psx *p, int player, nr_gs_camera *c);
+/* the view record whose orientation is m (rows right, down, forward; 4096 =
+ * 1.0), wherever the player's camera is: when a replay changes to another
+ * camera the picture is drawn from the record while the player's camera is
+ * still at the old place. false: neither record has that orientation */
+bool nr_gamestate_drawn_view(psx *p, const s16 m[3][3], nr_gs_camera *c);
 /* the 24 SPU voices: which ones the game places in the world, where, and for
  * which player. cam: the cameras of the first n players (n may be 0).
  * Returns false (all unplaced) when not in a race. */

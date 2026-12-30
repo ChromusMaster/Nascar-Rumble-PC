@@ -152,6 +152,24 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
+### Validated on the branch `claude-features-v5` (2026-12-30)
+
+The faults of the user's six recordings of replays ([CHANGELOG](../CHANGELOG.md)).
+Every frame of the recordings (157,972, of them 72,001 different pictures)
+was searched by a program for what shows for one picture only; the strongest
+of these places were looked at. The same faults were then made again on this
+engine without a window, with the user's settings, and each picture compared
+with the console's own of the same field.
+
+| Item | How it was validated |
+|---|---|
+| Cuts of the camera, results panel, prizes, backdrop, light, detail of the ground | a driven race of four laps on Copper Canyon and its replay, and parts of races on two more tracks (city at night, valley), before and after; the shield begins and ends in the same field as on the console |
+| Flashes left | blocks of the picture that flash in ours and not on the console, the user's settings, 220 fields: 365 to 230 (valley), 253 to 168 (city); those looked at are posts and fences passing by |
+| Tornado, smoke, fire | the tornado, and each other prize, set off in a driven race, each picture beside the console's own of the same field: city at night (every prize; the tornado passing behind a bridge) and valley by day (the tornado); every picture of 40 to 80 fields in a row for what shows once only. Not judged in a window yet |
+| Tests | CTest 12/12 (GCC Release, warnings as errors; new cases in `scene`, `geometry` and `unit`); `nrtests` 6,562 ok with the disc and `NR_TEST_GEOMETRY=1`, golden values unchanged |
+| Renderers | `nr_render_check`, each case in a process of its own: 20 of 20 scenes within their limits; DLSS, FSR 2 and FSR 3: 8 of 8. `hud_cas9` fails after `hud_cas` in the same process and passes alone, before these changes too (Direct3D 9, not looked into) |
+| Not run | whole races in a window, the other tracks, split screen by eye, other graphics cards |
+
 ### Validated on the branch `claude-features-v4` (2026-12-28)
 
 | Item | How it was validated |

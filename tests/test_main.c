@@ -2010,6 +2010,17 @@ static void test_pgxp(void)
     tri[2][0].x = 36; tri[2][0].y = 24; tri[2][0].w = 3020.0f;
     CHECK(nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])tri, n, pick));
     CHECK(tri[0][pick[0]].w == 3000.0f);
+    /* a corner the triangle before has already: the two meet there */
+    for (i = 0; i < 3; i++) { unsigned k; for (k = 0; k < NR_PGXP_CAND; k++) tri[i][k].old = tri[i][k].shared = 0; }
+    n[0] = 2; n[1] = n[2] = 1;
+    tri[0][0].w = 1450.0f; tri[0][1].w = 2340.0f; tri[1][0].w = 1740.0f; tri[2][0].w = 1930.0f;
+    CHECK(nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])tri, n, pick) && pick[0] == 0);
+    tri[0][1].shared = 1;
+    CHECK(nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])tri, n, pick) && pick[0] == 1);
+    /* a wall of the frame before and the smoke of the next: no mixture */
+    tri[0][0].w = 1820.0f; tri[0][0].old = 0; tri[0][1].w = 1000.0f; tri[0][1].old = 1; tri[0][1].shared = 0;
+    tri[1][0].w = 1090.0f; tri[1][0].old = 1; tri[2][0].w = 1110.0f; tri[2][0].old = 1;
+    CHECK(nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])tri, n, pick) && pick[0] == 1);
     /* many vertices: each keeps its own entry */
     for (i = 0; i < 20000; i++) nr_pgxp_store(c, i * 7919u + 1u, (float)i, 0.0f, 100.0f);
     for (i = 0; i < 20000; i++) if (nr_pgxp_find(c, i * 7919u + 1u, v) != 1 || v[0].x != (float)i) break;
@@ -2061,6 +2072,32 @@ static void test_pgxp_cpu(void)
     p->cpu.r[6] = 160; pgxp_cpu(p, 0xA4A60004u);
     p->cpu.r[6] = 96; pgxp_cpu(p, 0xA4A60006u);
     CHECK_EQ(nr_pgxp_find(c, 0x006000A0u, v), 0);
+    /* a half left alone long ago (a word of the stack): the next pair does not
+     * get out of step with it */
+    p->cpu.r[6] = 77; pgxp_cpu(p, 0xA4A6000Au);                           /* sh    a2, 10(a1) */
+    for (i = 0; i < NR_PGXP_PAIR + 1u; i++) pgxp_cpu(p, 0xA4A60010u + 4u * i);
+    pgxp_cpu(p, 0x84830000u); p->cpu.r[3] = 0x64;                         /* lh    v1, 0(a0) */
+    pgxp_cpu(p, 0xA4A30008u);                                             /* sh    v1, 8(a1) */
+    p->cpu.r[6] = 31; pgxp_cpu(p, 0xA4A6000Au);
+    CHECK_EQ(nr_pgxp_find(c, 0x004D0064u, v), 0);
+    CHECK_EQ(nr_pgxp_find(c, 0x001F0064u, v), 1);
+    /* the middle of a puff on the pixel of a wall, and its size on the pixel
+     * of something else: the corner has the distance of the puff */
+    nr_pgxp_store(c, 0x00140014u, 20.5f, 20.5f, 9000.0f);
+    nr_pgxp_store(c, 0x00460082u, 130.2f, 70.3f, 5000.0f);
+    for (i = 0; i < NR_PGXP_LAST; i++) nr_pgxp_store(c, 0x00200100u + i, 256.0f + (float)i, 32.0f, 100.0f);
+    nr_pgxp_store(c, 0x00460082u, 130.4f, 70.1f, 800.0f);
+    psx_ram_w32(p, a, 0x00460082u); psx_ram_w32(p, a + 4, 0x00140014u);
+    pgxp_cpu(p, 0x84830000u); p->cpu.r[3] = 130;                          /* lh    v1, 0(a0) */
+    pgxp_cpu(p, 0x84820004u); p->cpu.r[2] = 20;                           /* lh    v0, 4(a0) */
+    pgxp_cpu(p, 0x00623823u); p->cpu.r[7] = 110;                          /* subu  a3, v1, v0 */
+    pgxp_cpu(p, 0xA4A70004u);                                             /* sh    a3, 4(a1) */
+    pgxp_cpu(p, 0x84830002u); p->cpu.r[3] = 70;
+    pgxp_cpu(p, 0x84820006u); p->cpu.r[2] = 20;
+    pgxp_cpu(p, 0x00623821u); p->cpu.r[7] = 90;                           /* addu  a3, v1, v0 */
+    pgxp_cpu(p, 0xA4A70006u);
+    CHECK_EQ(nr_pgxp_find(c, 0x005A006Eu, v), 1);
+    CHECK(v[0].w == 800.0f && v[0].x > 110.3f && v[0].x < 110.5f && v[0].y > 90.0f && v[0].y < 90.2f);
     /* a loop counter that starts at a word equal to a vertex on (0,0) */
     nr_pgxp_store(c, 0u, 0.0f, 0.0f, 1568.0f);
     nr_pgxp_store(c, 5u, 5.25f, 0.5f, 1568.0f);

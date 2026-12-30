@@ -187,7 +187,7 @@ static u32 middle(nr_tess *t, const patch *o, u32 a, u32 b, const float ba[3], c
 {
     u32 lo = a < b ? a : b, hi = a < b ? b : a, h = (lo * 0x9E3779B1u ^ hi * 0x85EBCA77u), i, id = NONE;
     eslot *s = NULL;
-    float c[3], d = 0, l = 0, bend, relief, px, scale;
+    float c[3], d = 0, l = 0, bend, relief, need, scale;
     int k;
     h ^= h >> 15;
     for (k = 0; k < 3; k++) m[k] = (ba[k] + bb[k]) * 0.5f;
@@ -208,11 +208,18 @@ static u32 middle(nr_tess *t, const patch *o, u32 a, u32 b, const float ba[3], c
             scale = o->s->focal / (d > 40.0f ? d : 40.0f);
             bend = (e.of < 3 ? o->bend[e.of] : o->bend_max) / (float)(1 << (2 * e.lv));
             relief = e.of < 3 ? o->in->relief[e.of] + o->in->relief[(e.of + 1) % 3] : o->in->relief[0] + o->in->relief[1] + o->in->relief[2];
-            px = bend * scale;
+            need = bend * scale / o->s->tolerance;
             /* the relief shows while an edge is longer than its bumps (about 0.35 m) */
-            if (px > o->s->tolerance || (relief > 0.0f && relief * scale > o->s->tolerance * 1.5f && l > 240.0f && l * scale > 14.0f * o->s->tolerance)) {
+            if (relief > 0.0f && l > 240.0f) need = fmaxf(need, fminf(relief * scale / (o->s->tolerance * 1.5f), l * scale / (14.0f * o->s->tolerance)));
+            if (need > 1.0f) {
+                /* A new vertex starts on the straight edge and goes to its
+                 * place while the camera comes nearer: put there at once the
+                 * ground would jump by several pixels all along the way. It
+                 * depends on the edge alone, so both sides agree. */
+                const float in = need < 2.0f ? need - 1.0f : 1.0f;
                 float q[3], g[3];
                 eval(o, m, q, g);
+                for (k = 0; k < 3; k++) { q[k] = c[k] + (q[k] - c[k]) * in; g[k] *= in; }
                 id = nr_tess_vertex(t, q);
                 memcpy(t->v[id].g, g, 12);
             }

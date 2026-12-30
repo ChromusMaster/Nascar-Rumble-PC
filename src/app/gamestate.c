@@ -122,10 +122,44 @@ static void normalize3(float v[3])
     if (n > 1e-6f) { v[0] /= n; v[1] /= n; v[2] /= n; }
 }
 
+/* view record i (0, 1): its place and orientation (columns right, up, forward) */
+static bool view_record(psx *p, int i, s32 pos[3], float m[9])
+{
+    u32 v;
+    int k;
+    if (!rd32(p, i ? NR_GS_VIEW_PTR1 : NR_GS_VIEW_PTR0, &v) || (v & 0xFFE00003u) != 0x80000000u) return false;
+    for (k = 0; k < 3; k++) if (!rds32(p, v + NR_GS_VIEW_POS + 4u * (u32)k, &pos[k])) return false;
+    return matrix_ok(p, v + NR_GS_VIEW_MATRIX, m);
+}
+
+static void take_axes(nr_gs_camera *c, const float m[9])
+{
+    int k;
+    for (k = 0; k < 3; k++) { c->right[k] = m[k * 3]; c->up[k] = m[k * 3 + 1]; c->fwd[k] = m[k * 3 + 2]; }
+    c->from_view = true;
+}
+
+bool nr_gamestate_drawn_view(psx *p, const s16 m[3][3], nr_gs_camera *c)
+{
+    int i, k;
+    memset(c, 0, sizeof(*c));
+    for (i = 0; i < 2; i++) {
+        float r[9], d = 0.0f;
+        if (!view_record(p, i, c->pos, r)) continue;
+        for (k = 0; k < 3; k++) {
+            float a = fabsf((float)m[0][k] / 4096.0f - r[k * 3]), b = fabsf((float)m[1][k] / 4096.0f + r[k * 3 + 1]), e = fabsf((float)m[2][k] / 4096.0f - r[k * 3 + 2]);
+            d = fmaxf(d, fmaxf(a, fmaxf(b, e)));
+        }
+        if (d > 0.012f) continue;
+        take_axes(c, r);
+        return true;
+    }
+    return false;
+}
+
 bool nr_gamestate_camera(psx *p, int player, nr_gs_camera *c)
 {
     nr_gamestate g;
-    u32 ptrs[2] = { NR_GS_VIEW_PTR0, NR_GS_VIEW_PTR1 };
     int i, k;
     memset(c, 0, sizeof(*c));
     if (!nr_gamestate_read(p, player, &g)) return false;
@@ -137,20 +171,14 @@ bool nr_gamestate_camera(psx *p, int player, nr_gs_camera *c)
         double best = 4000.0 * 4000.0;
         float bm[9] = { 0 };
         for (i = 0; i < 2; i++) {
-            u32 v;
             s32 q[3];
             float m[9];
             double d2 = 0;
-            if (!rd32(p, ptrs[i], &v) || (v & 0xFFE00003u) != 0x80000000u) continue;
-            for (k = 0; k < 3; k++) if (!rds32(p, v + NR_GS_VIEW_POS + 4u * (u32)k, &q[k])) break;
-            if (k < 3 || !matrix_ok(p, v + NR_GS_VIEW_MATRIX, m)) continue;
+            if (!view_record(p, i, q, m)) continue;
             for (k = 0; k < 3; k++) d2 += ((double)q[k] - c->pos[k]) * ((double)q[k] - c->pos[k]);
             if (d2 < best) { best = d2; memcpy(bm, m, sizeof(bm)); c->from_view = true; }
         }
-        if (c->from_view) {
-            for (k = 0; k < 3; k++) { c->right[k] = bm[k * 3]; c->up[k] = bm[k * 3 + 1]; c->fwd[k] = bm[k * 3 + 2]; }
-            return true;
-        }
+        if (c->from_view) { take_axes(c, bm); return true; }
     }
     /* no view record: look at the player's car, level horizon */
     {

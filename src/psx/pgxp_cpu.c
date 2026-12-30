@@ -60,7 +60,7 @@ static void set_packed(nr_pgxp *c, unsigned r, u32 val, float x, float y, float 
     if (!r) return;
     c->reg[r].kind = SH_PACKED; c->reg[r].val = val;
     c->reg[r].x = x; c->reg[r].y = y; c->reg[r].w = w; c->reg[r].gen = gen;
-    c->reg[r].derived = 1;
+    c->reg[r].derived = 1; c->reg[r].just = c->just;
 }
 
 static void set_scalar(nr_pgxp *c, unsigned r, u32 val, float v, float w, u32 gen)
@@ -68,7 +68,7 @@ static void set_scalar(nr_pgxp *c, unsigned r, u32 val, float v, float w, u32 ge
     if (!r) return;
     c->reg[r].kind = SH_SCALAR; c->reg[r].val = val;
     c->reg[r].x = v; c->reg[r].y = 0.0f; c->reg[r].w = w; c->reg[r].gen = gen;
-    c->reg[r].derived = 1;
+    c->reg[r].derived = 1; c->reg[r].just = c->just;
 }
 
 /* A projected vertex read back: already in the cache. */
@@ -83,10 +83,11 @@ static void clear(nr_pgxp *c, unsigned r) { c->reg[r].kind = SH_NONE; }
 static float depth2(float a, float b) { return a > 0.0f && b > 0.0f ? (a + b) * 0.5f : (a > 0.0f ? a : b); }
 
 /* Generation of what is made from the registers a and b (0 = one of them
- * only), at least one of them tracked: the older one. */
+ * only), at least one of them tracked: the older one. Also sets c->just. */
 static u32 gen2(nr_pgxp *c, const psx_cpu *cpu, unsigned a, unsigned b)
 {
     const nr_pgxp_reg *s = reg_shadow(c, cpu, a), *t = reg_shadow(c, cpu, b);
+    c->just = (s && s->just) || (t && t->just);
     if (!s) return t ? t->gen : 0;
     return t && t->gen < s->gen ? t->gen : s->gen;
 }
@@ -97,15 +98,14 @@ static u32 gen2(nr_pgxp *c, const psx_cpu *cpu, unsigned a, unsigned b)
 static bool small_number(u32 word) { return (word >> 16) == 0 || (word >> 16) == 0xFFFFu; }
 
 /* A word in RAM or scratchpad that the projection cache knows. */
-static bool load_vertex(psx *p, nr_pgxp *c, u32 addr, u32 *word, nr_pgxp_vtx *out)
+static bool load_vertex(psx *p, nr_pgxp *c, u32 addr, bool half, u32 *word, nr_pgxp_vtx *out)
 {
-    nr_pgxp_vtx cand[NR_PGXP_CAND];
     u32 ph = addr & 0x1FFFFFFFu;
     if (!(ph < 0x00800000u || (ph >= 0x1F800000u && ph < 0x1F800400u))) return false;
     *word = psx_ram_r32(p, addr & ~3u);
-    if (small_number(*word) || !nr_pgxp_peek(c, *word, cand)) return false;
-    *out = cand[0];
-    return true;
+    /* half a word of a vertex on line 0 or -1 that was projected just now is no counter */
+    if (small_number(*word)) return half && (s16)*word >= 16 && (c->just = nr_pgxp_just(c, *word, out));
+    return nr_pgxp_read(c, *word, out);
 }
 
 /* SH of a tracked coordinate: remember it until the other half of the word
@@ -115,7 +115,12 @@ static void store_half(nr_pgxp *c, u32 addr, u32 value, float v, float w, u32 ge
 {
     u32 word = addr & ~3u, i = (word >> 2) & (NR_PGXP_HALVES - 1), half = (addr >> 1) & 1;
     nr_pgxp_half *h = &c->half[i];
-    if (h->addr != word) { h->addr = word; h->have = 0; }
+    /* A half that waited longer belongs to something else. Without this a
+     * word of the stack that was once written by halves for another purpose
+     * stayed out of step for ever: each new x made a vertex with the y of the
+     * lamp before, and the glow lost corners. */
+    if (h->addr != word || c->nhalf - h->at > NR_PGXP_PAIR) { h->addr = word; h->have = 0; }
+    h->at = c->nhalf++;
     if (!h->have) h->w = 0.0f; /* not the depth of what was written before */
     h->v[half] = v;
     h->raw[half] = (u16)value;
@@ -172,6 +177,11 @@ void pgxp_cpu(psx *p, u32 instr)
             }
             {
                 nr_pgxp_reg *a = reg_shadow(c, cpu, rs), *b = reg_shadow(c, cpu, rt);
+                /* The size of a puff or of the glow of a lamp is kept as two
+                 * halves, and some vertex may lie on that pixel. Beside the
+                 * middle, projected just now, it is a number: the difference
+                 * of two vertices would leave the corner without a depth. */
+                if (a && b && a->just != b->just) { if (a->just) { clear(c, rt); b = NULL; } else { clear(c, rs); a = NULL; } }
                 if ((a && a->kind == SH_PACKED) || (b && b->kind == SH_PACKED)) {
                     /* vertex +- offset keeps the depth; a difference of two
                      * vertices is not a vertex */
@@ -232,7 +242,7 @@ void pgxp_cpu(psx *p, u32 instr)
         nr_pgxp_vtx v;
         u32 word, a = vs + simm;
         if (!rt) return;
-        if (!(a & 3) && load_vertex(p, c, a, &word, &v)) set_loaded(c, rt, word, &v);
+        if (!(a & 3) && load_vertex(p, c, a, false, &word, &v)) set_loaded(c, rt, word, &v);
         else clear(c, rt);
         return;
     }
@@ -240,7 +250,7 @@ void pgxp_cpu(psx *p, u32 instr)
         nr_pgxp_vtx v;
         u32 word, a = vs + simm, val;
         if (!rt) return;
-        if (!(a & 1) && load_vertex(p, c, a, &word, &v)) {
+        if (!(a & 1) && load_vertex(p, c, a, true, &word, &v)) {
             u32 half = (a >> 1) & 1;
             s32 sv = half ? hi16s(word) : lo16s(word);
             val = op == 0x21 ? (u32)sv : (u32)(sv & 0xFFFF);
@@ -267,9 +277,9 @@ void pgxp_cpu(psx *p, u32 instr)
     case 0x12: /* COP2 */
         if (rs == 0x00 && rt && rd >= 12 && rd <= 15) {
             /* MFC2 SXY: a projected vertex */
-            nr_pgxp_vtx cand[NR_PGXP_CAND];
+            nr_pgxp_vtx v;
             u32 word = gte_read_data(&p->gte, (int)(rd == 15 ? 14 : rd));
-            if (!small_number(word) && nr_pgxp_peek(c, word, cand)) set_loaded(c, rt, word, &cand[0]);
+            if (!small_number(word) && nr_pgxp_read(c, word, &v)) set_loaded(c, rt, word, &v);
             else clear(c, rt);
         } else if ((rs == 0x00 || rs == 0x02) && rt) clear(c, rt);
         return;

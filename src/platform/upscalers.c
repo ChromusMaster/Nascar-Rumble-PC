@@ -394,7 +394,7 @@ static bool dlss_run(nr_ups *u, void *list, const nr_ups_frame *f, char *err, si
     ngx_params *p = (ngx_params *)u->params;
     NVSDK_NGX_Handle *h = (NVSDK_NGX_Handle *)u->v[f->view].ctx;
 #ifdef NR_VULKAN
-    NVSDK_NGX_Resource_VK vk[4];
+    NVSDK_NGX_Resource_VK vk[5];
 #endif
     bool made = false;
     int r;
@@ -423,6 +423,8 @@ static bool dlss_run(nr_ups *u, void *list, const nr_ups_frame *f, char *err, si
         dlss_vk_image(&vk[1], &f->output, VK_FORMAT_R16G16B16A16_SFLOAT, f->out_w, f->out_h, true);
         dlss_vk_image(&vk[2], &f->depth, VK_FORMAT_R32_SFLOAT, f->in_w, f->in_h, false);
         dlss_vk_image(&vk[3], &f->motion, VK_FORMAT_R16G16B16A16_SFLOAT, f->in_w, f->in_h, false);
+        dlss_vk_image(&vk[4], &f->mask, VK_FORMAT_R16G16B16A16_SFLOAT, f->in_w, f->in_h, false);
+        p->t->set_ptr(p, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, &vk[4]);
         p->t->set_ptr(p, NVSDK_NGX_Parameter_Color, &vk[0]);
         p->t->set_ptr(p, NVSDK_NGX_Parameter_Output, &vk[1]);
         p->t->set_ptr(p, NVSDK_NGX_Parameter_Depth, &vk[2]);
@@ -434,6 +436,7 @@ static bool dlss_run(nr_ups *u, void *list, const nr_ups_frame *f, char *err, si
         p->t->set_d3d12(p, NVSDK_NGX_Parameter_Output, f->output.image);
         p->t->set_d3d12(p, NVSDK_NGX_Parameter_Depth, f->depth.image);
         p->t->set_d3d12(p, NVSDK_NGX_Parameter_MotionVectors, f->motion.image);
+        p->t->set_d3d12(p, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, f->mask.image);
     }
     p->t->set_f(p, NVSDK_NGX_Parameter_Jitter_Offset_X, f->jitter[0]);
     p->t->set_f(p, NVSDK_NGX_Parameter_Jitter_Offset_Y, f->jitter[1]);
@@ -599,6 +602,7 @@ static bool fsr_run(nr_ups *u, void *list, const nr_ups_frame *f, char *err, siz
     d.color = fsr_res(f->color.image, FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT, f->in_w, f->in_h, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
     d.depth = fsr_res(f->depth.image, FFX_API_SURFACE_FORMAT_R32_FLOAT, f->in_w, f->in_h, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
     d.motionVectors = fsr_res(f->motion.image, FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT, f->in_w, f->in_h, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
+    d.reactive = fsr_res(f->mask.image, FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT, f->in_w, f->in_h, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
     d.output = fsr_res(f->output.image, FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT, f->out_w, f->out_h, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
     d.jitterOffset.x = f->jitter[0]; d.jitterOffset.y = f->jitter[1];
     d.motionVectorScale.x = d.motionVectorScale.y = 1.0f;

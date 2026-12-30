@@ -375,6 +375,7 @@ static void fx_resume(void *ctx)
 static bool fx_depth(void *ctx, int id, int w, int h)
 {
     d11 *d = (d11 *)ctx;
+    if (w <= 0) { d->fxz_now = id; return true; }      /* the one of before, with what it holds */
     if (!d->dss_write) {
         D3D11_DEPTH_STENCIL_DESC sd;
         memset(&sd, 0, sizeof(sd));

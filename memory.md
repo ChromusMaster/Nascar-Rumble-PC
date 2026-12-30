@@ -224,6 +224,17 @@ seems to need one, stop and ask the user.
   cars, cameras and sound records are in `docs/RAM_MAP.md`; the track mesh
   (`TSEG`) in `docs/FORMATS.md`.
 
+- **Replays and scene effects (2026-12-30, `claude-features-v5`):** a replay
+  goes through every camera and prize, so it is the quickest test of the scene
+  effects. Compare each picture with the console's own (`gpu_get_display`) of
+  the same field: what flashes in ours for one picture and not in the console's
+  is a fault. The prize player 1 holds can be set at `801A4214`
+  (docs/RAM_MAP.md). Smoke, fire and the tornado are placed by distance, what
+  belongs to a car by drawing order (docs/GRAPHICS.md, "The 3D built again").
+  Where an improvement on the console is wanted (the solid body of the tornado,
+  nothing seen through walls) the user calls it quality of life of the new
+  engine: say so in CHANGELOG.md.
+
 ## Native progress reports
 
 For the 5,600-frame race, use the local, ignored reference in
@@ -319,3 +330,5 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-28 — Claude (claude-features-v4) — Vulkan renderer (`src/platform/vulkan/`, docs/GRAPHICS.md, "Vulkan"). After a change to `gl_shaders.h` or `scenefx.fx`: gen_scenefx.py, build, gen_spirv.py, gen_dxr.py; an `#ifdef F_...` in scenefx.fx must also be right as an `if` block. Linux only prepared (`scripts/test_linux.sh`, `scripts/test_linux_docker.sh`): the user runs a test phase for it later.
 - 2026-12-28 — Claude (claude-features-v4) — merged into main at the user's request; Claude's next branch is claude-features-v5.
 - 2026-12-29 — Claude (claude-features-v5) — old build folders removed at the user's request; one build folder, `build/`, for every script, and one folder for the user's build, `dist/NR-Engine` ("One build folder" above).
+- 2026-12-30 — Claude (claude-features-v5) — faults seen in the user's six recordings of replays fixed (CHANGELOG.md); how to test the scene effects with a replay added to the working facts.
+- 2026-12-30 — Claude (claude-features-v5) — tornado and smoke by distance and over the lit picture; PGXP: halves out of step, the vertex read last, shared corners (docs/GRAPHICS.md, "PGXP").

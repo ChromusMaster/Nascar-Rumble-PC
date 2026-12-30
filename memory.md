@@ -146,7 +146,8 @@ seems to need one, stop and ask the user.
   (docs/TESTS.md). While the user works, tests must not open windows: compare
   the renderers with `nr_render_check`. Both ran for the first time on
   2026-12-28: peaks of 25% (processor) and 21% (graphics card), times in
-  docs/TESTS.md, "Measured".
+  docs/TESTS.md, "Measured". Reading a video counts too: decode it on the
+  processor, the card's decoder goes to 100%.
 - **Pictures in the repository:** after changing one, review it and update its
   SHA-256 in `scripts/check_package.py`, then run that script.
 - **Line endings:** sources are CRLF in the working copy on Windows; keep
@@ -257,8 +258,9 @@ Keep both the original before_pad reports and the current reports local.
 ### Last measured checkpoint
 
 See [STATUS.md](docs/STATUS.md#native-race-checkpoint). Current values
-(2026-12-22, `21aac88`): stock 1,388,687,332 interpreted instructions, trials
-145,648,291 (89.5% fewer), 0 refused calls, `race5600=6FA475B2` for both;
+(2026-12-28, `claude-features-v4`, unchanged on 2026-12-30): stock
+1,388,687,332 interpreted instructions, trials 110,964,610 (92.0% fewer),
+0 refused calls, `race5600=6FA475B2` for both;
 the former `race.c` and `geometry_paths.c` routines run through the models
 (`MODEL_ONLY` in `scripts/gen_steps.py`), about 8 % slower with trials.
 History: on 2026-12-17 at `a34f8af` the private AOT run used 208,932,919
@@ -332,3 +334,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-29 — Claude (claude-features-v5) — old build folders removed at the user's request; one build folder, `build/`, for every script, and one folder for the user's build, `dist/NR-Engine` ("One build folder" above).
 - 2026-12-30 — Claude (claude-features-v5) — faults seen in the user's six recordings of replays fixed (CHANGELOG.md); how to test the scene effects with a replay added to the working facts.
 - 2026-12-30 — Claude (claude-features-v5) — tornado and smoke by distance and over the lit picture; PGXP: halves out of step, the vertex read last, shared corners (docs/GRAPHICS.md, "PGXP").
+- 2026-12-30 — Claude (claude-features-v5) — every document brought up to date; merged into main at the user's request; Claude's next branch is claude-features-v6.

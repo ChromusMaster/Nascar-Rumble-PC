@@ -168,6 +168,7 @@ with the console's own of the same field.
 | Tornado, smoke, fire | the tornado, and each other prize, set off in a driven race, each picture beside the console's own of the same field: city at night (every prize; the tornado passing behind a bridge) and valley by day (the tornado); every picture of 40 to 80 fields in a row for what shows once only. Not judged in a window yet |
 | Tests | CTest 12/12 (GCC Release, warnings as errors; new cases in `scene`, `geometry` and `unit`); `nrtests` 6,562 ok with the disc and `NR_TEST_GEOMETRY=1`, golden values unchanged |
 | Renderers | `nr_render_check`, each case in a process of its own: 20 of 20 scenes within their limits; DLSS, FSR 2 and FSR 3: 8 of 8. `hud_cas9` fails after `hud_cas` in the same process and passes alone, before these changes too (Direct3D 9, not looked into) |
+| CI | green at `852a3d4`: GCC on Windows with the launcher, the engine and every renderer; GCC on Linux, also with the sanitizers; MSVC; CodeQL |
 | Not run | whole races in a window, the other tracks, split screen by eye, other graphics cards |
 
 ### Validated on the branch `claude-features-v4` (2026-12-28)
@@ -596,9 +597,13 @@ exit). None of these was triggered by the game in the tests.
    speed, frame generation (not implemented).
 0c. Scene effects and the 3D built again (branch `claude-features-v3`,
    2026-12-27): checked on four tracks in short runs (Copper Canyon also with
-   two players, menus, pause, results). Open: the other tracks (tunnels,
-   water), whole races, other graphics cards, Linux, and the values of each
-   effect by eye while driving. DXR (2026-12-28) was tried on a GeForce RTX
+   two players, menus, pause, results). The faults of the user's recordings of
+   replays, prizes and the tornado included, are fixed since 2026-12-30
+   (`claude-features-v5`). Open: the other tracks (tunnels, water), whole races
+   in a window, the tornado with two players, other graphics cards, Linux, and
+   the values of each effect by eye while driving; a hairline crack in the sky
+   for one picture may be left (one was seen beside the tornado, not checked
+   again after the last change to `nr_pgxp_choose`). DXR (2026-12-28) was tried on a GeForce RTX
    3060 only; Radeon and Arc are open.
 0d. Anisotropic filtering: done on 2026-12-27
    ([GRAPHICS.md](GRAPHICS.md#anisotropic-filtering)). (AMD FSR 1.0 and CAS, formerly 0c and part of 0d, work since 2026-12-22:

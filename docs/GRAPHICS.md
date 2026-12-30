@@ -321,20 +321,21 @@ render").
   sometimes falls on one by chance: everything drawn after the last
   projected polygon is drawn where the game placed it.
 
-Measured on the 5 600-frame single-player race (`--pgxp`, 2026-12-28):
-1 413 490 polygons precise (445 853 after choosing among same-pixel depths),
-792 partial (552 with an estimated depth), 108 708 vertices built by the CPU
-(2.50 million before the three rules above, nearly all false: only 252
-polygons fewer are precise), no entry replaced for lack of room (33 254
-before). Measured earlier: 99.87 % of the textured 3D area is drawn with
+Measured on the 5 600-frame single-player race (`--pgxp`, 2026-12-30):
+1 413 734 polygons precise (446 072 after choosing among same-pixel depths),
+544 partial (333 with an estimated depth; 792 and 552 before the vertex read
+last and the halves kept in step), 107 973 vertices built by the CPU (2.50
+million before the three rules above, nearly all false), no entry replaced for
+lack of room. Measured earlier: 99.87 % of the textured 3D area is drawn with
 precise positions and perspective. The log prints these figures on exit.
 
 Cost: a presence filter (one byte per hash) lets most lookups miss without
 touching the table, lookups scan only as far as the stores of the live
 generations went, and the CPU tracking runs only for the instructions it
 follows. The same race takes 33.2 s with PGXP against 25.1 s with the
-enhanced renderer alone (about 1.5 ms per frame on the test machine; 48.3 s
-before these optimisations). Widescreen alone uses the same cache and costs
+enhanced renderer alone (about 1.5 ms per frame on the test machine, 2026-12-28; 48.3 s
+before these optimisations). On 2026-12-30, on a quarter of the processor and
+at 2x, 45 s against 37 s: the same 1.4 ms. Widescreen alone uses the same cache and costs
 the same.
 
 ## Widescreen
@@ -393,9 +394,9 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   and, through the extra drawing, the pace): a scripted race diverges from
   the 4:3 run, so it is not used for fidelity tests.
 
-Measured on the same race (`--pgxp --widescreen`, 2026-12-28): 526 frames
-shown at 16:9, 2 191 at 4:3 (menus, selection screens and loading), one switch
-between them in the whole run (the start of the race), 33 564 HUD primitives
+Measured on the same race (`--pgxp --widescreen`, 2026-12-30): 528 frames
+shown at 16:9, 2 189 at 4:3 (menus, selection screens and loading), one switch
+between them in the whole run (the start of the race), 33 247 HUD primitives
 and 10 898 billboards narrowed; two players: one switch as well; no holes at the edges (29.5 % of the pixels in the outer eighths
 filled in compared with the 4:3 view tests, and a test 4.5 times as wide
 adds nothing).
@@ -498,8 +499,9 @@ is written to the RAM or the VRAM, and nothing is stored on disk.
 
 - **Depth buffer** (`depth_buffer`): 32-bit float (24-bit on Direct3D 9),
   larger = nearer. The backdrop is drawn first without it, then everything
-  solid, then what is semi-transparent from back to front. 2D sprites among
-  the 3D (smoke) take the depth of what the console drew just before them.
+  solid, then what lies on it (shadows, marks); the effects of the game come
+  over the lit picture (below). 2D sprites among the 3D take the depth of what
+  the console drew just before them.
   The picture is drawn at the internal resolution times SSAA; MSAA does not
   apply to it. Texture sizes are chosen by distance from the game's own four.
 - **Effects of the game** (flames, smoke, the shock wave, the shield, the
@@ -660,6 +662,36 @@ field; without brackets, none. "—": not in that scene.
 - With the effects off, Direct3D 12 gives the pixels of Direct3D 11 (within 1
   with MSAA): its new root signature for DXR shows no difference there.
 
+### Validation (2026-12-30)
+
+The same check after the work on the game's own effects and on PGXP, each case
+in a process of its own, Vulkan included: 20 of 20 scenes within their limits,
+and the same numbers in two runs. Read like the table above.
+
+| Scene | Direct3D 10 | Direct3D 12 | OpenGL | Vulkan | Direct3D 9 |
+|---|---:|---:|---:|---:|---:|
+| 3×, console look | 0 | 0 | 0 | 0 | 2 |
+| 3×, 24-bit, filter, PGXP | 0 | 0 | 2 | 1 | 191 (1) |
+| the same with SSAA 4x | 0 | 0 | 6 | 0 | 32 (3) |
+| the same with MSAA 4x | 0 | 1 | 1 | 1 | — |
+| widescreen | 0 | 0 | 1 | 1 | 2 |
+| `high` | 0 | 1 | 29 (10) | 19 (1) | 21 (5) |
+| `high` with rain | 0 | 1 | 26 (6) | 26 (4) | 26 (2) |
+| `ultra` | 0 | 22 (1) | 2 | 7 | 7 |
+| `ultra`, three kinds of rays | 0 | 19 (1), with and without DXR | 10 (1) | 6, with and without ray queries | — |
+| `ultra`, two players, rays | — | 1 | 18 (2) | 4 | — |
+| `ultra`, pause menu | — | — | 2 | 5 | 2 |
+| the 3D built again, rays, city at night | — | 14 (29) | 13 (6) | 14 (27) | — |
+| the 3D built again, probe, hills | 0 | 1 | 18 (5) | 9 (1) | 32 (9) |
+| the 3D built again, rays, beach | — | 35 (3) | 38 (9) | 35 (4) | — |
+| HUD apart (FSR 1.0, CAS; one player, two players, pause) | 0 | 0 | 3 | 3 | 33 |
+
+- `high` rays with every option of the 3D, against the shaders on Direct3D 12:
+  DXR within 8, Vulkan within 21 (2 pixels above 8).
+- The tornado, seen beside a bridge with every effect on: OpenGL within 6 of
+  Direct3D 12, Vulkan within 19 (12 pixels of 409,920 above 8); Direct3D 9 has
+  no rays, so its light differs.
+
 ## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4
 
 The 3D is drawn small and the vendor's library makes the large picture out
@@ -751,6 +783,8 @@ same moment drawn at 640×480 with 16 samples per pixel. Higher is closer.
 | Race in split screen | 29.9 dB | 27.1 dB | not run |
 
 The numbers are those of Direct3D 12; Vulkan gave the same within 0.1 dB.
+Again on 2026-12-30, with the effects of the game over the lit picture: DLSS
+36.1, 28.7 and 29.8 dB, FSR 3 31.0, 26.1 and 27.1 dB, FSR 2 29.6 and 25.6 dB.
 
 In an earlier run of the same kind the plain picture enlarged gave 28.7 dB
 in the pause and 27.9 dB in the race, and the engine's own TSR 24.8 dB in

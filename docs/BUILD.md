@@ -40,7 +40,7 @@ compiler. No game file is needed to build or to run the unit tests.
 | Item | Version | Notes |
 |---|---|---|
 | CMake | 3.16 or newer | validated with 4.x (MSYS2) and 3.28 |
-| C compiler | any C99 compiler: GCC, Clang, MinGW-w64, MSVC 2019+ | validated 2026-12-28 with warnings as errors: GCC 16.2 (MSYS2 UCRT64, Windows x86_64) and MSVC 19.52 (Visual Studio 2026; without the SDL programs), the latter also with AddressSanitizer; GCC on Linux in the CI |
+| C compiler | any C99 compiler: GCC, Clang, MinGW-w64, MSVC 2019+ | validated 2026-12-28 with warnings as errors: GCC 16.2 (MSYS2 UCRT64, Windows x86_64) and MSVC 19.52 (Visual Studio 2026; without the SDL programs), the latter also with AddressSanitizer; again on 2026-12-30 with GCC, and in the CI with GCC on Windows and Linux (sanitizers too) and MSVC |
 | SDL3 | 3.2 or newer (validated 3.4.22 on Windows) | preferred; only for `nrlauncher` and `nrengine` |
 | SDL2 | 2.0.18 or newer | still supported (`-DNR_SDL_VERSION=2`) |
 | OpenGL headers | none | OpenGL functions are loaded at run time through SDL; no GLEW/GLAD/libGL development package is needed |

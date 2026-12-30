@@ -196,7 +196,7 @@ How they were checked (2026-12-22, scripted single race, frames 5,590 to
   do **not** hold the speed in this race: the car structure moves between
   races, which is why the engine follows the pointer.
 
-Checked again on 2026-12-28 by the race test, at frame 5,600 without a memory
+Checked again on 2026-12-28, and by the race test on 2026-12-30, at frame 5,600 without a memory
 card: car at `800C0B54`, 39 mph, first lap, race position 4, six cars with one
 human, camera at 169886, 35393, 683449, 6 voices placed.
 

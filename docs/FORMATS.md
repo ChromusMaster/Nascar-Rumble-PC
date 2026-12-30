@@ -37,7 +37,7 @@ Validation (2026-12-22): the user's disc converted with MAME's `chdman`
 as the `.bin`, ECC included; `nrtool verify` 108/108; the game tests from the
 CHD reproduce the reference checksums. `tests/data/chd_synth.chd` (synthetic,
 made by `tests/data/gen_chd_synth.py`) covers LZMA, FLAC, Mode 1 ECC, padding
-and a stored pregap in the unit tests (last run 2026-12-28: pass, also with
+and a stored pregap in the unit tests (last run 2026-12-30: pass, also with
 AddressSanitizer; the 70 `.LSC` screens of the disc decode too).
 
 The layout follows MAME's CHD format; the decoders were written for this

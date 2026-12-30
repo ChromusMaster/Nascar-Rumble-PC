@@ -10,7 +10,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (claude-features-v5)
+## Unreleased (0.0.5-alpha; branch `claude-features-v5`, merged into `main` on 2026-12-30)
 
 - Fixed, from the user's six recordings of replays (2026-12-29), all of them
   with the scene effects on ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again)):

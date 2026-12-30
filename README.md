@@ -86,7 +86,7 @@ The playable engine still uses a MIPS interpreter. With the native race
 routines on (`engine.native_trials`), handwritten C99 and instruction-level
 models built from the user's own disc (the repository holds no translation
 of the game's code) cut the interpreted instructions by
-**89.5%** from boot through the start of a single-player race, with **zero**
+**92.0%** from boot through the start of a single-player race, with **zero**
 refused native calls and frames identical to the standard engine. See the
 [measurements and limits](docs/STATUS.md#native-race-checkpoint).
 
@@ -113,22 +113,23 @@ refused native calls and frames identical to the standard engine. See the
 | AMD FSR 1.0 window scaling (any GPU; OpenGL, Vulkan, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Vulkan, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
 | Anisotropic filtering up to 16x and dynamic resolution (GPU renderers) | ✅ |
 | Scene effects (GPU renderers, off by default): ambient occlusion and bounced light, sun shadows, reflections, highlights by surface, fog and light shafts, clouds, rain and snow, TAA/TSR/SMAA, motion blur, depth of field, bloom and lens effects, `.hdr` sky, `.cube` colour tables; the HUD stays sharp over them ([GRAPHICS.md](docs/GRAPHICS.md#scene-effects)) | ✅ four tracks checked |
-| The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks; reflection probe and ray tracing on any card (OpenGL, Vulkan, Direct3D 10–12), by its ray tracing units on Direct3D 12 and Vulkan; models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ four tracks checked |
+| The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks, smoke, fire and the tornado in their place, behind what stands before them; reflection probe and ray tracing on any card (OpenGL, Vulkan, Direct3D 10–12), by its ray tracing units on Direct3D 12 and Vulkan; models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ four tracks checked |
 | Two-player split screen | Two scripted runs reached racing. Full races remain open. |
 | Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
 | PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12 | ✅ |
 
-Last verification (2026-12-28, branch `claude-features-v4`, Windows, GCC
-16.2 + SDL3 and MSVC, warnings as errors): every program builds with GCC, all
-test programs pass (12 with GCC, 11 with MSVC), and the game suite with the
-reference disc (6,555 checks with `NR_TEST_GEOMETRY=1`) reproduces the golden
+Last verification (2026-12-30, branch `claude-features-v5`, Windows, GCC
+16.2 + SDL3, warnings as errors; MSVC, and GCC on Linux with the sanitizers, in
+the CI): every program builds with GCC, all 12 test programs pass, and the game
+suite with the reference disc (6,562 checks with `NR_TEST_GEOMETRY=1`)
+reproduces the golden
 VRAM checksums (`boot400=9B2E1255`, `race5600=6FA475B2`,
 `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). The GPU renderers
 were compared with each other in 20 scenes, Vulkan and ray tracing by the card
-included, without a failure (numbers in
-[GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-28)). All of it ran within a
+included, and in 8 with DLSS, FSR 2 and FSR 3, without a failure (numbers in
+[GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-30)). All of it ran within a
 quarter of the processor and of the graphics card
 ([TESTS.md](docs/TESTS.md#measured-2026-12-28)).
 The complete list of differences
@@ -153,7 +154,7 @@ and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 2. **What is already native.** Routines rewritten from what they do (never
    from their instructions) and checked bit for bit against the original,
    plus instruction-level models that decode the user's own disc at run
-   time. With them, a single-player race needs 89.5 % fewer interpreted
+   time. With them, a single-player race needs 92.0 % fewer interpreted
    instructions from boot to the start of the race, with zero refused calls
    and identical frames ([measurements](docs/STATUS.md#native-race-checkpoint)).
 3. **What is left, and why.** Rare routines, device routines (CD, pads,

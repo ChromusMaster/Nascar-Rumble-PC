@@ -11,6 +11,9 @@
 #include <string.h>
 
 #define MAT_CACHE 4096u
+/* the routine that projects the middle of each puff of an emitter (smoke, fire,
+ * the clouds of the tornado); its transforms are divided by 16 like the world's */
+#define PUFF_PC 0x8003C19Cu
 
 struct nr_scene_track {
     psx *p;
@@ -34,18 +37,6 @@ nr_scene_track *nr_scene_track_new(psx *p)
 void nr_scene_track_free(nr_scene_track *t) { free(t); }
 
 static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-
-/* the camera rotation as the game loads it: right, down, forward */
-static bool same_rotation(const s16 m[3][3], const nr_gs_camera *c)
-{
-    int k;
-    for (k = 0; k < 3; k++) {
-        if (fabsf((float)m[0][k] / 4096.0f - c->right[k]) > 0.012f) return false;
-        if (fabsf((float)m[1][k] / 4096.0f + c->up[k]) > 0.012f) return false;
-        if (fabsf((float)m[2][k] / 4096.0f - c->fwd[k]) > 0.012f) return false;
-    }
-    return true;
-}
 
 static s32 rds(psx *p, u32 a)
 {
@@ -80,21 +71,37 @@ static int read_objects(psx *p, nr_scene_obj *o)
     return n;
 }
 
+/* the camera a rotation belongs to; returns the player, -1 none */
+static int find_camera(psx *p, const s16 m[3][3], nr_gs_camera *cam)
+{
+    nr_gs_camera other;
+    double d[2] = { 0, 1e30 };
+    int pl, k;
+    /* the place of the record, not of the player's camera: that one is a
+     * picture behind when a replay changes to another camera */
+    if (!nr_gamestate_drawn_view(p, m, cam)) return -1;
+    for (pl = 0; pl < 2; pl++) {
+        if (!nr_gamestate_camera(p, pl, &other)) { if (pl == 0) return -1; break; }
+        for (k = 0, d[pl] = 0; k < 3; k++) d[pl] += ((double)other.pos[k] - cam->pos[k]) * ((double)other.pos[k] - cam->pos[k]);
+    }
+    return d[1] < d[0] ? 1 : 0;
+}
+
 /* the view of the transform the game just loaded; a new one in the ring when
  * the camera or an object moved */
 static bool world_view(nr_scene_track *t, nr_pgxp *c, const s16 m[3][3], const u32 *control)
 {
     nr_scene_view v, *cur = &c->view[c->view_now];
-    int k, pl;
-    for (pl = 0; pl < 2; pl++) {
-        nr_gs_camera cam;
+    nr_gs_camera cam;
+    int k, pl = find_camera(t->p, m, &cam);
+    if (pl >= 0) {
         nr_gamestate g;
-        if (!nr_gamestate_camera(t->p, pl, &cam) || !cam.from_view || !same_rotation(m, &cam)) continue;
         memset(&v, 0, sizeof(v));
         v.player = pl;
         for (k = 0; k < 3; k++) {
             /* the game places the world around the camera rounded to 16 units */
             v.cam[k] = (double)(cam.pos[k] & ~15) / NR_SCENE_UNITS_PER_M;
+            v.eye[k] = (double)cam.pos[k] / NR_SCENE_UNITS_PER_M;
             v.rot[k] = (float)m[0][k] / 4096.0f;
             v.rot[3 + k] = (float)m[1][k] / 4096.0f;
             v.rot[6 + k] = (float)m[2][k] / 4096.0f;
@@ -212,14 +219,17 @@ static void classify(nr_pgxp *c, void *user, const s16 m[3][3], const s32 tr[3],
         return;
     }
     if (!t->matched || !v->serial) return;
-    {
+    if (t->p->cpu.cur_pc == PUFF_PC) { c->mul = 16.0f; c->tag = NR_SCENE_TAG(c->view_now, NR_SOBJ_EFFECT); return; }
+    /* before the test for the world below: the funnel of the tornado is a model
+     * that is not turned, so it has the world's rotation, but not its scale */
+    model = find_model(t, c, m, tr, &mul);
+    if (model < 0) {
         /* the world's rotation with an offset: scenery and effects placed
          * like the world */
         float d = 0;
         for (k = 0; k < 9; k++) d += fabsf((float)m[k / 3][k % 3] / 4096.0f - v->rot[k]);
         if (d < 0.01f) { c->mul = 16.0f; c->tag = NR_SCENE_TAG(c->view_now, NR_SOBJ_WORLD); return; }
     }
-    model = find_model(t, c, m, tr, &mul);
     if (model >= 0 && c->model[c->view_now][model].obj < 0) {
         c->mul = mul;
         c->tag = (u16)(NR_SCENE_TAG(c->view_now, NR_SOBJ_OTHER) | NR_SCENE_TAG_MODEL(model));

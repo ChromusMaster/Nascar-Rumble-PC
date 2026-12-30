@@ -142,8 +142,8 @@ it would need a cycle-exact decoder cost, including the instruction cache
 state after the call. Neither run is a hardware capture.
 
 The data test (`nrtests` with `NR_DISC`) repeats the verification over the
-first 1 500 frames and fails on any mismatch. Last run: 2026-12-28, no
-mismatch; the instruction-level models matched the interpreter on all 18,753
+first 1 500 frames and fails on any mismatch. Last run: 2026-12-30, no
+mismatch; the instruction-level models matched the interpreter on all
 covered instructions, and the three race scripts ran with 0 refused calls and
 the same instruction counts as in the
 [checkpoint](STATUS.md#model-only-routines-2026-12-22-merged-as-21aac88).

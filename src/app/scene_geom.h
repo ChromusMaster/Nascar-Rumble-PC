@@ -22,6 +22,9 @@ void nr_scene_geom_free(nr_scene_geom *g);
 /* where the light baked for a point of the track comes from (scene_light.h);
  * NULL: none */
 void nr_scene_geom_light(nr_scene_geom *g, float (*fn)(void *user, const double world[3], const float normal[3]), void *user);
+/* after a frame was recorded, first: which triangles are the backdrop
+ * (NR_SOBJ_SKY), told by the vertices of the track */
+void nr_scene_geom_backdrop(nr_scene_geom *g, nr_rlist *l);
 /* after a frame was recorded */
 void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s);
 

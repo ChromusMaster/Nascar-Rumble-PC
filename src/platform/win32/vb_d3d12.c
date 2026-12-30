@@ -682,7 +682,7 @@ static void resolve_area(d12 *d, tex12 *t, int rtv, int x, int y, int ow, int oh
 static int fx_format(int id)
 {
     switch (id) {
-    case NR_FXP_RESOLVE: case NR_FXP_PROBESKY: case NR_FXP_PROBEBLUR: case NR_FXP_FINAL: case NR_FXP_LUT: case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: case NR_FXP_COPY: case NR_FXP_DEBUG: case NR_FXP_HUD: return NR_FXF_RGBA8;
+    case NR_FXP_RESOLVE: case NR_FXP_PROBESKY: case NR_FXP_PROBEBLUR: case NR_FXP_FINAL: case NR_FXP_LUT: case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: case NR_FXP_COPY: case NR_FXP_DEBUG: case NR_FXP_HUD: case NR_FXP_SHOW: return NR_FXF_RGBA8;
     case NR_FXP_UPZ: return NR_FXF_R32F;
     default: return NR_FXF_RGBA16F;
     }
@@ -811,6 +811,7 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
 static bool fx_depth(void *ctx, int id, int w, int h)
 {
     d12 *d = (d12 *)ctx;
+    if (w <= 0) { d->fxz_now = id; return true; }      /* the one of before, with what it holds */
     if (!d->dsv_heap) {
         D3D12_DESCRIPTOR_HEAP_DESC hd;
         memset(&hd, 0, sizeof(hd));
@@ -1065,7 +1066,7 @@ static bool fx_upscale(void *ctx, const nr_fx_up *u)
     if (!d->up) return false;
     memset(&f, 0, sizeof(f));
     f.view = u->view;
-    f.color.image = d->fxt[u->color].res; f.depth.image = d->fxt[u->depth].res; f.motion.image = d->fxt[u->motion].res; f.output.image = d->fxt[u->out].res;
+    f.color.image = d->fxt[u->color].res; f.depth.image = d->fxt[u->depth].res; f.motion.image = d->fxt[u->motion].res; f.mask.image = d->fxt[u->mask].res; f.output.image = d->fxt[u->out].res;
     f.in_w = u->in_w; f.in_h = u->in_h; f.out_w = u->out_w; f.out_h = u->out_h;
     f.jitter[0] = u->jitter[0]; f.jitter[1] = u->jitter[1];
     f.near_z = u->near_z; f.fov_y = u->fov_y; f.ms = u->ms;
@@ -1075,6 +1076,7 @@ static bool fx_upscale(void *ctx, const nr_fx_up *u)
     barrier(d, &d->fxt[u->color], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     barrier(d, &d->fxt[u->depth], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     barrier(d, &d->fxt[u->motion], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    barrier(d, &d->fxt[u->mask], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     barrier(d, &d->fxt[u->out], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     m = mark_begin(d, 3);
     ok = nr_ups_run(d->up, d->cl, &f, err, sizeof(err));

@@ -148,7 +148,7 @@ typedef struct {
     GLint fxu[NR_FXP_COUNT], fxk[NR_FXP_COUNT];   /* U and K */
     struct { GLuint rbo; int w, h; } fxz[NR_FXZ_COUNT];
     int fxz_now;
-    bool fxz_empty;               /* clear it before the next draw that uses it */
+    bool fxz_empty[NR_FXZ_COUNT];               /* clear it before the next draw that uses it */
     bool timing;                  /* NR_GPU_TIME: waits for the card to measure it */
     u64 gpu_ns, gpu_frames;
 } glb;
@@ -647,7 +647,7 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
     if (z) {
         GL.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, d->fxz[d->fxz_now].rbo);
         GL.DepthMask(GL_TRUE);
-        if (d->fxz_empty) { GL.Disable(GL_SCISSOR_TEST); GL.ClearDepth(0.0); GL.Clear(GL_DEPTH_BUFFER_BIT); d->fxz_empty = false; }
+        if (d->fxz_empty[d->fxz_now]) { GL.Disable(GL_SCISSOR_TEST); GL.ClearDepth(0.0); GL.Clear(GL_DEPTH_BUFFER_BIT); d->fxz_empty[d->fxz_now] = false; }
         GL.Enable(GL_DEPTH_TEST);
         GL.DepthFunc(GL_GEQUAL);
         GL.DepthMask(z & NR_FXD_DEPTH ? GL_TRUE : GL_FALSE);
@@ -667,19 +667,24 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
 static bool fx_depth(void *ctx, int id, int w, int h)
 {
     glb *d = (glb *)ctx;
+    if (w <= 0) { d->fxz_now = id; return true; }      /* the one of before, with what it holds */
     if (!d->fxz[id].rbo || d->fxz[id].w != w || d->fxz[id].h != h) {
         if (d->fxz[id].rbo) GL.DeleteRenderbuffers(1, &d->fxz[id].rbo);
         d->fxz[id].rbo = 0;
         GL.GetError();
         GL.GenRenderbuffers(1, &d->fxz[id].rbo);
         GL.BindRenderbuffer(GL_RENDERBUFFER, d->fxz[id].rbo);
-        GL.RenderbufferStorageMultisample(GL_RENDERBUFFER, 0, GL_DEPTH_COMPONENT32F, w, h);
+        /* The order needs steps of 1/10000 only. In 32 bits, NVIDIA's driver
+         * (621.47) refused triangles that pass the test when this buffer was
+         * used again after another one: the shadow under the car was missing
+         * in single pictures. */
+        GL.RenderbufferStorageMultisample(GL_RENDERBUFFER, 0, id == NR_FXZ_ORDER || id == NR_FXZ_ORDER_FX ? GL_DEPTH_COMPONENT24 : GL_DEPTH_COMPONENT32F, w, h);
         GL.BindRenderbuffer(GL_RENDERBUFFER, 0);
         if (GL.GetError() != GL_NO_ERROR) { GL.DeleteRenderbuffers(1, &d->fxz[id].rbo); d->fxz[id].rbo = 0; return false; }
         d->fxz[id].w = w; d->fxz[id].h = h;
     }
     d->fxz_now = id;
-    d->fxz_empty = true;
+    d->fxz_empty[id] = true;
     return true;
 }
 

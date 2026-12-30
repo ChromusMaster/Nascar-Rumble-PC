@@ -216,4 +216,4 @@ the log, and results of such runs are not comparable with the reference.
 
 The asset packs, cheat names and unsafe paths are covered by `nr_asset_tests`,
 `nr_geometry_tests` (OBJ models) and `nr_mod_security` ([TESTS.md](TESTS.md));
-last run on 2026-12-28 with GCC, MSVC and AddressSanitizer, without a failure.
+last run on 2026-12-30 with GCC, MSVC and AddressSanitizer, without a failure.

@@ -142,7 +142,9 @@ void nr_game_track_colour(const u8 *ram, const nr_game_track *t, u8 e, u8 rgb[3]
 
 /* ------------------------------------------------------------- models */
 
-/* list `lod` of a table of vertices or normals: s32 count, then 4 x s16 each */
+/* list `lod` of a table of vertices or normals: s32 count, then 4 x s16 each;
+ * NULL: none there (a model without light, like the funnel of the tornado, has
+ * no normals) */
 static s16 (*vectors(const u8 *ram, u32 table, int lod, int *n))[3]
 {
     u32 a = rd(ram, table + 4u + 4u * (u32)lod), c;
@@ -180,7 +182,7 @@ bool nr_game_model_read(const u8 *ram, u32 model, int lod, nr_game_model *m)
     fa = nr_rd32(h + 0x24);
     n = rd(ram, fa);
     p = n && n <= 1024 ? at(ram, fa + 4, n * 24) : NULL;
-    if (!m->v || !m->n || !p) { nr_game_model_free(m); return false; }
+    if (!m->v || !p) { nr_game_model_free(m); return false; }
     m->f = (nr_game_face *)calloc(n, sizeof(*m->f));
     if (!m->f) { nr_game_model_free(m); return false; }
     m->id = crc_words(crc_words(0, m->v, sizeof(*m->v) * (size_t)m->nv), m->n, sizeof(*m->n) * (size_t)m->nn);
@@ -189,7 +191,7 @@ bool nr_game_model_read(const u8 *ram, u32 model, int lod, nr_game_model *m)
         u32 w = nr_rd32(p);
         u8 topo[12];
         f->flags = (u8)(((w & 0x10u) ? NR_GM_GOURAUD : 0) | ((w & 0x20000u) || (w & 0x10u) ? NR_GM_LIT : 0) | ((w & 0x10000u) ? NR_GM_SHINE : 0) |
-                        ((w & 0x40000u) ? NR_GM_SHINE2 : 0) | (p[18] != p[19] ? NR_GM_QUAD : 0));
+                        ((w & 0x40000u) ? NR_GM_SHINE2 : 0) | (p[18] != p[19] ? NR_GM_QUAD : 0) | ((w & 2u) ? NR_GM_SEMI : 0));
         for (k = 0; k < 4; k++) {
             f->v[k] = p[16 + k];
             f->n[k] = (f->flags & NR_GM_GOURAUD) ? p[20 + k] : p[20];
@@ -199,12 +201,37 @@ bool nr_game_model_read(const u8 *ram, u32 model, int lod, nr_game_model *m)
         place(&f->tex, u16at(p + 6), u16at(p + 10));
         f->tex.u[0] = p[4]; f->tex.v[0] = p[5]; f->tex.u[1] = p[8]; f->tex.v[1] = p[9];
         f->tex.u[2] = p[12]; f->tex.v[2] = p[13]; f->tex.u[3] = p[14]; f->tex.v[3] = p[15];
-        memcpy(topo, f->v, 4); memcpy(topo + 4, f->n, 4); memcpy(topo + 8, &f->flags, 1); topo[9] = topo[10] = topo[11] = 0;
+        memcpy(topo, f->v, 4); memcpy(topo + 4, f->n, 4); topo[8] = (u8)(f->flags & ~NR_GM_SEMI); topo[9] = topo[10] = topo[11] = 0;
         m->id = crc_words(m->id, topo, sizeof(topo));
         m->nf++;
     }
     memcpy(m->lamp, h + 0x2C, sizeof(m->lamp));
     return true;
+}
+
+static u32 mix_words(u32 k, const u8 *p, u32 n)
+{
+    u32 i;
+    for (i = 0; i < n; i += 4) { k = (k ^ nr_rd32(p + i)) * 0x9E3779B1u; k ^= k >> 15; }
+    return k;
+}
+
+u32 nr_game_model_sig(const u8 *ram, u32 model, int lod)
+{
+    const u8 *h = at(ram, model, 0x3C), *p;
+    u32 k = 0x811C9DC5u, n, fa, t;
+    if (!h || lod < 0 || lod > 7) return 0;
+    for (t = 0; t < 2; t++) {
+        u32 a = rd(ram, nr_rd32(h + 0x1C + 4 * t) + 4u + 4u * (u32)lod);
+        n = rd(ram, a);
+        if ((!n && !t) || n > 256 || !(p = at(ram, a + 4, n ? n * 8 : 4))) return 0;
+        k = mix_words(k, p, n * 8);
+    }
+    fa = nr_rd32(h + 0x24);
+    n = rd(ram, fa);
+    if (!n || n > 1024 || !(p = at(ram, fa + 4, n * 24))) return 0;
+    k = mix_words(k ^ n, p, n * 24);
+    return k ? k : 1;
 }
 
 int nr_game_instances(const u8 *ram)

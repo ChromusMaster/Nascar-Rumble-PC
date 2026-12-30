@@ -119,9 +119,16 @@ seems to need one, stop and ask the user.
 ## Working facts
 
 - **Build (development, Windows):** MSYS2 UCRT64 (GCC 16, SDL3):
-  `cmake -S . -B build-ucrt -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON`
-  then `cmake --build build-ucrt` and `ctest --test-dir build-ucrt`.
+  `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNR_WERROR=ON -DNR_SDL_VERSION=3 -DNR_REQUIRE_SDL=ON`
+  then `cmake --build build` and `ctest --test-dir build`.
   Linux: `scripts/build.sh Debug`. Details: `docs/BUILD.md`.
+- **One build folder (the user, 2026-12-29):** `build/`, and no other: never
+  create `build-something`, here or outside the repository. Another compiler,
+  type or option (Debug, MSVC, AddressSanitizer, test hooks) goes into the same
+  folder, one after the other, with `cmake --fresh`. The build the user plays
+  with has one folder too, `dist/NR-Engine`: refresh it in place, without a
+  version or date in its name, and keep the user's files in it
+  (`nrengine.ini`, memory cards, `gamedata/`, `mods/`, `screenshots/`, logs).
 - **Game tests:** set `NR_DISC` to the user's `.cue`; the `[game data]` group
   must reproduce the golden VRAM CRCs in `tests/golden_slus01068.txt`
   (`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
@@ -139,7 +146,8 @@ seems to need one, stop and ask the user.
   (docs/TESTS.md). While the user works, tests must not open windows: compare
   the renderers with `nr_render_check`. Both ran for the first time on
   2026-12-28: peaks of 25% (processor) and 21% (graphics card), times in
-  docs/TESTS.md, "Measured".
+  docs/TESTS.md, "Measured". Reading a video counts too: decode it on the
+  processor, the card's decoder goes to 100%.
 - **Pictures in the repository:** after changing one, review it and update its
   SHA-256 in `scripts/check_package.py`, then run that script.
 - **Line endings:** sources are CRLF in the working copy on Windows; keep
@@ -160,7 +168,7 @@ seems to need one, stop and ask the user.
   after incremental builds, cause unknown. If it happens again, keep a copy
   of the broken lib and inspect it (`lib /list`, `dumpbin /headers`) to find
   the bad member before changing the build; deleting
-  `build-msvc/Debug/nrcore.lib` and building again works around it.
+  `build/Debug/nrcore.lib` and building again works around it.
   Third occurrence (2026-12-22, both MSVC trees, 2 of 9 test programs): the
   lib copied right after the failed build lists all 63 members (`lib -list`)
   and `dumpbin -headers` reads them all; building again **without**
@@ -217,6 +225,17 @@ seems to need one, stop and ask the user.
   cars, cameras and sound records are in `docs/RAM_MAP.md`; the track mesh
   (`TSEG`) in `docs/FORMATS.md`.
 
+- **Replays and scene effects (2026-12-30, `claude-features-v5`):** a replay
+  goes through every camera and prize, so it is the quickest test of the scene
+  effects. Compare each picture with the console's own (`gpu_get_display`) of
+  the same field: what flashes in ours for one picture and not in the console's
+  is a fault. The prize player 1 holds can be set at `801A4214`
+  (docs/RAM_MAP.md). Smoke, fire and the tornado are placed by distance, what
+  belongs to a car by drawing order (docs/GRAPHICS.md, "The 3D built again").
+  Where an improvement on the console is wanted (the solid body of the tornado,
+  nothing seen through walls) the user calls it quality of life of the new
+  engine: say so in CHANGELOG.md.
+
 ## Native progress reports
 
 For the 5,600-frame race, use the local, ignored reference in
@@ -239,8 +258,9 @@ Keep both the original before_pad reports and the current reports local.
 ### Last measured checkpoint
 
 See [STATUS.md](docs/STATUS.md#native-race-checkpoint). Current values
-(2026-12-22, `21aac88`): stock 1,388,687,332 interpreted instructions, trials
-145,648,291 (89.5% fewer), 0 refused calls, `race5600=6FA475B2` for both;
+(2026-12-28, `claude-features-v4`, unchanged on 2026-12-30): stock
+1,388,687,332 interpreted instructions, trials 110,964,610 (92.0% fewer),
+0 refused calls, `race5600=6FA475B2` for both;
 the former `race.c` and `geometry_paths.c` routines run through the models
 (`MODEL_ONLY` in `scripts/gen_steps.py`), about 8 % slower with trials.
 History: on 2026-12-17 at `a34f8af` the private AOT run used 208,932,919
@@ -311,3 +331,7 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-28 — Claude (claude-features-v4) — the cars and their collisions: read, documented (docs/NATIVE.md, "The cars"), run through the instruction-level models (`MODEL_ONLY`), and `engine.physics_parts` for shorter parts. Not written again in C: that code is the game's tuning, and a line-by-line copy is ruled out by docs/LEGAL.md.
 - 2026-12-28 — Claude (claude-features-v4) — Vulkan renderer (`src/platform/vulkan/`, docs/GRAPHICS.md, "Vulkan"). After a change to `gl_shaders.h` or `scenefx.fx`: gen_scenefx.py, build, gen_spirv.py, gen_dxr.py; an `#ifdef F_...` in scenefx.fx must also be right as an `if` block. Linux only prepared (`scripts/test_linux.sh`, `scripts/test_linux_docker.sh`): the user runs a test phase for it later.
 - 2026-12-28 — Claude (claude-features-v4) — merged into main at the user's request; Claude's next branch is claude-features-v5.
+- 2026-12-29 — Claude (claude-features-v5) — old build folders removed at the user's request; one build folder, `build/`, for every script, and one folder for the user's build, `dist/NR-Engine` ("One build folder" above).
+- 2026-12-30 — Claude (claude-features-v5) — faults seen in the user's six recordings of replays fixed (CHANGELOG.md); how to test the scene effects with a replay added to the working facts.
+- 2026-12-30 — Claude (claude-features-v5) — tornado and smoke by distance and over the lit picture; PGXP: halves out of step, the vertex read last, shared corners (docs/GRAPHICS.md, "PGXP").
+- 2026-12-30 — Claude (claude-features-v5) — every document brought up to date; merged into main at the user's request; Claude's next branch is claude-features-v6.

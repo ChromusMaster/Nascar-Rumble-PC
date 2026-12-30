@@ -281,7 +281,9 @@ render").
   frame drawn after the next one was projected still finds its vertices.
   Open addressing never replaces a live entry while there is room. Vertices
   of different depths on the same pixel are all kept, and each polygon takes
-  the depths that agree with its other vertices (`nr_pgxp_choose`).
+  the depths that agree with its other vertices (`nr_pgxp_choose`), rather
+  those that a polygon just before it has too (they would not meet, a black
+  crack in the sky), and rather all from the same frame.
 - **CPU tracking** (`src/psx/pgxp_cpu.c`). Vertices that the game computes
   from projected ones (a billboard corner, a midpoint, a coordinate unpacked,
   moved and packed again) keep their precision through loads, stores,
@@ -289,6 +291,14 @@ render").
   shadow is valid only while the register still holds the value it
   describes, so code that does not report (routine-level natives, HLE) only
   makes it stale. Instruction-level models report like the interpreter.
+  Of several vertices on one pixel the CPU gets the one projected last: the
+  corners of a puff of smoke are made from its middle right after that was
+  projected (since 2026-12-30; before, many got the distance of a wall on that
+  pixel). Beside it, a number that looks like an older vertex, such as the size
+  of the puff, is a number. The two halves of a word make a vertex only when
+  they are written close together (`NR_PGXP_PAIR`): a word of the stack once
+  written by halves for something else stayed out of step for ever, and the
+  glow of a lamp lost corners.
   Vertices are found by value, so three rules keep other numbers out (since
   2026-12-28): a word between -65536 and 65535 is never a vertex (loop
   counters became "vertices" after one landed on pixel 0,0), two plain
@@ -303,26 +313,29 @@ render").
   found, it keeps the precise positions within one pixel of the integer
   ones, and gets a depth estimated from the known vertices when they agree
   within 20 %; otherwise it is affine like on the console. Lines get precise
-  ends.
+  ends. A blended polygon among the 3D of which nothing is known goes with the
+  one it touches (a bolt of lightning): with widescreen it was taken for a part
+  of the HUD.
 - **2D over the 3D**. The HUD is drawn after the last projected polygon of
   a frame. Thousands of pixels are projected every frame, so a HUD vertex
   sometimes falls on one by chance: everything drawn after the last
   projected polygon is drawn where the game placed it.
 
-Measured on the 5 600-frame single-player race (`--pgxp`, 2026-12-28):
-1 413 490 polygons precise (445 853 after choosing among same-pixel depths),
-792 partial (552 with an estimated depth), 108 708 vertices built by the CPU
-(2.50 million before the three rules above, nearly all false: only 252
-polygons fewer are precise), no entry replaced for lack of room (33 254
-before). Measured earlier: 99.87 % of the textured 3D area is drawn with
+Measured on the 5 600-frame single-player race (`--pgxp`, 2026-12-30):
+1 413 734 polygons precise (446 072 after choosing among same-pixel depths),
+544 partial (333 with an estimated depth; 792 and 552 before the vertex read
+last and the halves kept in step), 107 973 vertices built by the CPU (2.50
+million before the three rules above, nearly all false), no entry replaced for
+lack of room. Measured earlier: 99.87 % of the textured 3D area is drawn with
 precise positions and perspective. The log prints these figures on exit.
 
 Cost: a presence filter (one byte per hash) lets most lookups miss without
 touching the table, lookups scan only as far as the stores of the live
 generations went, and the CPU tracking runs only for the instructions it
 follows. The same race takes 33.2 s with PGXP against 25.1 s with the
-enhanced renderer alone (about 1.5 ms per frame on the test machine; 48.3 s
-before these optimisations). Widescreen alone uses the same cache and costs
+enhanced renderer alone (about 1.5 ms per frame on the test machine, 2026-12-28; 48.3 s
+before these optimisations). On 2026-12-30, on a quarter of the processor and
+at 2x, 45 s against 37 s: the same 1.4 ms. Widescreen alone uses the same cache and costs
 the same.
 
 ## Widescreen
@@ -381,9 +394,9 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
   and, through the extra drawing, the pace): a scripted race diverges from
   the 4:3 run, so it is not used for fidelity tests.
 
-Measured on the same race (`--pgxp --widescreen`, 2026-12-28): 526 frames
-shown at 16:9, 2 191 at 4:3 (menus, selection screens and loading), one switch
-between them in the whole run (the start of the race), 33 564 HUD primitives
+Measured on the same race (`--pgxp --widescreen`, 2026-12-30): 528 frames
+shown at 16:9, 2 189 at 4:3 (menus, selection screens and loading), one switch
+between them in the whole run (the start of the race), 33 247 HUD primitives
 and 10 898 billboards narrowed; two players: one switch as well; no holes at the edges (29.5 % of the pixels in the outer eighths
 filled in compared with the 4:3 view tests, and a test 4.5 times as wide
 adds nothing).
@@ -486,14 +499,45 @@ is written to the RAM or the VRAM, and nothing is stored on disk.
 
 - **Depth buffer** (`depth_buffer`): 32-bit float (24-bit on Direct3D 9),
   larger = nearer. The backdrop is drawn first without it, then everything
-  solid, then what is semi-transparent from back to front. 2D sprites among
-  the 3D (smoke) take the depth of what the console drew just before them.
+  solid, then what lies on it (shadows, marks); the effects of the game come
+  over the lit picture (below). 2D sprites among the 3D take the depth of what
+  the console drew just before them.
   The picture is drawn at the internal resolution times SSAA; MSAA does not
   apply to it. Texture sizes are chosen by distance from the game's own four.
+- **Effects of the game** (flames, smoke, the shock wave, the shield, the
+  protection of the tyres, the tornado; since 2026-12-30). They are drawn over
+  the lit picture, mixed as on the console (`draw_effects`, programs `show` and
+  `effect`): they are light and smoke already, and with the scene they got the
+  shadows and the haze of what is behind them. What they add is not brightened
+  by the automatic exposure.
+  - Puffs of smoke and fire (what the game's emitters draw, at `8003C19C`) have
+    a place of their own and are compared by distance, a little nearer than
+    they are so that the ground does not cut them. So does the funnel of the
+    tornado, a model of the game without normals (`ghost_body`): ours covers
+    half of what is behind it and then adds or takes the light the console
+    does. The puffs keep the order the console draws them in (`keep_order`).
+  - What belongs to a car is made for a console without depth: the ring of the
+    shock wave dips under the road, a flame stands in the middle of a car.
+    Compared by distance it was cut up. A second depth buffer holds, for every
+    pixel, which of the console's solid triangles came last, and such an effect
+    shows where none came after it.
+
+  What a prize places with a car's transform is told from the car by its
+  picture, and the look the game gives a car while a prize works (the shield
+  makes its faces blended) is taken over in the same picture. Motion blur, TAA, the
+  upscalers and the automatic exposure know where effects are (`mask`), so
+  they stay sharp, leave no trail and do not darken the picture after a flash.
+- **Backdrop** (`nr_scene_geom_backdrop`): the triangles before the first one
+  that has a picture of the track and lies on its vertices.
+- **Camera**. The console rounds the camera to 16 units (2.4 cm) before it
+  places the world, but not the cars; our geometry is drawn from the real place.
+- **Models around the camera** (a replay drives a car through it): only the
+  faces the console drew.
 - **Curved models and track** (`models`, `terrain`; `src/render/tess.c`):
   curved PN triangles, split until the error is under half a pixel. An edge
   bends only where both faces agree on its normals, and both use the same new
-  vertices, so no cracks open. Distant cars use the most detailed model.
+  vertices, so no cracks open. A new vertex starts on the straight edge and
+  moves to its place while the camera comes nearer. Distant cars use the most detailed model.
 - **Relief**: noise up to 11 cm on rock, 4.5 cm on soil and grass, none on
   the road, on buildings or on edges other parts may touch.
 - **Cars on the new ground**: the physics keeps the game's ground. The
@@ -527,6 +571,12 @@ compiled in `d3d12_dxil.h` (after a change to `scenefx.fx`:
 
 About 16,000 triangles per frame with everything on; the detail is lowered
 above 26,000. The work is spread over up to 8 threads.
+
+A cut of the camera starts everything that adds up over several pictures again
+(TAA, upscaler, exposure, light around the sun). The rays around the sun and the
+flare follow over some pictures, so a post before the sun does not switch them
+off and on, and at night, where the light of the track stands low over the
+horizon like a sun, they are weak.
 
 Dynamic resolution (`scene.dynamic_resolution`) lowers the internal
 resolution one step when a quarter of the frames of a second are late because
@@ -611,6 +661,36 @@ field; without brackets, none. "—": not in that scene.
   of the 3D: within 7 of 255, no pixel above 8.
 - With the effects off, Direct3D 12 gives the pixels of Direct3D 11 (within 1
   with MSAA): its new root signature for DXR shows no difference there.
+
+### Validation (2026-12-30)
+
+The same check after the work on the game's own effects and on PGXP, each case
+in a process of its own, Vulkan included: 20 of 20 scenes within their limits,
+and the same numbers in two runs. Read like the table above.
+
+| Scene | Direct3D 10 | Direct3D 12 | OpenGL | Vulkan | Direct3D 9 |
+|---|---:|---:|---:|---:|---:|
+| 3×, console look | 0 | 0 | 0 | 0 | 2 |
+| 3×, 24-bit, filter, PGXP | 0 | 0 | 2 | 1 | 191 (1) |
+| the same with SSAA 4x | 0 | 0 | 6 | 0 | 32 (3) |
+| the same with MSAA 4x | 0 | 1 | 1 | 1 | — |
+| widescreen | 0 | 0 | 1 | 1 | 2 |
+| `high` | 0 | 1 | 29 (10) | 19 (1) | 21 (5) |
+| `high` with rain | 0 | 1 | 26 (6) | 26 (4) | 26 (2) |
+| `ultra` | 0 | 22 (1) | 2 | 7 | 7 |
+| `ultra`, three kinds of rays | 0 | 19 (1), with and without DXR | 10 (1) | 6, with and without ray queries | — |
+| `ultra`, two players, rays | — | 1 | 18 (2) | 4 | — |
+| `ultra`, pause menu | — | — | 2 | 5 | 2 |
+| the 3D built again, rays, city at night | — | 14 (29) | 13 (6) | 14 (27) | — |
+| the 3D built again, probe, hills | 0 | 1 | 18 (5) | 9 (1) | 32 (9) |
+| the 3D built again, rays, beach | — | 35 (3) | 38 (9) | 35 (4) | — |
+| HUD apart (FSR 1.0, CAS; one player, two players, pause) | 0 | 0 | 3 | 3 | 33 |
+
+- `high` rays with every option of the 3D, against the shaders on Direct3D 12:
+  DXR within 8, Vulkan within 21 (2 pixels above 8).
+- The tornado, seen beside a bridge with every effect on: OpenGL within 6 of
+  Direct3D 12, Vulkan within 19 (12 pixels of 409,920 above 8); Direct3D 9 has
+  no rays, so its light differs.
 
 ## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4
 
@@ -703,6 +783,8 @@ same moment drawn at 640×480 with 16 samples per pixel. Higher is closer.
 | Race in split screen | 29.9 dB | 27.1 dB | not run |
 
 The numbers are those of Direct3D 12; Vulkan gave the same within 0.1 dB.
+Again on 2026-12-30, with the effects of the game over the lit picture: DLSS
+36.1, 28.7 and 29.8 dB, FSR 3 31.0, 26.1 and 27.1 dB, FSR 2 29.6 and 25.6 dB.
 
 In an earlier run of the same kind the plain picture enlarged gave 28.7 dB
 in the pause and 27.9 dB in the race, and the engine's own TSR 24.8 dB in

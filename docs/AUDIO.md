@@ -197,7 +197,7 @@ new code in the own engine.
   Direct3D 11 with 48 kHz headphone output.
 - Repeated on 2026-12-28 (GCC, MSVC, AddressSanitizer): the unit tests pass,
   and the race with the disc still places 6 voices around the recorded camera
-  at frame 5,600.
+  at frame 5,600. The unit tests and the race test passed again on 2026-12-30.
 - Split screen (2026-12-28): over 20 moments of a two-player race, all 131
   placed voices were on the side of the player they belong to, and of 48 pairs
   the louder one was always that of the nearer player. The sound of a

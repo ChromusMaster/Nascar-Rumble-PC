@@ -18,6 +18,7 @@
 #define NONE 0xFFFFFFFFu
 #define NEAR_Z 70.0f              /* world units: about 10 cm */
 #define MODEL_CACHE 24
+#define MODEL_TRIS 1200           /* two per face, 600 faces (build_model) */
 #define MAX_JOBS 8                /* threads that build triangles */
 #define SKY_ASKS 800              /* baked light asked for per frame */
 #define CELL 8192.0f              /* of the height grid, world units */
@@ -48,7 +49,7 @@ typedef struct {
 typedef struct {
     u32 model, sig, id;
     int lod;
-    u64 used;
+    u64 used, checked;            /* frames it was used in and compared with the RAM last */
     nr_game_model m;
     mface *f;
     int nf;
@@ -56,6 +57,9 @@ typedef struct {
     float (*mv)[3], (*mn)[3];
     nr_scene_face *mf;
     const nr_user_model *user;    /* a mod's model instead of it */
+    bool semi;                    /* some faces are blended (the shield) */
+    bool ghost;                   /* all of them, and they only add or take light (the funnel of the tornado, a shield) */
+    u8 *veil;                     /* per face: nothing solid in its picture, only blended texels */
     nr_rcmd *tc;                  /* texture of each face, then of each face of a mod's model */
     float (*part)[4];             /* for the latter: where its picture is in the page */
     int ntc;
@@ -109,10 +113,12 @@ struct nr_scene_geom {
     tface *tf;
     u32 *vw;                      /* vertex -> vertex without doubles */
     float (*wp)[3], (*wn)[3];     /* those: place, mean normal */
+    u32 *near_first, *near_list, near_mask;     /* the same by place: hash of a PLACE cell -> vertices */
     float *relief;                /* height of the relief there, world units */
     u32 nw;
     float (*seg_c)[4];            /* sphere around each stretch */
     u8 *region_mat, *region_cut;
+    u8 *region_road;              /* is_road */
     u16 *region_cars;             /* how often the computer's cars were seen driving on each picture */
     u32 cars_seen;
     u8 *region_light;             /* mean brightness */
@@ -121,6 +127,8 @@ struct nr_scene_geom {
     u8 *xt_used;
     u8 *tables;                   /* the texture records they were made from */
     u8 (*sky)[3];                 /* baked light at each corner, 0 = not known yet */
+    u8 (*shade)[3];               /* the light it is drawn with, on its way there; 0 = never drawn */
+    u8 *level[2];                 /* per player: size of the texture each triangle was drawn with last, 1 + level */
     float (*light)(void *user, const double world[3], const float normal[3]);
     void *light_user;
     u8 *ours;                     /* one bit per texture page and palette of the track */
@@ -141,6 +149,8 @@ struct nr_scene_geom {
     u32 texwin;
     double time;
     struct { u32 at, model; int lod, nf; } best[16];   /* the most detailed model seen on each car */
+    bool of_near[2][NR_SCENE_MODELS];                  /* models around the camera, and which of their triangles the console drew */
+    u8 shown[2][NR_SCENE_MODELS][MODEL_TRIS];
     struct { u32 at; u64 frame; float a, bx, bz; } ride[32];   /* how each model was moved to the drawn ground */
     mark *marks;
     u32 nmarks, next_mark;
@@ -215,7 +225,7 @@ void nr_scene_geom_light(nr_scene_geom *g, float (*fn)(void *user, const double 
 static void drop_model(gmodel *m)
 {
     nr_game_model_free(&m->m);
-    free(m->f); free(m->mv); free(m->mn); free(m->mf); free(m->tc); free(m->part);
+    free(m->f); free(m->mv); free(m->mn); free(m->mf); free(m->tc); free(m->part); free(m->veil);
     memset(m, 0, sizeof(*m));
 }
 
@@ -225,6 +235,9 @@ static void drop_track(nr_scene_geom *g)
     nr_game_track_free(&g->t);
     free(g->tf); free(g->vw); free(g->wp); free(g->wn); free(g->relief); free(g->seg_c); free(g->region_mat); free(g->region_cut); free(g->region_cars); free(g->region_light);
     free(g->xt); free(g->xt_used); free(g->tables); free(g->sky); free(g->ours);
+    free(g->near_first); free(g->near_list); g->near_first = g->near_list = NULL;
+    free(g->shade); free(g->level[0]); free(g->level[1]); free(g->region_road);
+    g->shade = NULL; g->level[0] = g->level[1] = NULL; g->region_road = NULL;
     for (i = 0; i < MAX_JOBS; i++) { free(g->w[i].vid); free(g->w[i].vstamp); g->w[i].vid = g->w[i].vstamp = NULL; } free(g->cell_first); free(g->cell_tri); free(g->mv); free(g->mn); free(g->mf);
     g->tf = NULL; g->vw = NULL; g->wp = g->wn = NULL; g->relief = NULL; g->seg_c = NULL; g->region_mat = g->region_cut = g->region_light = NULL; g->region_cars = NULL; g->cars_seen = 0;
     g->xt = NULL; g->xt_used = g->tables = NULL; g->nxt = g->xt_cap = 0; g->sky = NULL; g->ours = NULL; g->cell_first = g->cell_tri = NULL; g->mv = g->mn = NULL; g->mf = NULL;
@@ -287,6 +300,15 @@ static bool has_holes(const u16 *vram, const nr_rcmd *c)
     for (v = c->uv_min_v; v <= c->uv_max_v; v += dv)
         for (u = c->uv_min_u; u <= c->uv_max_u; u += du) if (!texel(vram, c, u, v)) n++;
     return n > 2;
+}
+
+/* does the picture have a texel that is not blended when its face is? */
+static bool has_solid(const u16 *vram, const nr_rcmd *c)
+{
+    int u, v, du = (c->uv_max_u - c->uv_min_u) / 24 + 1, dv = (c->uv_max_v - c->uv_min_v) / 24 + 1;
+    for (v = c->uv_min_v; v <= c->uv_max_v; v += dv)
+        for (u = c->uv_min_u; u <= c->uv_max_u; u += du) { u16 p = texel(vram, c, u, v); if (p && !(p & 0x8000u)) return true; }
+    return false;
 }
 
 static u8 brightness(const u16 *vram, const nr_rcmd *c)
@@ -404,6 +426,41 @@ static bool build_grid(nr_scene_geom *g)
     return true;
 }
 
+#define PLACE 512.0f              /* world units */
+static u32 place_hash(s32 x, s32 y, s32 z) { u32 h = (u32)x * 0x8DA6B343u ^ (u32)y * 0xD8163841u ^ (u32)z * 0xCB1AB31Fu; return h ^ h >> 15; }
+static u32 place_of(const float *p) { return place_hash((s32)floorf(p[0] / PLACE), (s32)floorf(p[1] / PLACE), (s32)floorf(p[2] / PLACE)); }
+
+static bool build_places(nr_scene_geom *g)
+{
+    u32 cap = 1024, i, n = 0;
+    while (cap < g->nw) cap *= 2;
+    g->near_mask = cap - 1;
+    g->near_first = (u32 *)calloc(cap + 1, sizeof(u32));
+    g->near_list = (u32 *)malloc(sizeof(u32) * (g->nw + 1));
+    if (!g->near_first || !g->near_list) return false;
+    for (i = 0; i < g->nw; i++) g->near_first[place_of(g->wp[i]) & g->near_mask]++;
+    for (i = 0; i <= cap; i++) { n += i < cap ? g->near_first[i] : 0; g->near_first[i] = n; }
+    for (i = 0; i < g->nw; i++) g->near_list[--g->near_first[place_of(g->wp[i]) & g->near_mask]] = i;
+    return true;
+}
+
+/* is there a vertex of the track at p, give or take tol? */
+static bool track_vertex_at(const nr_scene_geom *g, const float *p, float tol)
+{
+    s32 lo[3], hi[3], x, y, z;
+    int k;
+    for (k = 0; k < 3; k++) { lo[k] = (s32)floorf((p[k] - tol) / PLACE); hi[k] = (s32)floorf((p[k] + tol) / PLACE); }
+    for (z = lo[2]; z <= hi[2]; z++) for (y = lo[1]; y <= hi[1]; y++) for (x = lo[0]; x <= hi[0]; x++) {
+        const u32 h = place_hash(x, y, z) & g->near_mask;
+        u32 i;
+        for (i = g->near_first[h]; i < g->near_first[h + 1]; i++) {
+            const float *q = g->wp[g->near_list[i]];
+            if (fabsf(q[0] - p[0]) <= tol && fabsf(q[1] - p[1]) <= tol && fabsf(q[2] - p[2]) <= tol) return true;
+        }
+    }
+    return false;
+}
+
 /* the ground below a place: the triangle and the point in it */
 static u32 ground_at(const nr_scene_geom *g, float x, float y, float z, float bary[3])
 {
@@ -452,6 +509,10 @@ static bool build_track(nr_scene_geom *g)
     g->xt_used = (u8 *)calloc(g->xt_cap, 1);
     g->tables = (u8 *)calloc(t->nregions * NR_GD_LEVELS, 12);
     g->sky = (u8 (*)[3])calloc(t->ntri, 3);
+    g->shade = (u8 (*)[3])calloc(t->ntri, 3);
+    g->level[0] = (u8 *)calloc(t->ntri, 1);
+    g->level[1] = (u8 *)calloc(t->ntri, 1);
+    g->region_road = (u8 *)calloc(t->nregions, 1);
     for (k = 0; k < g->jobs; k++) {
         g->w[k].vid = (u32 *)malloc(sizeof(u32) * t->nv);
         g->w[k].vstamp = (u32 *)calloc(t->nv, sizeof(u32));
@@ -465,7 +526,7 @@ static bool build_track(nr_scene_geom *g)
     et = (eslot *)calloc(cap, sizeof(*et));
     first = (u32 *)calloc(t->nv + 1, sizeof(u32));
     list = (u32 *)malloc(sizeof(u32) * t->ntri * 3);
-    if (!g->tf || !g->vw || !g->wp || !g->wn || !g->relief || !g->seg_c || !g->region_mat || !g->region_cut || !g->region_cars || !g->region_light || !g->xt || !g->xt_used || !g->tables || !g->sky ||
+    if (!g->tf || !g->vw || !g->wp || !g->wn || !g->relief || !g->seg_c || !g->region_mat || !g->region_cut || !g->region_cars || !g->region_light || !g->xt || !g->xt_used || !g->tables || !g->sky || !g->shade || !g->level[0] || !g->level[1] || !g->region_road ||
         !g->ours || !g->mv || !g->mn || !g->mf || !et || !first || !list || !weld(g)) goto done;
     for (i = 0; i < t->nregions; i++)
         for (m = 0; m < NR_GD_LEVELS; m++) {
@@ -583,7 +644,7 @@ static bool build_track(nr_scene_geom *g)
         for (m = 0; m < 3; m++) { g->seg_c[i][m] = (lo[m] + hi[m]) * 0.5f; d[m] = (hi[m] - lo[m]) * 0.5f; }
         g->seg_c[i][3] = sqrtf(dot3(d, d));
     }
-    if (!build_grid(g)) goto done;
+    if (!build_grid(g) || !build_places(g)) goto done;
     /* the same as one plain mesh in metres */
     for (i = 0; i < t->nv; i++) for (k = 0; k < 3; k++) { g->mv[i][k] = t->v[i][k] / UPM; g->mn[i][k] = g->wn[g->vw[i]][k]; }
     for (i = 0; i < t->ntri; i++) {
@@ -615,17 +676,6 @@ done:
 }
 
 /* ------------------------------------------------------------- models */
-
-static u32 model_sig(const u8 *ram, u32 model, int lod)
-{
-    nr_game_model m;
-    u32 s;
-    /* cheap enough: a model is about 6 KB and few are drawn at once */
-    if (!nr_game_model_read(ram, model, lod, &m)) return 0;
-    s = nr_crc32(m.id, m.f, sizeof(*m.f) * (size_t)m.nf);
-    nr_game_model_free(&m);
-    return s ? s : 1;
-}
 
 /* a mod's model as shadows, surroundings and rays see it: with the game's
  * pictures, or one colour for each picture of its own */
@@ -714,6 +764,7 @@ static bool build_model(nr_scene_geom *g, gmodel *o, u32 model, int lod, u32 sig
             }
             s->mode = c.tp_mode; s->tp_x = c.tp_x; s->tp_y = c.tp_y; s->clut_x = c.clut_x; s->clut_y = c.clut_y;
             s->rect[0] = (u8)c.uv_min_u; s->rect[1] = (u8)c.uv_min_v; s->rect[2] = (u8)c.uv_max_u; s->rect[3] = (u8)c.uv_max_v;
+            if (f->flags & NR_GM_SEMI) s->flags |= NR_SFACE_SEMI;
             for (k = 0; k < 3; k++) {
                 eslot *e = edge_find(et, mask, q->v[k], q->v[(k + 1) % 3], true);
                 if (e->n < 2) { e->t[e->n] = (u32)o->nf; e->e[e->n] = (u8)k; }
@@ -744,8 +795,17 @@ static bool build_model(nr_scene_geom *g, gmodel *o, u32 model, int lod, u32 sig
     o->ntc = o->m.nf + (o->user ? (int)o->user->nf : 0);
     o->tc = (nr_rcmd *)calloc((size_t)o->ntc, sizeof(nr_rcmd));
     o->part = o->user ? (float (*)[4])calloc(o->user->nf, sizeof(float[4])) : NULL;
-    if (!o->tc || (o->user && !o->part)) { free(et); drop_model(o); return false; }
-    for (i = 0; i < o->m.nf; i++) texture_cmd(&o->m.f[i].tex, (o->m.f[i].flags & NR_GM_QUAD) != 0, &o->tc[i]);
+    o->veil = (u8 *)calloc((size_t)o->m.nf, 1);
+    if (!o->tc || !o->veil || (o->user && !o->part)) { free(et); drop_model(o); return false; }
+    for (i = 0; i < o->m.nf; i++) {
+        texture_cmd(&o->m.f[i].tex, (o->m.f[i].flags & NR_GM_QUAD) != 0, &o->tc[i]);
+        if (!(o->m.f[i].flags & NR_GM_SEMI)) continue;
+        o->tc[i].flags |= RF_SEMI;
+        o->semi = true;
+        o->veil[i] = !has_solid(g->p->gpu.vram, &o->tc[i]);
+    }
+    for (i = 0; i < o->m.nf && o->veil[i] && (o->tc[i].semi_mode == 1 || o->tc[i].semi_mode == 2); i++) { }
+    o->ghost = i > 0 && i == o->m.nf;
     for (i = o->m.nf; i < o->ntc; i++) {
         /* a mod's model: what the game puts on its own, or a picture of the pack */
         const nr_user_face *f = &o->user->f[i - o->m.nf];
@@ -791,8 +851,11 @@ static gmodel *model_of(nr_scene_geom *g, u32 model, int lod)
     for (i = 0; i < MODEL_CACHE; i++) {
         gmodel *o = &g->cache[i];
         if (o->model == model && o->lod == lod) {
-            /* another race may put another model at the same address */
-            if ((g->count + (u64)i) % 32 == 0 && o->sig != model_sig(g->p->ram, model, lod)) break;
+            /* another race may put another model at the same address, and the
+             * game gives a car other pictures while a prize works on it: seen
+             * at once, not a second later */
+            if (o->checked != g->count && o->sig != nr_game_model_sig(g->p->ram, model, lod)) break;
+            o->checked = g->count;
             o->used = g->count;
             return o;
         }
@@ -800,11 +863,17 @@ static gmodel *model_of(nr_scene_geom *g, u32 model, int lod)
     }
     if (i < MODEL_CACHE) old = &g->cache[i];
     if (old->used == g->count && g->count) return NULL;      /* all in use in this frame */
-    sig = model_sig(g->p->ram, model, lod);
+    sig = nr_game_model_sig(g->p->ram, model, lod);
     if (!sig || !build_model(g, old, model, lod, sig)) return NULL;
-    old->used = g->count;
+    old->used = old->checked = g->count;
     return old;
 }
+
+/* The funnel of the tornado (28 m), by its size: the prizes on the road (5 m)
+ * are rings of light too. The console only adds light with it, or takes some
+ * by day, so that one sees through it while the clouds above and below hide
+ * everything. We let it cover half of what is behind it as well. */
+static bool ghost_body(const gmodel *o, const nr_scene_model *m) { return o->ghost && m->obj < 0 && o->mesh.radius > 12.0f; }
 
 /* The game draws distant cars with simpler models, one record for all of
  * them. The most detailed one is what the record holds between two frames, or
@@ -815,7 +884,7 @@ static gmodel *best_model(nr_scene_geom *g, const nr_scene_model *m, gmodel *dra
     gmodel *o = drawn, *c;
     int i, at = -1;
     if (m->obj < 0) return drawn;
-    if (now != m->model && (c = model_of(g, now, m->lod)) != NULL && c->nf > o->nf) o = c;
+    if (now != m->model && (c = model_of(g, now, m->lod)) != NULL && c->m.nn && c->nf > o->nf && c->semi == drawn->semi) o = c;
     for (i = 0; i < 16; i++) {
         if (g->best[i].at == m->at) { at = i; break; }
         if (at < 0 && !g->best[i].at) at = i;
@@ -824,7 +893,7 @@ static gmodel *best_model(nr_scene_geom *g, const nr_scene_model *m, gmodel *dra
     if (g->best[at].at == m->at && g->best[at].nf > o->nf) {
         c = model_of(g, g->best[at].model, g->best[at].lod);
         /* still a relative of the one drawn: about as large */
-        if (c && c->nf == g->best[at].nf && fabsf(c->mesh.radius - drawn->mesh.radius) < 0.25f * drawn->mesh.radius) o = c;
+        if (c && c->nf == g->best[at].nf && c->semi == drawn->semi && fabsf(c->mesh.radius - drawn->mesh.radius) < 0.25f * drawn->mesh.radius) o = c;
         else g->best[at].at = 0;
     }
     if (g->best[at].at != m->at || o->nf > g->best[at].nf) { g->best[at].at = m->at; g->best[at].model = o->model; g->best[at].lod = o->lod; g->best[at].nf = o->nf; }
@@ -855,6 +924,7 @@ static void find_wheels(nr_rlist *l, int vi)
 
 typedef struct {
     nr_scene_geom *g;
+    const nr_rlist *l;
     worker *k;
     const nr_scene_view *v;
     int view;
@@ -1016,7 +1086,7 @@ static u32 track_texture(painter *w, u32 region, int level, bool semi)
 
 /* a picture the computer's cars often drive on; one of them leaving the road
  * now and then does not make the grass a road */
-static bool is_road(const nr_scene_geom *g, u32 region) { return g->region_cars[region] >= 4 && g->region_cars[region] * 150u > g->cars_seen; }
+static bool is_road(const nr_scene_geom *g, u32 region) { return g->region_road[region] != 0; }
 
 /* how bright the ground is there, for marks that take light away */
 static float ground_light(const nr_scene_geom *g, u32 tri)
@@ -1107,6 +1177,8 @@ static bool stretch_seen(const painter *w, u32 i, float far_, bool *shown)
              p[1] + r < w->y0 * p[2] - r * fabsf(w->y0) || p[1] - r > w->y1 * p[2] + r * fabsf(w->y1));
 }
 
+static int size_for(float rho) { return rho < 1.5f ? 0 : rho < 3.0f ? 1 : rho < 6.0f ? 2 : 3; }
+
 static float reach_of(const nr_scene_settings *c) { return c->draw_distance * 1500.0f * UPM; }
 
 static void draw_stretch(painter *w, u32 i, bool shown, const nr_gfx_settings *s)
@@ -1140,12 +1212,28 @@ static void draw_stretch(painter *w, u32 i, bool shown, const nr_gfx_settings *s
         /* the size of the texture that fits the distance */
         fd -= f->r * 0.7f;
         rho = f->texels * (fd > 0.0f ? fd : 0.0f) / w->focal;
-        level = rho < 1.5f ? 0 : rho < 3.0f ? 1 : rho < 6.0f ? 2 : 3;
+        level = size_for(rho);
+        {
+            /* the one of the picture before while it still fits: at the limit
+             * the sizes would take turns */
+            u8 *was = &g->level[w->v->player & 1][j];
+            if (*was && *was - 1 >= size_for(rho / 1.15f) && *was - 1 <= size_for(rho * 1.15f)) level = *was - 1;
+            *was = (u8)(level + 1);
+        }
         if (!nr_game_track_tex(g->p->ram, t, level, q->region, &x)) continue;
         for (k = 0; k < 3; k++) {
             w->uv[k][0] = x.u[q->corner[k]]; w->uv[k][1] = x.v[q->corner[k]];
             for (m = 0; m < 3; m++) w->col[k][m] = g->col[q->col[k]][m];
-            w->sky[k] = bake && g->sky[j][k] ? 0.02f + 0.98f * ((float)g->sky[j][k] - 1.0f) / 254.0f : 1.0f;
+            w->sky[k] = 1.0f;
+            if (bake) {
+                /* the light comes from a thread, some pictures late: it is
+                 * faded in, a place never drawn before has it at once */
+                const int to = g->sky[j][k] ? g->sky[j][k] : 255;
+                int now = g->shade[j][k] ? g->shade[j][k] : to;
+                now += to > now + 8 ? 8 : to < now - 8 ? -8 : to - now;
+                g->shade[j][k] = (u8)now;
+                w->sky[k] = 0.02f + 0.98f * ((float)now - 1.0f) / 254.0f;
+            }
         }
         if (bake && (!g->sky[j][0] || !g->sky[j][1] || !g->sky[j][2]) && w->k->asks < SKY_ASKS / MAX_JOBS) w->k->ask[w->k->asks++] = j;
         w->mat = f->mat;
@@ -1444,6 +1532,9 @@ static void learn_road(nr_scene_geom *g, const nr_scene_view *v)
         t = ground_at(g, (float)(v->obj[i].pos[0] * (double)UPM), (float)(v->obj[i].pos[1] * (double)UPM) - 500.0f, (float)(v->obj[i].pos[2] * (double)UPM), b);
         if (t != NONE && g->region_cars[g->t.tri[t].region] < 0xFFFF) { g->region_cars[g->t.tri[t].region]++; g->cars_seen++; }
     }
+    /* what became a road stays one until it is clearly none: grass and cracks
+     * would come and go where the share is about the limit */
+    for (i = 0; i < (int)g->t.nregions; i++) g->region_road[i] = g->region_cars[i] >= 4 && g->region_cars[i] * (g->region_road[i] ? 500u : 150u) > g->cars_seen;
 }
 
 /* Puts a car on the ground as it is drawn. The game's physics does not know
@@ -1458,6 +1549,9 @@ static void settle(painter *w, nr_scene_model *m, const nr_gfx_settings *s)
     float up[3], h[4], a, bx, bz, world_up[3] = { 0, 1, 0 };
     int k, j, slot = -1, old = 0;
     if (s->scene.terrain == NR_SC_TERRAIN_OFF) return;
+    /* drawn larger or smaller than it is made: no car, and the axes below are of length one */
+    for (k = 0, a = 0.0f; k < 3; k++) a += m->rot[k * 3] * m->rot[k * 3];
+    if (fabsf(a - 1.0f) > 0.1f) return;
     tp.focal = w->focal; tp.tolerance = 0.45f; tp.reach = 90.0f * UPM; tp.strength = 1.0f; tp.depth = 5;
     turn(w->v->rot, world_up, up);
     for (k = 0; k < 4; k++) {
@@ -1547,9 +1641,12 @@ static void draw_model(painter *w, const nr_scene_model *m, gmodel *o, const nr_
     nr_game_light light;
     nr_tess_params tp;
     u32 base[256], shine = o->tex_at + (u32)o->ntc;
-    bool bright = m->shine && (m->flags & 0x40) && !s->scene.probes && !s->scene.rt_reflections;
+    /* our own reflections are on what is solid: a shield keeps the console's */
+    bool bright = m->shine && (m->flags & 0x40) && ((!s->scene.probes && !s->scene.rt_reflections) || o->ghost);
     int i, k, j;
     float dist = sqrtf(dot3(m->pos, m->pos));
+    const u8 *near = g->of_near[w->view][m - w->l->model[w->view]] ? g->shown[w->view][m - w->l->model[w->view]] : NULL;
+    const bool ghost = ghost_body(o, m);
     if (!nr_game_light_get(g->p->ram, m->light, &light)) return;
     if (dist > 1000.0f && (m->pos[2] < -4000.0f)) return;
     /* a wheel moves with its car but is not painted (mat) */
@@ -1569,6 +1666,7 @@ static void draw_model(painter *w, const nr_scene_model *m, gmodel *o, const nr_
         const mface *q = &o->f[i];
         const nr_game_face *f = &o->m.f[q->face];
         nr_tess_tri in;
+        if (near && !near[i]) continue;
         memset(&in, 0, sizeof(in));
         for (k = 0; k < 3; k++) {
             in.id[k] = base[q->v[k]];
@@ -1577,12 +1675,15 @@ static void draw_model(painter *w, const nr_scene_model *m, gmodel *o, const nr_
             in.smooth[k] = q->smooth[k];
             if (q->smooth[k]) for (j = 0; j < 2; j++) turn(m->rot, q->en[k][j], in.en[k][j]);
             w->uv[k][0] = f->tex.u[q->corner[k]]; w->uv[k][1] = f->tex.v[q->corner[k]];
-            for (j = 0; j < 3; j++) w->col[k][j] = f->rgb[j];
+            for (j = 0; j < 3; j++) w->col[k][j] = 0.0f;
         }
         memcpy(w->n, in.n, sizeof(w->n));
+        if (ghost) { w->light = NULL; w->tex = shine; w->semi = true; nr_tess_run(w->k->tess, &in, &tp, emit, w); w->semi = false; }
+        for (k = 0; k < 3; k++) for (j = 0; j < 3; j++) w->col[k][j] = f->rgb[j] * (ghost && f->tex.semi_mode == 2 ? 0.5f : 1.0f);
         w->light = (f->flags & NR_GM_LIT) ? &light : NULL;
         w->tex = o->tex_at + q->face;
-        nr_tess_run(w->k->tess, &in, &tp, emit, w);
+        if (!o->veil[q->face]) nr_tess_run(w->k->tess, &in, &tp, emit, w);
+        if (f->flags & NR_GM_SEMI) { w->semi = true; nr_tess_run(w->k->tess, &in, &tp, emit, w); w->semi = false; }
         if (bright && (f->flags & NR_GM_SHINE)) draw_shine(w, m, q, f, shine, &in, &tp);
     }
     w->light = NULL;
@@ -1605,19 +1706,165 @@ static void place_model(nr_rlist *l, const nr_scene_view *v, const nr_scene_mode
     if (nr_game_light_get(ram, m->light, &q)) { lit(&q, up, a); lit(&q, down, b); for (k = 0; k < 3; k++) o->light[k] = (a[k] * 0.65f + b[k] * 0.35f) / 128.0f; }
 }
 
-/* The console's triangles that ours replace: those of the track, known by
- * their picture and palette, and those of the models drawn. */
-static void hide(nr_scene_geom *g, nr_rlist *l, const bool model_ok[2][NR_SCENE_MODELS])
+/* picture of the reflection over a model, in the executable */
+static void shine_record(const nr_scene_geom *g, u8 flags, nr_game_tex *t)
 {
+    u32 v = nr_rd32(g->p->ram + ((0x800AF910u + 4u * (flags >> 7)) & 0x1FFFFFu));
+    memset(t, 0, sizeof(*t));
+    t->tp_x = (u16)((v & 15u) * 64u); t->tp_y = (u16)((v >> 4 & 1u) * 256u); t->semi_mode = (u8)(v >> 5 & 3u); t->mode = (u8)((v >> 7 & 3u) > 2 ? 2 : v >> 7 & 3u);
+    t->clut_x = (u16)((v >> 16 & 63u) * 16u); t->clut_y = (u16)(v >> 22 & 511u);
+}
+
+static bool same_picture(const nr_rcmd *a, const nr_rcmd *b)
+{
+    return a->tp_x == b->tp_x && a->tp_y == b->tp_y && a->tp_mode == b->tp_mode && (a->tp_mode == 2 || (a->clut_x == b->clut_x && a->clut_y == b->clut_y));
+}
+
+/* Is the triangle a face of the model it was placed with, or the reflection
+ * over one? The game places more with a car's transform: explosions, the
+ * shield, the glow of the tyres, the shadow. Those are nobody else's to draw.
+ * at: the face found last (the next triangle is usually near it). */
+static bool on_model(const nr_scene_geom *g, const gmodel *o, const nr_scene_model *m, const nr_rcmd *c, int *at)
+{
+    const bool body = o && ghost_body(o, m) && (c->flags & RF_SEMI);      /* its picture moves over it from field to field */
+    int i, k;
+    if (!o || !(c->flags & RF_TEXTURED)) return false;
+    /* The bolts and sparks on a car and the plain faces of the shield show the
+     * same white texel; the shield is coloured, the bolts are grey. */
+    if ((c->flags & RF_SEMI) && c->uv_min_u == c->uv_max_u && c->uv_min_v == c->uv_max_v) {
+        for (k = 0; k < 3 && c->v[k].r == c->v[k].g && c->v[k].g == c->v[k].b; k++) { }
+        if (k == 3) return false;
+    }
+    for (i = 0; i < o->m.nf; i++) {
+        const nr_rcmd *t = &o->tc[k = (*at + i) % o->m.nf];
+        if (same_picture(c, t) && body) return true;
+        if (same_picture(c, t) && c->uv_min_u >= t->uv_min_u && c->uv_max_u <= t->uv_max_u && c->uv_min_v >= t->uv_min_v && c->uv_max_v <= t->uv_max_v) { *at = k; return true; }
+    }
+    if ((c->flags & RF_SEMI) && m->shine) {
+        nr_game_tex x;
+        nr_rcmd t;
+        shine_record(g, m->flags, &x);
+        texture_cmd(&x, true, &t);
+        /* bolts and sparks on a car are plain texels of the same page */
+        return same_picture(c, &t) && c->uv_min_v >= 128;
+    }
+    return false;
+}
+
+static bool have_track(nr_scene_geom *g)
+{
+    const u32 key = nr_game_track_key(g->p->ram);
+    if (key != g->key) {
+        g->key = key;
+        drop_track(g);
+        g->have = key && build_track(g);
+        g->draw_flags = 0xFFFF;
+        if (key && !g->have) NR_WARN("render", "the track in memory cannot be read: its geometry stays the console's");
+    }
+    return g->have;
+}
+
+/* The game draws the backdrop first: the sky, mountains, houses of a skyline,
+ * small and near to the camera, which nothing but their place in the list
+ * tells from the scenery. It ends with the first triangle that has a picture of
+ * the track and two corners on vertices of the track. (The corners alone are
+ * not enough: near the horizon a small triangle of the backdrop may lie on the
+ * pixels of the scenery with all three. Told by what moves with the camera,
+ * scene_sort_frame, it was right in most pictures; in the others a house
+ * stood before the walls of the road, or the backdrop was missing.) */
+void nr_scene_geom_backdrop(nr_scene_geom *g, nr_rlist *l)
+{
+    u32 i, first[2] = { NONE, NONE };
+    int k, j;
+    if (!g || !l || !l->nview || !l->sc || !have_track(g)) return;
+    for (i = l->scene_from; i < l->scene_end; i++) {
+        const nr_rcmd *c = &l->cmd[i];
+        const nr_rscene *s = &l->sc[i];
+        const nr_scene_view *v;
+        int on = 0;
+        if (c->type != R_TRI || !(c->flags & RF_PROJECTED_ALL) || (c->flags & RF_SPRITE) || s->view >= l->nview || first[s->view] != NONE) continue;
+        if (!(c->flags & RF_TEXTURED) || !(g->ours[page_bit(c) >> 3] >> (page_bit(c) & 7) & 1)) continue;
+        v = &l->view[s->view];
+        for (k = 0; k < 3; k++) {
+            float w[3];
+            turn_back(v->rot, s->vp[k], w);
+            for (j = 0; j < 3; j++) w[j] += (float)(v->cam[j] * (double)UPM);
+            /* places in steps of 16 units, an orientation with 12 bits of fraction */
+            on += track_vertex_at(g, w, 48.0f + 0.0008f * sqrtf(dot3(s->vp[k], s->vp[k])));
+        }
+        if (on >= 2) first[s->view] = i;
+    }
+    for (i = l->scene_from; i < l->scene_end; i++) {
+        nr_rscene *s = &l->sc[i];
+        if (l->cmd[i].type != R_TRI || s->view >= l->nview || first[s->view] == NONE || s->obj == NR_SOBJ_EFFECT) continue;      /* a tornado far away comes early too */
+        if (i >= first[s->view]) { if (s->obj == NR_SOBJ_SKY) s->obj = NR_SOBJ_WORLD; }
+        /* a car far down the road may come before the first of the track */
+        else if (!s->model || !(l->cmd[i].flags & RF_TEXTURED)) { s->obj = NR_SOBJ_SKY; s->model = 0; }
+        else {
+            gmodel *o = s->model <= l->nmodel[s->view] ? model_of(g, l->model[s->view][s->model - 1].model, l->model[s->view][s->model - 1].lod) : NULL;
+            int at = 0;
+            if (!on_model(g, o, &l->model[s->view][s->model ? s->model - 1 : 0], &l->cmd[i], &at)) { s->obj = NR_SOBJ_SKY; s->model = 0; }
+        }
+    }
+}
+
+/* The console leaves out faces of a car that come too near to the camera.
+ * With them the inside of the car would fill the picture whenever the camera
+ * of a replay goes through it, so of a model around the camera we draw what
+ * the console drew. */
+static void mark_shown(nr_scene_geom *g, const nr_rscene *s, int k, const gmodel *o, const nr_scene_model *m, const nr_rcmd *c)
+{
+    float p[3], best = 1e30f;
+    int i, j, hit = -1;
+    if (!g->of_near[s->view][k]) return;
+    for (j = 0; j < 3; j++) p[j] = (s->vp[0][j] + s->vp[1][j] + s->vp[2][j]) / 3.0f - m->pos[j];
+    turn_back(m->rot, p, p);
+    for (i = 0; i < o->nf; i++) {
+        const mface *q = &o->f[i];
+        const nr_rcmd *t = &o->tc[q->face];
+        float d = 0.0f;
+        if (!same_picture(c, t) || c->uv_min_u < t->uv_min_u || c->uv_max_u > t->uv_max_u || c->uv_min_v < t->uv_min_v || c->uv_max_v > t->uv_max_v) continue;
+        for (j = 0; j < 3; j++) { float e = ((float)o->m.v[q->v[0]][j] + (float)o->m.v[q->v[1]][j] + (float)o->m.v[q->v[2]][j]) / 3.0f - p[j]; d += e * e; }
+        if (d < best) { best = d; hit = i; }
+    }
+    if (hit >= 0) g->shown[s->view][k][hit] = 1;
+}
+
+/* The console's triangles that ours replace: those of the track, known by
+ * their picture and palette, and those of the models drawn (NULL: not read). */
+static void hide(nr_scene_geom *g, nr_rlist *l, gmodel *const drawn[2][NR_SCENE_MODELS], gmodel *const of[2][NR_SCENE_MODELS])
+{
+    int at = 0, k, vi;
+    for (vi = 0; vi < l->nview; vi++)
+        for (k = 0; k < l->nmodel[vi]; k++) {
+            const nr_scene_model *m = &l->model[vi][k];
+            g->of_near[vi][k] = drawn[vi][k] && !drawn[vi][k]->user && of[vi][k] == drawn[vi][k] && m->obj >= 0 && sqrtf(dot3(m->pos, m->pos)) < drawn[vi][k]->mesh.radius * UPM + 1700.0f;
+            if (g->of_near[vi][k]) memset(g->shown[vi][k], 0, sizeof(g->shown[vi][k]));
+        }
     u32 i;
     g->draw_flags = 0; g->texwin = 0;
     for (i = l->scene_from; i < l->scene_end; i++) {
         const nr_rcmd *c = &l->cmd[i];
         nr_rscene *s = &l->sc[i];
         if (c->type != R_TRI || s->view >= l->nview) continue;
-        if (s->model == NR_SCENE_SOME_MODEL) s->ours = l->nmodel[s->view] > 0;
-        else if (s->model && s->model <= NR_SCENE_MODELS) s->ours = model_ok[s->view][s->model - 1];
-        else if (s->obj == NR_SOBJ_WORLD && (c->flags & RF_TEXTURED) && !(c->flags & RF_SPRITE)) s->ours = (g->ours[page_bit(c) >> 3] >> (page_bit(c) & 7) & 1) != 0;
+        s->ours = false;
+        if (s->model && s->model <= l->nmodel[s->view]) {
+            k = s->model - 1;
+            s->ours = on_model(g, drawn[s->view][k], &l->model[s->view][k], c, &at);
+            if (s->ours) mark_shown(g, s, k, drawn[s->view][k], &l->model[s->view][k], c);
+        }
+        /* a corner of the funnel on the pixel of a puff around it */
+        for (k = 0; s->obj == NR_SOBJ_EFFECT && k < l->nmodel[s->view] && !s->ours; k++)
+            if (drawn[s->view][k] && ghost_body(drawn[s->view][k], &l->model[s->view][k])) s->ours = on_model(g, drawn[s->view][k], &l->model[s->view][k], c, &at);
+        /* A corner on the same pixel as one of something else may have given
+         * the triangle a wrong owner. What is solid tells by its picture. */
+        if (!s->ours && (c->flags & RF_TEXTURED) && !(c->flags & RF_SPRITE) && s->obj != NR_SOBJ_SKY && (s->obj == NR_SOBJ_WORLD || !(c->flags & RF_SEMI)))
+            s->ours = (g->ours[page_bit(c) >> 3] >> (page_bit(c) & 7) & 1) != 0;
+        if (!s->ours && (s->model == NR_SCENE_SOME_MODEL || !(c->flags & (RF_SEMI | RF_SPRITE))) && s->obj != NR_SOBJ_SKY)
+            for (k = 0; k < l->nmodel[s->view] && !s->ours; k++) {
+                s->ours = on_model(g, drawn[s->view][k], &l->model[s->view][k], c, &at);
+                if (s->ours) mark_shown(g, s, k, drawn[s->view][k], &l->model[s->view][k], c);
+            }
         if (s->ours) { g->draw_flags = c->flags & (RF_DITHER | RF_SET_MASK); g->texwin = c->texwin; }
     }
 }
@@ -1638,6 +1885,7 @@ static void refresh_textures(nr_scene_geom *g, bool all)
             if (!all && memcmp(now + i * 12, old + i * 12, 12) == 0) continue;
             if (!nr_game_track_tex(g->p->ram, &g->t, m, i, &x)) continue;
             texture_cmd(&x, true, &c[0]);
+            g->ours[page_bit(&c[0]) >> 3] |= (u8)(1u << (page_bit(&c[0]) & 7));
             c[0].flags = (u16)(c[0].flags | g->draw_flags);
             c[0].texwin = g->texwin;
             c[1] = c[0];
@@ -1677,16 +1925,21 @@ static bool model_textures(nr_scene_geom *g, gmodel *o)
     return true;
 }
 
-/* palette and page of the reflection a model is drawn with, in the
- * executable; the entry after its textures */
+/* what a ghost_body covers with, half and half; it has no reflection */
+static void body_texture(nr_scene_geom *g, const gmodel *o)
+{
+    nr_rcmd *c = &g->xt[o->tex_at + (u32)o->ntc];
+    memset(c, 0, sizeof(*c));
+    c->type = R_TRI;
+    c->flags = (u16)(g->draw_flags | RF_GOURAUD | RF_PRECISE | RF_PROJECTED | RF_PROJECTED_ALL | RF_SEMI);
+}
+
+/* the reflection a model is drawn with; the entry after its textures */
 static void shine_texture(nr_scene_geom *g, const nr_scene_model *m, const gmodel *o)
 {
-    u32 v = nr_rd32(g->p->ram + ((0x800AF910u + 4u * (m->flags >> 7)) & 0x1FFFFFu));
     nr_rcmd *c = &g->xt[o->tex_at + (u32)o->ntc];
     nr_game_tex t;
-    memset(&t, 0, sizeof(t));
-    t.tp_x = (u16)((v & 15u) * 64u); t.tp_y = (u16)((v >> 4 & 1u) * 256u); t.semi_mode = (u8)(v >> 5 & 3u); t.mode = (u8)((v >> 7 & 3u) > 2 ? 2 : v >> 7 & 3u);
-    t.clut_x = (u16)((v >> 16 & 63u) * 16u); t.clut_y = (u16)(v >> 22 & 511u);
+    shine_record(g, m->flags, &t);
     texture_cmd(&t, true, c);
     c->uv_min_u = (m->flags & 0x80) ? 128 : 0; c->uv_max_u = (s16)(c->uv_min_u + 127); c->uv_min_v = 128; c->uv_max_v = 255;
     c->flags = (u16)(c->flags | g->draw_flags | RF_SEMI);
@@ -1757,7 +2010,7 @@ static void setup_view(nr_scene_geom *g, const nr_rlist *l, int vi, const nr_gfx
     const nr_scene_view *v = &l->view[vi];
     int k;
     memset(w, 0, sizeof(*w));
-    w->g = g; w->k = &g->w[0]; w->v = v; w->view = vi;
+    w->g = g; w->l = l; w->k = &g->w[0]; w->v = v; w->view = vi;
     w->side = det(v->rot) < 0.0f ? 1.0f : -1.0f;
     for (k = 0; k < 3; k++) { w->cam[k] = (float)(v->cam[k] * (double)UPM); w->wrap[k] = v->cam[k] - floor(v->cam[k] / NOISE_WRAP) * NOISE_WRAP; }
     w->x0 = ((float)v->clip[0] - 1.0f - v->centre[0]) / v->focal[0]; w->x1 = ((float)v->clip[2] + 2.0f - v->centre[0]) / v->focal[0];
@@ -1768,30 +2021,25 @@ static void setup_view(nr_scene_geom *g, const nr_rlist *l, int vi, const nr_gfx
 void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s)
 {
     const nr_scene_settings *c = &s->scene;
-    gmodel *of[2][NR_SCENE_MODELS];
+    gmodel *of[2][NR_SCENE_MODELS], *drawn[2][NR_SCENE_MODELS];     /* what we draw; what the game drew */
     bool ok[2][NR_SCENE_MODELS];
     bool draw = nr_scene_wants_geometry(c) || nr_user_models_active();
-    u32 key, i;
+    u32 i;
     int vi, k, m;
     u64 t0 = nr_time_ns();
     if (!g || !l || !l->nview || !l->sc) return;
     g->count++;
     l->pool = g->pool;
-    key = nr_game_track_key(g->p->ram);
-    if (key != g->key) {
-        g->key = key;
-        drop_track(g);
-        g->have = key && build_track(g);
-        g->draw_flags = 0xFFFF;
-        if (key && !g->have) NR_WARN("render", "the track in memory cannot be read: its geometry stays the console's");
-    }
-    if (!g->have) return;
+    if (!have_track(g)) return;
     for (i = 0; i < 256; i++) nr_game_track_colour(g->p->ram, &g->t, (u8)i, g->col[i]);
     l->track = &g->mesh;
     memset(ok, 0, sizeof(ok));
+    memset(drawn, 0, sizeof(drawn));
     for (vi = 0; vi < l->nview; vi++)
         for (k = 0; k < l->nmodel[vi]; k++) {
-            of[vi][k] = model_of(g, l->model[vi][k].model, l->model[vi][k].lod);
+            of[vi][k] = drawn[vi][k] = model_of(g, l->model[vi][k].model, l->model[vi][k].lod);
+            /* the prizes on the road: rings of light the console draws well */
+            if (of[vi][k] && !of[vi][k]->m.nn && !ghost_body(of[vi][k], &l->model[vi][k])) of[vi][k] = drawn[vi][k] = NULL;
             ok[vi][k] = of[vi][k] != NULL;
             if (ok[vi][k] && (c->models != NR_SC_MODELS_ORIGINAL || nr_user_models_active())) of[vi][k] = best_model(g, &l->model[vi][k], of[vi][k]);
         }
@@ -1799,7 +2047,7 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
     if (draw) {
         u16 df = g->draw_flags;
         u32 tw = g->texwin;
-        hide(g, l, (const bool (*)[NR_SCENE_MODELS])ok);
+        hide(g, l, (gmodel *const (*)[NR_SCENE_MODELS])drawn, (gmodel *const (*)[NR_SCENE_MODELS])of);
         refresh_textures(g, df != g->draw_flags || tw != g->texwin);
         g->nxt = 1 + g->t.nregions * NR_GD_LEVELS * 2;
         g->decal_tex = g->nxt;
@@ -1816,12 +2064,17 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
     }
     g->time += 1.0 / 30.0;
     for (vi = 0; vi < l->nview; vi++) {
-        const nr_scene_view *v = &l->view[vi];
+        nr_scene_view *v = &l->view[vi];
         frame_work q;
         gather co;
         u32 solid = 0, semi = 0;
         int pl = v->player & 1;
         q.g = g; q.l = l; q.s = s; q.of = of[vi]; q.n = 0;
+        /* The console rounds the camera to 16 units, up to 2.4 cm, before it
+         * places the world, but not before it places the cars: the road
+         * trembles under them, by several pixels in a large picture. Ours is
+         * drawn from where the camera is. */
+        if (draw) memcpy(v->cam, v->eye, sizeof(v->cam));
         setup_view(g, l, vi, s, &q.p);
         nr_tess_begin(g->w[0].tess);
         if (++g->w[0].stamp == 0) { memset(g->w[0].vstamp, 0, sizeof(u32) * g->t.nv); g->w[0].stamp = 1; }
@@ -1834,7 +2087,9 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
             nr_scene_model *o = &l->model[vi][k], was = *o;
             nr_scene_obj *b;
             int n;
-            if (!ok[vi][k] || o->part_of >= 0) continue;
+            if (!ok[vi][k]) continue;
+            if (ghost_body(of[vi][k], o)) { o->part_of = -1; continue; }      /* it carries the cars, it is not on one */
+            if (o->part_of >= 0) continue;
             settle(&q.p, o, s);
             if (o->obj < 0) continue;
             /* the motion of the picture follows what is drawn, and so do the wheels */
@@ -1863,6 +2118,11 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
         for (k = 0; k < l->nmodel[vi]; k++) {
             nr_scene_model *o = &l->model[vi][k];
             if (!ok[vi][k]) continue;
+            if (ghost_body(of[vi][k], o)) {
+                /* drawn, but nothing that throws a shadow or shows in a mirror */
+                if (draw && model_textures(g, of[vi][k])) { body_texture(g, of[vi][k]); q.item[q.n++] = (u32)k | 1u << 31; }
+                continue;
+            }
             if (l->nplace < NR_SCENE_MODELS) {
                 for (m = 0; vi > 0 && m < l->nmodel[0]; m++) if (l->model[0][m].at == o->at) break;
                 if (vi == 0 || m == l->nmodel[0]) place_model(l, v, o, &of[vi][k]->mesh, g->p->ram);

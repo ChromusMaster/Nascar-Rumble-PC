@@ -448,7 +448,7 @@ static unsigned pgxp_candidates(psx_gpu *g, const vtx *v, nr_pgxp_vtx out[NR_PGX
         float px = c[i].x + (float)g->off_x, py = c[i].y + (float)g->off_y;
         if (px > (float)v->x - NR_PGXP_TOLERANCE && px < (float)v->x + NR_PGXP_TOLERANCE &&
             py > (float)v->y - NR_PGXP_TOLERANCE && py < (float)v->y + NR_PGXP_TOLERANCE) {
-            out[k].x = px; out[k].y = py; out[k].w = c[i].w; out[k].at = c[i].at; out[k].old = c[i].old;
+            out[k].x = px; out[k].y = py; out[k].w = c[i].w; out[k].at = c[i].at; out[k].old = c[i].old; out[k].shared = 0;
             k++;
         }
     }
@@ -476,6 +476,7 @@ static void pgxp_line_end(psx_gpu *g, nr_rvtx *o, const vtx *v)
 #define NR_WS_MENU 0.9f /* share of the screen with opaque 2D that makes 3D a menu... */
 #define NR_WS_MENU_KEEP 0.5f /* ...and that keeps it one */
 #define NR_WS_PLAIN_3D 3u /* 3D vblanks in a row without that picture that end a menu */
+#define NR_WS_RACE_3D 1500u /* projected triangles no menu has (its model: up to about 800): a race, at 16:9 from its first picture */
 #define NR_WS_KEEP_3D 60u /* vblanks without 3D after which a half-covering 2D screen is 2D */
 #define NR_WS_GX 40 /* coarse grid for the share of the screen the 2D covers */
 #define NR_WS_GY 30
@@ -533,7 +534,7 @@ static void scene_sort_frame(nr_pgxp *c, nr_rlist *l, u32 from, u32 end3d, u32 n
 {
     u32 use[NR_SCENE_VIEWS], i, seen = 0;
     u8 map[NR_SCENE_VIEWS];
-    int k, n = 0;
+    int k, n = 0, main_view[2] = { 0, 0 };
     l->nview = 0;
     l->scene_from = l->scene_end = 0;
     if (n3d < NR_WS_MIN_3D || !l->sc) return;
@@ -552,22 +553,38 @@ static void scene_sort_frame(nr_pgxp *c, nr_rlist *l, u32 from, u32 end3d, u32 n
         for (m = 0; m < n && l->view[m].player != c->view[best].player; m++) { }
         map[best] = (u8)m;
         if (m == n) {
+            main_view[n] = best;
             l->nmodel[n] = c->nmodel[best];
             memcpy(l->model[n], c->model[best], sizeof(l->model[n]));
             l->view[n++] = c->view[best];
         }
     }
     if (!n) return;
+    /* a few triangles that found their vertices in the frame before (the dome
+     * of the sky hardly moves): the camera of the same player */
+    for (k = 0; k < NR_SCENE_VIEWS; k++) {
+        int m;
+        if (map[k] != NR_SOBJ_NONE || !c->view[k].serial) continue;
+        for (m = 0; m < n && l->view[m].player != c->view[k].player; m++) { }
+        if (m < n) map[k] = (u8)m;
+    }
+    for (i = from; i < end3d; i++) {
+        /* their models have the numbers of that camera */
+        nr_rscene *s = &l->sc[i];
+        const u8 m = l->cmd[i].type == R_TRI && s->view < NR_SCENE_VIEWS ? map[s->view] : (u8)NR_SOBJ_NONE;
+        if (m >= n || !s->model || s->view == main_view[m]) continue;
+        for (k = 0; k < l->nmodel[m]; k++) if (s->model <= c->nmodel[s->view] && l->model[m][k].at == c->model[s->view][s->model - 1].at) break;
+        s->model = k < l->nmodel[m] ? (u8)(k + 1) : NR_SCENE_SOME_MODEL;
+    }
     /* the backdrop is drawn before everything else: triangles without a known
      * place up to the first one with it, for each camera (one vertex alone may
      * share its pixel with scenery) */
-    for (k = 0; k < NR_SCENE_VIEWS; k++) {
+    for (k = 0; k < n; k++) {
         u32 first = end3d;
-        if (map[k] == NR_SOBJ_NONE) continue;
         for (i = from; i < end3d; i++)
-            if (l->cmd[i].type == R_TRI && l->sc[i].view == k && l->sc[i].obj == NR_SOBJ_WORLD && l->sc[i].fixed >= 2) { first = i; break; }
+            if (l->cmd[i].type == R_TRI && l->sc[i].view < NR_SCENE_VIEWS && map[l->sc[i].view] == k && l->sc[i].obj == NR_SOBJ_WORLD && l->sc[i].fixed >= 2) { first = i; break; }
         for (i = from; i < end3d; i++)
-            if (l->cmd[i].type == R_TRI && l->sc[i].view == k && (l->sc[i].obj == NR_SOBJ_FRESH || l->sc[i].obj == NR_SOBJ_WORLD))
+            if (l->cmd[i].type == R_TRI && l->sc[i].view < NR_SCENE_VIEWS && map[l->sc[i].view] == k && (l->sc[i].obj == NR_SOBJ_FRESH || l->sc[i].obj == NR_SOBJ_WORLD))
                 l->sc[i].obj = i < first && first < end3d ? NR_SOBJ_SKY : NR_SOBJ_WORLD;
     }
     if (n == 2) {
@@ -575,19 +592,17 @@ static void scene_sort_frame(nr_pgxp *c, nr_rlist *l, u32 from, u32 end3d, u32 n
          * of the first is a handful of vertices taken for others that fell
          * on the same pixels (the two cars are at the same place on screen) */
         s16 a[2][4];
-        u8 of[2] = { 0, 0 };
-        for (k = 0; k < NR_SCENE_VIEWS; k++) if (map[k] < 2) of[map[k]] = (u8)k;
-        if (!scene_area(l, from, end3d, of[0], a[0]) || !scene_area(l, from, end3d, of[1], a[1]) || memcmp(a[0], a[1], sizeof(a[0])) == 0) {
+        if (!scene_area(l, from, end3d, (u8)main_view[0], a[0]) || !scene_area(l, from, end3d, (u8)main_view[1], a[1]) || memcmp(a[0], a[1], sizeof(a[0])) == 0) {
             for (i = from; i < end3d; i++) {
                 nr_rscene *s = &l->sc[i];
-                if (l->cmd[i].type != R_TRI || s->view != of[1]) continue;
-                s->view = of[0];
+                if (l->cmd[i].type != R_TRI || s->view >= NR_SCENE_VIEWS || map[s->view] != 1) continue;
+                s->view = (u8)main_view[0];
                 if (!s->model) continue;
                 /* the same model in the first camera, or one of them */
                 for (k = 0; k < l->nmodel[0]; k++) if (s->model <= l->nmodel[1] && l->model[0][k].at == l->model[1][s->model - 1].at) break;
                 s->model = k < l->nmodel[0] ? (u8)(k + 1) : NR_SCENE_SOME_MODEL;
             }
-            map[of[1]] = NR_SOBJ_NONE;
+            for (k = 0; k < NR_SCENE_VIEWS; k++) if (map[k] == 1) map[k] = NR_SOBJ_NONE;
             n = 1;
         }
     }
@@ -607,6 +622,36 @@ static void scene_sort_frame(nr_pgxp *c, nr_rlist *l, u32 from, u32 end3d, u32 n
     l->nview = n;
     l->scene_from = from;
     l->scene_end = end3d;
+}
+
+/* do two triangles of one picture share a corner? */
+static bool touches(const nr_rcmd *a, const nr_rcmd *b)
+{
+    int i, k;
+    if (a->type != R_TRI || b->type != R_TRI || ((a->flags ^ b->flags) & (RF_SEMI | RF_TEXTURED)) ||
+        a->tp_x != b->tp_x || a->tp_y != b->tp_y || a->clut_x != b->clut_x || a->clut_y != b->clut_y) return false;
+    for (i = 0; i < 3; i++) for (k = 0; k < 3; k++) if (a->v[i].x == b->v[k].x && a->v[i].y == b->v[k].y) return true;
+    return false;
+}
+
+/* Sparks, bolts of lightning: corners the game works out in ways that are not
+ * followed, so that one half of a quad is known to be 3D and the other is not.
+ * That one was taken for a part of the HUD and moved to the middle of the
+ * screen. It goes with what it touches. */
+static void join_blended(nr_rlist *l, u32 from, u32 to)
+{
+    u32 i, j;
+    int back;
+    for (back = 0; back < 2; back++)
+        for (i = from; i < to; i++) {
+            const u32 at = back ? to - 1 - (i - from) : i;
+            nr_rcmd *r = &l->cmd[at];
+            if (r->type != R_TRI || !(r->flags & RF_SEMI) || (r->flags & (RF_PROJECTED | RF_BILLBOARD | RF_SPRITE))) continue;
+            for (j = 1; j <= 3; j++) {
+                const nr_rcmd *q = back ? (at + j < to ? &l->cmd[at + j] : NULL) : (at >= from + j ? &l->cmd[at - j] : NULL);
+                if (q && (q->flags & RF_PROJECTED) && touches(r, q)) { r->flags |= RF_PROJECTED | RF_PRECISE; break; }
+            }
+        }
 }
 
 /* Called when the display state of a frame is recorded. */
@@ -640,6 +685,7 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
         r->flags &= ~(RF_PROJECTED | RF_PROJECTED_ALL | RF_PRECISE | RF_BILLBOARD);
     }
     l->sorted = l->n;
+    if (n3d) join_blended(l, first3d, end3d);
     if (c->scene) scene_sort_frame(c, l, from, end3d, n3d);
     if (!c->widescreen && !c->split) return;
     memset(grid, 0, sizeof(grid));
@@ -698,7 +744,7 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
             if (opaque >= (c->ws_menu ? NR_WS_MENU_KEEP : NR_WS_MENU)) {
                 c->ws_menu = c->ws_pillarbox = true;
                 c->ws_plain3d = 0;
-            } else if (!c->ws_pillarbox || ++c->ws_plain3d >= NR_WS_PLAIN_3D) {
+            } else if (!c->ws_pillarbox || n3d >= NR_WS_RACE_3D || ++c->ws_plain3d >= NR_WS_PLAIN_3D) {
                 c->ws_menu = c->ws_pillarbox = false;
                 c->ws_plain3d = 0;
                 c->ws_last3d = g->frame_count;
@@ -763,9 +809,12 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
 static void scene_tag(nr_rscene *r, u16 a, u16 b, u16 c)
 {
     const u16 v[3] = {a, b, c};
-    int i, k = -1;
+    int i, k = -1, puff = 0, known = 0;
+    /* a puff is one with all its corners; a single one is chance */
+    for (i = 0; i < 3; i++) { known += v[i] != NR_SCENE_TAG_NONE; puff += v[i] != NR_SCENE_TAG_NONE && (v[i] & 0xFF) == NR_SOBJ_EFFECT; }
     for (i = 0; i < 3; i++) {
-        if (v[i] == NR_SCENE_TAG_NONE) continue;
+        if (v[i] == NR_SCENE_TAG_NONE || (puff == 1 && known > 1 && (v[i] & 0xFF) == NR_SOBJ_EFFECT)) continue;
+        if (puff > 1 && (v[i] & 0xFF) != NR_SOBJ_EFFECT) continue;
         if (k < 0 || (v[k] & 0xFF) == NR_SOBJ_FRESH) k = i;
     }
     if (k < 0) return;
@@ -792,12 +841,21 @@ static unsigned pgxp_triangle(psx_gpu *g, nr_rcmd *r, const vtx *const v[3])
         if (n[i]) known++;
     }
     if (!g->pgxp->render) return known; /* widescreen only: just 3D or 2D */
+    g->pgxp->tris++;
+    for (i = 0; i < 3 && known == 3; i++) {
+        unsigned k;
+        for (k = 0; n[i] > 1 && k < n[i]; k++) { const u32 u = g->pgxp->e[c[i][k].at].used; c[i][k].shared = u && g->pgxp->tris - u <= NR_PGXP_NEAR; }
+    }
     if (known == 3 && nr_pgxp_choose((const nr_pgxp_vtx (*)[NR_PGXP_CAND])c, n, pick)) {
         if (n[0] > 1 || n[1] > 1 || n[2] > 1) g->pgxp->ambiguous_resolved++;
         for (i = 0; i < 3; i++) { o[i].fx = c[i][pick[i]].x; o[i].fy = c[i][pick[i]].y; o[i].fw = c[i][pick[i]].w; }
+        for (i = 0; i < 3; i++) g->pgxp->e[c[i][pick[i]].at].used = g->pgxp->tris;
         g->pgxp->tri_full++;
         if (s) {
+            const float w0 = o[0].fw, w1 = o[1].fw, w2 = o[2].fw;
             scene_tag(s, tags[c[0][pick[0]].at], tags[c[1][pick[1]].at], tags[c[2][pick[2]].at]);
+            /* a puff has one distance: this is something behind several of them */
+            if (s->obj == NR_SOBJ_EFFECT && (w0 > w1 * 1.05f || w1 > w0 * 1.05f || w0 > w2 * 1.05f || w2 > w0 * 1.05f)) { s->obj = NR_SOBJ_FRESH; s->model = 0; }
             for (i = 0; i < 3; i++) memcpy(s->vp[i], g->pgxp->vp[c[i][pick[i]].at], sizeof(s->vp[i]));
         }
         return known;

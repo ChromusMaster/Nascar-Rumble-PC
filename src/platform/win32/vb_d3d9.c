@@ -74,7 +74,7 @@ typedef struct {
     IDirect3DPixelShader9 *fxp[NR_FXP_COUNT], *ps_scene;
     struct { IDirect3DSurface9 *surf; int w, h; } fxz[NR_FXZ_COUNT];
     int fxz_now;
-    bool fxz_empty;       /* clear it before the next draw that uses it */
+    bool fxz_empty[NR_FXZ_COUNT];       /* clear it before the next draw that uses it */
 } d9;
 
 static void t_free(tex9 *t)
@@ -494,10 +494,10 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
     set_target(d, d->fxt[out].surf, d->fxt[out].w, d->fxt[out].h);
     if (z) {
         IDirect3DDevice9Ex_SetDepthStencilSurface(d->dev, d->fxz[d->fxz_now].surf);
-        if (d->fxz_empty) {
+        if (d->fxz_empty[d->fxz_now]) {
             scissor(d, 0, 0, d->fxt[out].w, d->fxt[out].h);
             IDirect3DDevice9Ex_Clear(d->dev, 0, NULL, D3DCLEAR_ZBUFFER, 0, 0.0f, 0);
-            d->fxz_empty = false;
+            d->fxz_empty[d->fxz_now] = false;
         }
         IDirect3DDevice9Ex_SetRenderState(d->dev, D3DRS_ZENABLE, D3DZB_TRUE);
         IDirect3DDevice9Ex_SetRenderState(d->dev, D3DRS_ZFUNC, D3DCMP_GREATEREQUAL);
@@ -517,6 +517,7 @@ static void fx_prims(void *ctx, int what, int out, const nr_gvtx *v, int n, int 
 static bool fx_depth(void *ctx, int id, int w, int h)
 {
     d9 *d = (d9 *)ctx;
+    if (w <= 0) { d->fxz_now = id; return true; }      /* the one of before, with what it holds */
     if (!d->fxz[id].surf || d->fxz[id].w != w || d->fxz[id].h != h) {
         if (d->fxz[id].surf) IDirect3DSurface9_Release(d->fxz[id].surf);
         d->fxz[id].surf = NULL;
@@ -525,7 +526,7 @@ static bool fx_depth(void *ctx, int id, int w, int h)
         d->fxz[id].w = w; d->fxz[id].h = h;
     }
     d->fxz_now = id;
-    d->fxz_empty = true;
+    d->fxz_empty[id] = true;
     return true;
 }
 

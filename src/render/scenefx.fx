@@ -456,13 +456,14 @@ float4 fx_main(float2 px) {
 //@ fog
 // air between the camera and the scene, half resolution: light scattered
 // towards the eye (rgb) and what is left of the scene (alpha). Marched
-// through the shadow maps with F_SHAFTS. T1 scene, T3 shadow maps, T5 noise
+// through the shadow maps with F_SHAFTS. T1 scene, T3 shadow maps, T5 noise.
+// X0.x how much of a sun there is (little at night)
 float4 fx_main(float2 px) {
   float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float c = cls(g); float z = g.x;
   if (c < 0.5 || c > 4.5) return float4(0.0, 0.0, 0.0, 1.0);
   float3 dir = vpos(uv, 1.0); float k = length(dir); dir = dir / k; float len = c > 3.5 ? 260.0 : min(z * k, 420.0); float3 wd = wdir(dir);
   float mu = dot(dir, SUNV.xyz) * SUNV.w, gg = 0.62, ph = (1.0 - gg * gg) / pow(abs(1.0 + gg * gg - 2.0 * gg * mu), 1.5) * 0.25;
-  float3 sun = SUNC.rgb * ph * SUNV.w, sky = lerp(HORIZON.rgb, ZENITH.rgb, 0.25);
+  float3 sun = SUNC.rgb * ph * SUNV.w * X0.x, sky = lerp(HORIZON.rgb, ZENITH.rgb, 0.25);
   float dens = HORIZON.w * 0.011; float jit = ign(floor(px) + 5.588238 * floor(TIME.y)); float3 acc = V3(0.0); float tr = 1.0, t0 = 0.0;
   LOOP for (int i = 0; i < 18; i++) {
     float t1 = len * pow((float(i) + 1.0) / 18.0, 1.8), dt = t1 - t0, t = t0 + dt * jit; float3 q = dir * t; float h = UPV.w + wd.y * t;
@@ -480,12 +481,16 @@ float4 fx_main(float2 px) {
 }
 
 //@ rays
-// rays around the sun: how much sky is seen along the way to it. T1 scene
+// rays around the sun: how much sky is seen along the way to it. T1 scene,
+// T0 those of the picture before (X0.x: there are some), which moved with the
+// sun by X0.yz: a post or a car in front of the sun for one picture must not
+// switch the light of the whole picture off and on
 float4 fx_main(float2 px) {
   float2 uv = px * OUTS.zw, d = (SUNUV.xy - uv) / 40.0; float s = 0.0, w = 1.0, sum = 0.0; float2 u = uv + d * ign(floor(px));
   LOOP for (int i = 0; i < 40; i++) { float c = cls(PNT(T1, clamp(u, RECT.xy, RECT.zw), GSIZE)); float2 e = (u - SUNUV.xy) * float2(SUNUV.w, 1.0);
     s += (inrect(u) > 0.5 ? (c > 3.5 && c < 4.5 ? 1.0 : 0.0) : 0.6) * w * exp(-dot(e, e) * 14.0); sum += w; w *= 0.965; u += d; }
-  return V4(s / sum);
+  s = s / sum; if (X0.x > 0.5) { float2 h = uv + X0.yz; if (inrect(h) > 0.5) s = lerp(TEX(T0, torect(h)).x, s, 0.22); }
+  return V4(s);
 }
 
 //@ air
@@ -568,30 +573,34 @@ float4 fx_main(float2 px) {
   if (inrect(hu) < 0.5) return float4(now, 1.0);
   float3 h = ycc(comp(hist(hu))); float2 mv = (hu - uv) * GSIZE.xy; float sp = saturate(length(mv) * 0.05);
   float gam = lerp(1.35, 0.9, sp); float3 lo = m1 - m2 * gam, hi = m1 + m2 * gam; lo = min(lo, cur); hi = max(hi, cur);
-  h = clamp(h, lo, hi); float conf = saturate(ws * X0.z); float a = lerp(0.09, 0.22, sp) * lerp(0.35, 1.0, conf);
+  h = clamp(h, lo, hi); float conf = saturate(ws * X0.z); float a = lerp(0.09, 0.22, sp) * lerp(0.35, 1.0, conf); if (X1.x > 0.5) a = lerp(a, 1.0, TEX(T4, uv).x * 0.85);
   return float4(max(expd(rgb_(lerp(h, cur, a))), V3(0.0)), 1.0);
 }
 
 //@ mblur
 // motion blur along the way each surface moved since the frame before.
-// T0 picture, T1 scene, T3 previous positions
+// T0 picture, T1 scene, T3 previous positions, T2 the effects (X0.x: there
+// are some): those stay sharp and do not run into what moves behind them, or
+// the shield and the glow of the tyres look like flames
+float still(float2 u) { return X0.x > 0.5 ? TEX(T2, u).x : 0.0; }
 float2 vel(float2 u) { float4 pv = PNT(T3, u, GSIZE); if (pv.z <= 0.0) return V2(0.0);
   return u - float2((pv.x / pv.z - K[36].y) / K[36].x, (pv.y / pv.z - K[36].w) / K[36].z); }
 float4 fx_main(float2 px) {
   float2 uv = px * OUTS.zw; float3 col = TEX(T0, uv).rgb; float4 g = PNT(T1, uv, GSIZE); float c = cls(g); if (c < 0.5 || c > 4.5) return float4(col, 1.0);
-  float2 v = vel(uv) * PF.y; float l = length(v * float2(SUNUV.w, 1.0)); if (l > 0.055) v *= 0.055 / l; if (l * OUTS.y < 0.7) return float4(col, 1.0);
+  float2 v = vel(uv) * (PF.y * (1.0 - still(uv))); float l = length(v * float2(SUNUV.w, 1.0)); if (l > 0.055) v *= 0.055 / l; if (l * OUTS.y < 0.7) return float4(col, 1.0);
   float j = ign(floor(px) + 5.588238 * floor(TIME.y)) - 0.5, w = 1.0;
   LOOP for (int i = 0; i < 10; i++) { float t = (float(i) + 0.5 + j) / 10.0 - 0.5; float2 u = uv + v * t; if (inrect(u) > 0.5) { float4 h = PNT(T1, u, GSIZE); float hc = cls(h);
     // a nearer surface that stays sharp (the player's car) does not smear
-    float k = hc > 4.5 ? 0.0 : (h.x < g.x - 0.6 && length(vel(u) * PF.y) < l * 0.35 && hc < 3.5 ? 0.0 : 1.0); col += TEX(T0, u).rgb * k; w += k; } }
+    float k = hc > 4.5 ? 0.0 : (h.x < g.x - 0.6 && length(vel(u) * PF.y) < l * 0.35 && hc < 3.5 ? 0.0 : 1.0); k *= 1.0 - still(u); col += TEX(T0, u).rgb * k; w += k; } }
   return float4(col / w, 1.0);
 }
 
 //@ dof
-// depth of field with a round bokeh. T0 picture, T1 scene
+// depth of field with a round bokeh. T0 picture, T1 scene, T2 the effects of
+// the game (X0.x: there are some): they are not as far as what is behind them
 float coc(float4 g) { float c = cls(g); if (c < 0.5 || c > 4.5 || (c > 2.5 && c < 3.5 && g.x < PF.w + 3.0)) return 0.0; float z = c > 3.5 ? 1000.0 : g.x; float k = abs(1.0 / max(z, 0.5) - 1.0 / PF.w) * PF.w; return saturate((k - 0.25) * 0.85) * (z < PF.w ? 0.7 : 1.0) * PF.z * 0.011; }
 float4 fx_main(float2 px) {
-  float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float r = coc(g); float3 col = TEX(T0, uv).rgb; float rot = ign(floor(px)) * 6.2831853; float w = 1.0; float3 s = col; float mx = PF.z * 0.011;
+  float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float r = coc(g); if (X0.x > 0.5) r *= 1.0 - TEX(T2, uv).x; float3 col = TEX(T0, uv).rgb; float rot = ign(floor(px)) * 6.2831853; float w = 1.0; float3 s = col; float mx = PF.z * 0.011;
   if (cls(g) < 0.5 || cls(g) > 4.5) return float4(col, 1.0);
   LOOP for (int i = 0; i < 26; i++) { float a = rot + float(i) * 2.3999632, d = sqrt((float(i) + 0.5) / 26.0) * mx; float2 u = torect(uv + float2(cos(a) / SUNUV.w, sin(a)) * d);
     float4 h = PNT(T1, u, GSIZE); float hr = coc(h); if (h.x > g.x + 0.5 || cls(h) > 3.5) hr = min(hr, r); if (cls(h) > 4.5 || cls(h) < 0.5) hr = -1.0;
@@ -619,12 +628,15 @@ float4 fx_main(float2 px) { float2 uv = px * OUTS.zw, e = X0.xy; float4 s = TEX(
 
 //@ expo
 // brightness of the scene (log average), approached over time like an eye
-// adapts. T0 picture, T1 the value before, T2 scene
+// adapts, and how much of the sun's disc is in sight, softened over time
+// too (y). T0 picture, T1 the values before, T2 scene, T3 the effects (X0.y:
+// there are some), which do not count: a flash would leave it dark behind
 float4 fx_main(float2 px) {
-  float s = 0.0, w = 0.0;
+  float s = 0.0, w = 0.0, sv = 0.0;
+  LOOP for (int j = 0; j < 8; j++) { float a = float(j) * 0.7853982; float2 u = SUNUV.xy + float2(cos(a) / SUNUV.w, sin(a)) * 0.008; float c = cls(PNT(T2, u, GSIZE)); if (inrect(u) > 0.5 && c > 3.5 && c < 4.5) sv += 0.125; }
   LOOP for (int i = 0; i < 64; i++) { float2 u = RECT.xy + (RECT.zw - RECT.xy) * (float2(modp(float(i), 8.0), floor(float(i) / 8.0)) + 0.5) / 8.0; float c = cls(PNT(T2, u, GSIZE));
-    if (c > 0.5 && c < 4.5) { s += log(0.002 + luma(TEX(T0, u).rgb)); w += 1.0; } }
-  float l = w > 0.0 ? exp(s / w) : 0.18, p = TEX(T1, V2(0.5)).x; if (X0.x < 0.5 || p <= 0.0) p = l; float k = l > p ? 0.10 : 0.035; return float4(lerp(p, l, k), 0.0, 0.0, 1.0);
+    if (c > 0.5 && c < 4.5) { float k = X0.y > 0.5 ? max(1.0 - TEX(T3, u).x, 0.02) : 1.0; s += log(0.002 + luma(TEX(T0, u).rgb)) * k; w += k; } }
+  float l = w > 0.0 ? exp(s / w) : 0.18, p = TEX(T1, V2(0.5)).x, q = TEX(T1, V2(0.5)).y; if (X0.x < 0.5 || p <= 0.0) { p = l; q = sv; } float k = l > p ? 0.10 : 0.035; return float4(lerp(p, l, k), lerp(q, sv, 0.25), 0.0, 1.0);
 }
 
 //@ final
@@ -632,7 +644,7 @@ float4 fx_main(float2 px) {
 // exposure, shoulder, vignette, grain. T0 picture, T1 scene, T2 bloom,
 // T3 exposure, T5 noise
 // how much of the sun's disc is not hidden by the scene
-float sunvis() { float s = 0.0; LOOP for (int i = 0; i < 8; i++) { float a = float(i) * 0.7853982; float2 u = SUNUV.xy + float2(cos(a) / SUNUV.w, sin(a)) * 0.008; float c = cls(PNT(T1, u, GSIZE)); if (inrect(u) > 0.5 && c > 3.5 && c < 4.5) s += 0.125; } return s; }
+float sunvis() { return TEX(T3, V2(0.5)).y; }
 float3 pic(float2 u) { return max(TEX(T0, torect(u)).rgb, V3(0.0)); }
 float4 fx_main(float2 px) {
   float2 uv = px * OUTS.zw; float4 g0 = PNT(T1, uv, GSIZE); if (cls(g0) < 0.5 || cls(g0) > 4.5) return float4(l2s(PNT(T0, uv, X2).rgb), 1.0);
@@ -776,6 +788,31 @@ float4 fx_main(float2 px) {
 //@ upo
 // the result of one player back into the whole picture
 float4 fx_main(float2 px) { return float4(TEX(T0, (px * OUTS.zw - RECT.xy) / (RECT.zw - RECT.xy)).rgb, 1.0); }
+
+//@ mask
+// where the effects of the game (flames, smoke, the shield) are: what they
+// changed. T0 the 3D with them (console's colours), T1 without
+float4 fx_main(float2 px) { float2 uv = px * OUTS.zw; float3 d = abs(PNT(T0, uv, OUTS).rgb - l2s(PNT(T1, uv, OUTS).rgb)); return V4(saturate((max(d.r, max(d.g, d.b)) - 0.02) * 5.0)); }
+
+//@ show
+// the lit scene (T0) in the console's colours, for its effects
+float4 fx_main(float2 px) { return float4(l2s(PNT(T0, px * OUTS.zw, OUTS).rgb), 1.0); }
+
+//@ effect
+// the effects (T1: show with them) back into the lit scene (T0); it keeps its
+// fine steps where they changed nothing, and what is brighter than white. The
+// light they add is not brightened again by the eye (T2: exposure, X0.x: there
+// is one), or fire and shields fade to white at night
+float4 fx_main(float2 px) {
+  float2 uv = px * OUTS.zw; float3 c = PNT(T0, uv, OUTS).rgb, e = PNT(T1, uv, OUTS).rgb, d = abs(e - l2s(c));
+  float3 r = lerp(c, s2l(e) + max(c - V3(1.0), V3(0.0)) * e, saturate(max(d.r, max(d.g, d.b)) * 255.0 - 1.0));
+  float k = X0.x > 0.5 ? 1.0 / clamp(0.17 / max(TEX(T2, V2(0.5)).x, 0.02), 1.0, 1.9) : 1.0;
+  return float4(r - max(r - c, V3(0.0)) * (1.0 - k), 1.0);
+}
+
+//@ upb
+// the same for the temporal upscalers, one player's part. T0 mask
+float4 fx_main(float2 px) { return V4(PNT(T0, lerp(RECT.xy, RECT.zw, px * OUTS.zw), GSIZE).x * 0.85); }
 
 //@ debug
 // NR_SCENE_DEBUG: 1 depth, 2 normal, 3 class, 4 shadow map, 5 occlusion, 6 motion, 7 baked light,

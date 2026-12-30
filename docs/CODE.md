@@ -86,7 +86,7 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 ### `nr_pgxp`
 
-- Fields: `e[NR_PGXP_SIZE]` entries `{key, gen, x, y, w}` (key = packed
+- Fields: `e[NR_PGXP_SIZE]` entries `{key, gen, x, y, w, used}` (key = packed
   screen coordinate as sent to the GPU); current generation `now`; CPU
   shadows `reg[32]` and `half[NR_PGXP_HALVES]`; `render` (PGXP on),
   `widescreen` and its state; statistics `hits`, `misses`, `conflicts`,
@@ -94,8 +94,12 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   `tri_estimated`, `tri_none`, `ambiguous_resolved`, `overlay`,
   `ws_frames_3d`, `ws_frames_2d`, `ws_hud`, `ws_billboards`.
 - `NR_PGXP_SIZE` 524 288 entries (open addressing, `NR_PGXP_PROBE` 64
-  probes); `NR_PGXP_MAX_AGE` 4 display flips; `NR_PGXP_CAND` 4 depths per
-  pixel.
+  probes); `NR_PGXP_MAX_AGE` 4 display flips; `NR_PGXP_CAND` 8 depths per
+  pixel; `NR_PGXP_PAIR` 8 halves at most between the two of a vertex;
+  `NR_PGXP_NEAR` 256 polygons between two that share a corner.
+- `last[NR_PGXP_LAST]`: the entries stored last (what the CPU has just
+  projected); `tris`: polygons recorded, and in `used` of an entry the last
+  one that took it.
 - `pres[NR_PGXP_PRES]`: low byte of the newest generation stored under each
   hash; a lookup whose byte is not live misses at once. `reach[8]`: largest
   probe distance of each generation's stores; lookups scan only that far.
@@ -125,12 +129,22 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 - Purpose: the candidates of a key from the most recent generation that
   projected it (up to `NR_PGXP_CAND`). `find` counts hits/misses/expired,
-  `peek` does not.
+  `peek` does not. With the scene effects on, the two generations before the
+  newest come too (`nr_pgxp_vtx.old`), except those with the depth of a newer
+  one: they are the same vertex.
+
+### `bool nr_pgxp_read(nr_pgxp *c, u32 key, nr_pgxp_vtx *out)` / `nr_pgxp_just`
+
+- Purpose: the vertex the CPU reads: of several on one pixel the one stored
+  last (`nr_pgxp_just`: among the last `NR_PGXP_LAST` only), else the first
+  candidate. Sets `just`, which the register shadows carry on.
 
 ### `bool nr_pgxp_choose(const nr_pgxp_vtx c[3][NR_PGXP_CAND], const unsigned n[3], unsigned pick[3])`
 
 - Purpose: picks one candidate per vertex so the polygon's depths agree best
-  (smallest ratio between the largest and smallest depth).
+  (smallest ratio between the largest and smallest depth). Vertices of an
+  earlier frame count less, a mixture of frames less still, and one that a
+  polygon just before has too (`nr_pgxp_vtx.shared`) more.
 
 ### `bool nr_pgxp_lookup(nr_pgxp *c, u32 key, float *x, float *y, float *w)`
 
@@ -147,7 +161,9 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   cache exists. Follows precise
   vertices through LW/LH/LHU (lookup by value), MFC2 SXY, shifts,
   ADD/ADDU/SUB/SUBU, OR packing, ADDIU, ANDI 0xFFFF, and adds derived
-  vertices to the cache on SW and on the second half of an SH pair.
+  vertices to the cache on SW and on the second half of an SH pair (written
+  within `NR_PGXP_PAIR` halves of the first). In a sum of a vertex projected
+  just now and a number that looks like an older one, the number is a number.
 - Invariant: never changes the machine; a shadow is used only while its
   register still holds the described value.
 
@@ -159,6 +175,11 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
 
 - `pgxp_triangle`: precise positions and depths per polygon (full, partial
   with estimated depth, or none).
+- `join_blended`: a blended polygon among the 3D of which no vertex is known
+  goes with the one it touches.
+- `scene_sort_frame`: which camera each polygon belongs to (those that found
+  their vertices in the frame before go to the same player's), and where the
+  backdrop ends.
 - `pgxp_sort_frame` (at every vblank with a recorder): commands after the
   last fully projected polygon are drawn at the game's integer positions;
   in widescreen, decides 3D or 4:3 for the frame
@@ -684,7 +705,10 @@ the audio output; the software renderer uses the pool (`nr_pool_*`).
 A GPU renderer gives the operations of `nr_fx_ops` (programs, textures,
 full-screen passes, triangles) and calls `nr_fx_execute` instead of
 `nr_gpu_replay` while `nr_fx_active`; `nr_fx_picture` returns the texture to
-show, or -1 for the plain picture.
+show, or -1 for the plain picture. The effects of the game (smoke, fire,
+shields) are drawn by `draw_effects` over the lit picture of each view
+(programs `show` and `effect`), by distance or in the console's order
+(`own_place`, `draw_order`).
 
 ### `bool nr_scene_parse(nr_scene_settings *s, const char *key, const char *value)`, `bool nr_scene_format(...)`, `void nr_scene_preset(nr_scene_settings *s, int preset)`
 
@@ -694,7 +718,8 @@ Settings of `[scene]` by name, back to text, and the quality levels
 ## app/scene_track.h, app/scene_light.h, app/trackmesh.h
 
 `nr_scene_track_attach` classifies each perspective transform (camera,
-object, scale) while it is on; `nr_trackfiles_mesh` decodes the mesh of the
+object, scale; the puffs of an emitter, by the routine that projects them)
+while it is on; `nr_trackfiles_mesh` decodes the mesh of the
 track loaded last; `nr_scene_light_at` returns the baked light of a point, or
 -1 until its thread has traced it.
 
@@ -724,7 +749,9 @@ program to part of the logical processors.
 
 `nr_game_track_read`, `nr_game_model_read` and `nr_game_instance_get` decode
 the track, a model and the models being drawn from the emulated RAM (checked,
-read only). `nr_scene_geom_frame` fills `nr_rlist.x` (triangles for a depth
+read only); `nr_game_model_sig` tells whether a model changed (the game gives a
+car other pictures while a prize works on it). `nr_scene_geom_backdrop` finds
+where the backdrop ends. `nr_scene_geom_frame` fills `nr_rlist.x` (triangles for a depth
 buffer), marks the console's triangles they replace and lists the meshes for
 shadows, probe and rays.
 

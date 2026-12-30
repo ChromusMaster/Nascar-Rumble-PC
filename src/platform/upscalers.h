@@ -31,6 +31,7 @@ typedef struct {
     int view;                          /* 0 or 1: each keeps its own history */
     nr_ups_image color, depth, motion; /* RGBA16F linear, R32F (near = 1, far = 0), RGBA16F in input pixels, towards
                                         * the frame before */
+    nr_ups_image mask;                 /* RGBA16F, red: where the picture before is of little use (0 to 1) */
     nr_ups_image output;               /* RGBA16F */
     int in_w, in_h, out_w, out_h;
     float jitter[2];                   /* how far the picture was moved, input pixels (right and down) */

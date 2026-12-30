@@ -13,9 +13,10 @@
 # it all in a container.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BUILD=${BUILD_DIR:-$ROOT/build-linux-test}
+BUILD=${BUILD_DIR:-$ROOT/build}
+. "$ROOT/scripts/build_folder.sh"
 JOBS=${JOBS:-2}
-cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DNR_WERROR=ON -DNR_BUILD_TESTS=ON -DNR_REQUIRE_SDL=ON -DNR_VULKAN=ON ${NR_CMAKE_ARGS:-}
+nr_configure -G Ninja -DCMAKE_BUILD_TYPE=Release -DNR_WERROR=ON -DNR_BUILD_TESTS=ON -DNR_REQUIRE_SDL=ON -DNR_VULKAN=ON ${NR_CMAKE_ARGS:-}
 cmake --build "$BUILD" --parallel "$JOBS"
 ctest --test-dir "$BUILD" --output-on-failure
 if [ -z "$NR_DISC" ]; then

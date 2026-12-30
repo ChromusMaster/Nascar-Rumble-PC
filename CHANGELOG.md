@@ -10,6 +10,49 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (0.0.5-alpha; branch `claude-features-v5`, merged into `main` on 2026-12-30)
+
+- Fixed, from the user's six recordings of replays (2026-12-29), all of them
+  with the scene effects on ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again)):
+  - at every cut of the camera one or two pictures without effects, dark and
+    with coarse textures, one of them in a corner of the window, and the
+    colours of the shot before for a second;
+  - the results panel flickered between the picture with and without effects,
+    and the first pictures of a race could be at 4:3;
+  - prizes: explosions, flames and the shock wave missing or cut; the shield
+    opaque, coming up to a second late and staying as long; the
+    protection of the tyres smeared into flames;
+  - houses, forest and other parts of the backdrop in front of the road, or
+    missing, in single pictures;
+  - the whole picture brighter and darker from one picture to the next while
+    driving towards the light, above all in the city at night;
+  - ground and rock that jumped as detail was added, textures that changed
+    size back and forth, light that came on in steps, a road trembling under
+    the cars;
+  - the inside of a car filling the picture when a replay drives it through
+    the camera.
+- Tornado, storm and other prizes with smoke and fire, with the scene effects
+  on ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again)):
+  - they are where they are: no longer seen through walls, bridges and hills,
+    nor missing before them. On the console, and here before, a part of the
+    tornado stayed in sight behind the scenery;
+  - the body of the tornado covers half of what is behind it. On the console
+    it only adds light, or takes some by day, and one saw through it between
+    its two solid clouds. A deliberate difference;
+  - lamp posts and houses no longer show as outlines through black smoke, and
+    fire and smoke no longer change places from picture to picture;
+  - the sparks and the shine of the shield, which were missing, and its
+    colours at night.
+- Fixed, with PGXP: the glow of a lamp lost corners, which were drawn towards
+  the middle of the screen; bolts of lightning had a second half beside them;
+  black cracks in the sky, and corners of smoke at the distance of a wall, in
+  single pictures ([GRAPHICS.md](docs/GRAPHICS.md#pgxp)).
+- Fixed: Vulkan left passes out (a black picture) when many effects were on.
+- One build folder, `build/`: every script uses it, and starts it again when
+  the configuration is not the one of the last time (`scripts/build_folder.sh`).
+  Before, each script and compiler had a folder of its own
+  ([BUILD.md](docs/BUILD.md#32-build-with-the-helper-script)).
+
 ## Unreleased (0.0.5-alpha; branch `claude-features-v4`, merged into `main` on 2026-12-28)
 
 - Fixed: 3D sound in split screen. The game plays every sound of a two-player

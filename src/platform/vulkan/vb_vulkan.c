@@ -51,7 +51,7 @@ enum { PSO_PRIM_OPAQUE = 0, PSO_PRIM_SEMI0, PSO_PRIM_SEMI1, PSO_PRIM_SEMI2, PSO_
 #define RING_SIZE (64u << 20)   /* vertices, constants and pictures on their way to the card, per slot */
 #define SETS 1024               /* sets of textures per command buffer */
 #define MARKS 64                /* measured stretches per command buffer */
-#define FBS 48
+#define FBS (NR_FXT_COUNT + 40)  /* framebuffers kept: every target alone, some with a depth buffer. Too few and a pass would not be drawn */
 #define IMAGES 8                /* of the swap chain */
 #define K_SIZE (NR_FX_CONSTS * 16)
 
@@ -952,7 +952,7 @@ static void ffx_prepare(vk *d, const nr_gfx_settings *s)
 static int fx_format(int id)
 {
     switch (id) {
-    case NR_FXP_RESOLVE: case NR_FXP_PROBESKY: case NR_FXP_PROBEBLUR: case NR_FXP_FINAL: case NR_FXP_LUT: case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: case NR_FXP_COPY: case NR_FXP_DEBUG: case NR_FXP_HUD: return NR_FXF_RGBA8;
+    case NR_FXP_RESOLVE: case NR_FXP_PROBESKY: case NR_FXP_PROBEBLUR: case NR_FXP_FINAL: case NR_FXP_LUT: case NR_FXP_SMAA1: case NR_FXP_SMAA2: case NR_FXP_SMAA3: case NR_FXP_COPY: case NR_FXP_DEBUG: case NR_FXP_HUD: case NR_FXP_SHOW: return NR_FXF_RGBA8;
     case NR_FXP_UPZ: return NR_FXF_R32F;
     default: return NR_FXF_RGBA16F;
     }
@@ -1059,6 +1059,7 @@ static bool fx_depth(void *ctx, int id, int w, int h)
     vk *d = (vk *)ctx;
     vtex *t = &d->fxz[id];
     const bool fresh = !t->img || t->w != w || t->h != h;
+    if (w <= 0) { d->fxz_now = id; return true; }      /* the one of before, with what it holds */
     if (!t_make_as(d, t, w, h, true, 1, -1, false)) return false;
     begin(d);
     if (!fresh) {
@@ -1273,7 +1274,7 @@ static bool fx_upscale(void *ctx, const nr_fx_up *u)
     if (!d->up) return false;
     memset(&f, 0, sizeof(f));
     f.view = u->view;
-    f.color = image_of(&d->fxt[u->color]); f.depth = image_of(&d->fxt[u->depth]); f.motion = image_of(&d->fxt[u->motion]); f.output = image_of(&d->fxt[u->out]);
+    f.color = image_of(&d->fxt[u->color]); f.depth = image_of(&d->fxt[u->depth]); f.motion = image_of(&d->fxt[u->motion]); f.mask = image_of(&d->fxt[u->mask]); f.output = image_of(&d->fxt[u->out]);
     f.in_w = u->in_w; f.in_h = u->in_h; f.out_w = u->out_w; f.out_h = u->out_h;
     f.jitter[0] = u->jitter[0]; f.jitter[1] = u->jitter[1];
     f.near_z = u->near_z; f.fov_y = u->fov_y; f.ms = u->ms;
@@ -1283,6 +1284,7 @@ static bool fx_upscale(void *ctx, const nr_fx_up *u)
     to(d, &d->fxt[u->color], READ_);
     to(d, &d->fxt[u->depth], READ_);
     to(d, &d->fxt[u->motion], READ_);
+    to(d, &d->fxt[u->mask], READ_);
     to(d, &d->fxt[u->out], VK_IMAGE_LAYOUT_GENERAL);
     end_pass(d);
     m = mark_begin(d, 3);

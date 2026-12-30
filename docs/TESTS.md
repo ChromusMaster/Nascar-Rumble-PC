@@ -86,6 +86,10 @@ Peaks are of one second.
 | The same with `--fresh 1` | 148 s | within its quarter | average 5%, peak 19% |
 | `nr_render_check`, 20 scenes with the HUD apart and Vulkan, one program per scene (`--gpu 10`, 720 lines) | 19 minutes | within its quarter | peak 13% |
 | The same with `tests/upscale_cases.txt`, 8 scenes, Direct3D 12 and Vulkan (`--gpu 5`, 480 lines) | 10 minutes | within its quarter | peak 13% |
+| 2026-12-30: `ctest` | 5 s | peak 6% | — |
+| 2026-12-30: `nrtests` with the disc and `NR_TEST_GEOMETRY=1` | 512 s | within its quarter | — |
+| 2026-12-30: the 20 scenes, one program per scene (`--gpu 15`) | 8 minutes | within its quarter | average of the busiest scene 12% |
+| 2026-12-30: the 8 scenes of the upscalers (`--gpu 15`) | 3 minutes | within its quarter | average of the busiest scene 8% |
 
 The 500 s are those of the longest run, the race drawn in software at 2x with
 16x anti-aliasing; the seven others end within the first 80 s. The scenes of
@@ -112,8 +116,8 @@ renderers started again for every scene or kept.
 | `nr_regressions` (`regressions`) | defects fixed in the audit: hostile CTRL/SWVR sizes, HID counts, config rewriting, memory-card backup, snapshot validation, audio drop, multi-track CUE, CD-DA playback, XA-ADPCM decoding, crash report contents; rules of the picture (GPU detection, DLSS/FSR 2/3/4 per GPU and renderer, the sizes they draw for a window, MSAA, anisotropic filtering); FSR 1.0 and CAS rules, embedded AMD sources (present only in builds with `NR_FSR`/`NR_CAS`), the choice of passes per frame and when the grading pass is neutral (`test_ffx`); MSAA allowed on the GPU renderers only; FXAA smooths a staircase edge and leaves flat areas and the console's dither alone (`test_fxaa`) |
 | `nr_chd_tests` (`chd`) | CHD reader with `tests/data/chd_synth.chd` (synthetic: LZMA, FLAC, Mode 1 ECC, padding, stored pregap), deflate vectors (stored, fixed, dynamic, zlib), CRC-16, ECC, damaged and wrong-version files |
 | `nr_audio3d_tests` (`audio3d`) | panning laws (stereo, 5.1, 7.1), the head model (ITD, head shadow), ray queries on a box and a wall (with the material of the triangle hit), surface materials from colours, the `TTEX` records and a region's mean colour, the `TSEG` decoder (synthetic chunk, bad index, truncated), the `[audio]` settings, the processing chain (a voice to the right is louder and earlier in the right ear; to the left on speakers it comes out of the left speaker), and split screen: the half of the room of each player, every voice relative to its own listener, a wall that hides the sound from one of them only |
-| `nr_scene_tests` (`scene`) | scene effects without a GPU: settings and quality levels written and read back, damaged `.hdr` and `.cube` files, the shader sources of every API, the programs compiled for DXR against their sources, batching of semi-transparent primitives (the same result as one by one), scenery told from the backdrop, baked light, weather sound, dynamic resolution, the limit of the graphics card against a simulated one |
-| `nr_geometry_tests` (`geometry`) | the 3D built again, on a made-up track and model in RAM: the reader (damaged memory included), curved patches without cracks, the tree for the rays against every triangle, OBJ files (damaged ones included), pictures of the worn road, whole frames that leave RAM and VRAM untouched |
+| `nr_scene_tests` (`scene`) | scene effects without a GPU: settings and quality levels written and read back, damaged `.hdr` and `.cube` files, the shader sources of every API, the programs compiled for DXR and Vulkan against their sources, what a cut of the camera starts again, prizes in the console's order and smoke by its distance, batching of semi-transparent primitives (the same result as one by one), scenery told from the backdrop, baked light, weather sound, dynamic resolution, the limit of the graphics card against a simulated one |
+| `nr_geometry_tests` (`geometry`) | the 3D built again, on a made-up track and model in RAM: the reader (damaged memory included), curved patches without cracks, the tree for the rays against every triangle, OBJ files (damaged ones included), pictures of the worn road, relief that grows without a jump, whole frames that leave RAM and VRAM untouched, what a prize puts on a car told from the car, the shield, the body of the tornado by night and by day, models without normals, the end of the backdrop, the camera of a replay |
 | `nr_render_check` (not in CTest: needs the disc and a graphics card) | the renderers against each other and against an earlier build ([below](#renderers-against-each-other-nr_render_check)) |
 | `nr_asset_tests` (`assets`) | PNG write/read, WAV reading, SPU-ADPCM encoding, re-encoding of the streams of a synthetic `.AV`, sample hash, texture identification, dump and replacement (palette, any palette, GPU-drawn areas), named cheat values |
 | `nr_config_security` | configuration fault injection and atomic replacement |
@@ -150,8 +154,8 @@ packaging.
 | `session` | launcher session token: 32 hex digits, unique, accepted only when the command line and the environment match |
 | `color` | sRGB round trip; every tone curve keeps black and white, is monotonic and neutral on greys, keeps the hue of saturated yellow and does not crush dark purple; colour grade keeps grey luminance, does not clip saturated yellow and cyan, and is the identity at strength 0 |
 | `physics parts` | `engine.physics_parts`: values read, not enabled without the game's code, every step from 1 to 25 ticks handed out whole in parts no longer than asked |
-| `pgxp` | precision cache hit/miss, one entry for the same vertex, several depths kept on one pixel and chosen per polygon, 20 000 vertices without replacement, expiry after `NR_PGXP_MAX_AGE` flips |
-| `pgxp cpu` | vertices the CPU derives: a corner next to a projected point, through words and through halves; no vertex out of a loop counter, out of two plain integers, or out of a copy older than `NR_PGXP_MAX_AGE` flips |
+| `pgxp` | precision cache hit/miss, one entry for the same vertex, several depths kept on one pixel and chosen per polygon, a corner shared with the polygon before, no mixture of two frames, 20 000 vertices without replacement, expiry after `NR_PGXP_MAX_AGE` flips |
+| `pgxp cpu` | vertices the CPU derives: a corner next to a projected point, through words and through halves; no vertex out of a loop counter, out of two plain integers, or out of a copy older than `NR_PGXP_MAX_AGE` flips; halves that do not get out of step with one left alone; the corner of a puff on the pixels of other vertices has the distance of the puff |
 | `widescreen view` | the lens calculation of the widescreen view tests and the camera observer, which changes nothing while the GTE is not narrowed |
 | `pgxp frame` | one recorded frame: projected polygons precise, a rectangle at a projected position among the 3D narrowed around its centre (billboard), 2D after the 3D narrowed around the screen centre at the game's integer positions despite chance matches, a full-screen 2D frame shown at 4:3, a vblank of overlapping 2D pieces covering under half the screen kept at 16:9 (race results panel), a menu with a model at 4:3 with nothing narrowed, also when it takes two vblanks and two corners match by chance, and a fade over the 3D kept at 16:9 |
 | `gfx budget` | memory budget → per-axis limit, render budget for GPU/software, `nr_gfx_fit` lowering AA first and then the internal resolution under a memory limit |
@@ -188,8 +192,11 @@ ceilings in the same change.
 
 Typical time: under a second without data; about 8 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
-rendering) within a quarter of the computer. Last result on the branch
-`claude-features-v3` (2026-12-28, with DXR): 986 ok without the disc and 3,139
+rendering) within a quarter of the computer. Last result, on the branch
+`claude-features-v5` (2026-12-30): 4,358 ok without the disc and 6,562 ok with
+`NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest 12/12
+(GCC Release here; in the CI GCC on Windows, GCC on Linux also with the
+sanitizers, and MSVC). Before that, on `claude-features-v3` (2026-12-28, with DXR): 986 ok without the disc and 3,139
 ok with `NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest
 12/12 (GCC Release and Debug) and 11/11 (MSVC, also with AddressSanitizer).
 With the checks of the split-screen sound, the limits and the launcher's

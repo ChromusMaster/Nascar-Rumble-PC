@@ -337,7 +337,7 @@ change one effect each. Values marked 0..1 are strengths.
 | `rt_reflections`, `rt_shadows`, `rt_light` | 0/1: rays traced by the graphics card (OpenGL, Vulkan, Direct3D 10–12) |
 | `rt_quality` | `low`, `medium`, `high` |
 | `rt_dxr` | 0/1 (default 1): on Direct3D 12 and Vulkan, rays by the ray tracing units of the card where it has them (DXR 1.1, `VK_KHR_ray_query`); the same picture (within 7 of 255 steps, 2026-12-28), less work |
-| `depth_buffer` | 0/1: the 3D drawn with a depth per pixel; the next five turn it on by themselves |
+| `depth_buffer` | 0/1: the 3D drawn with a depth per pixel, so that smoke, fire and the tornado are behind what stands before them; the next five turn it on by themselves |
 | `models` | `original`, `smooth`: curved cars and objects |
 | `terrain` | `original`, `smooth`, `relief`: curved track; with bumps on rock, soil and grass |
 | `draw_distance` | 0..1: also what the game leaves out, up to 1,500 m; 0 = the game's own |

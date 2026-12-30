@@ -36,7 +36,8 @@ enum {
     NR_FXT_GBUF0, NR_FXT_GBUF1,
     NR_FXT_PREV0, NR_FXT_PREV1,
     NR_FXT_OUT0, NR_FXT_OUT1,        /* finished picture with the HUD */
-    NR_FXT_SHADOW, NR_FXT_AO, NR_FXT_AO2, NR_FXT_HDR0, NR_FXT_HDR1, NR_FXT_FOG, NR_FXT_RAYS,
+    NR_FXT_SHADOW, NR_FXT_AO, NR_FXT_AO2, NR_FXT_HDR0, NR_FXT_HDR1, NR_FXT_FOG,
+    NR_FXT_RAYS0, NR_FXT_RAYS1, NR_FXT_RAYS2, NR_FXT_RAYS3,     /* two per player, like NR_FXT_EXPO0.. */
     NR_FXT_HIST0, NR_FXT_HIST1, NR_FXT_POST0, NR_FXT_POST1, NR_FXT_LDR0, NR_FXT_LDR1, NR_FXT_EDGE, NR_FXT_AREA,
     NR_FXT_DOWN0, NR_FXT_DOWN1, NR_FXT_DOWN2, NR_FXT_DOWN3, NR_FXT_DOWN4, NR_FXT_DOWN5,
     NR_FXT_UP0, NR_FXT_UP1, NR_FXT_UP2, NR_FXT_UP3, NR_FXT_UP4,
@@ -50,13 +51,14 @@ enum {
     NR_FXT_HUD0, NR_FXT_HUD1,        /* the HUD alone, one per display buffer: colour to add, and in alpha what is left of the picture */
     NR_FXT_MIX,                      /* the enlarged picture with the HUD */
     /* for the temporal upscalers, one each per player: picture, depth, motion, result */
-    NR_FXT_UPC0, NR_FXT_UPC1, NR_FXT_UPZ0, NR_FXT_UPZ1, NR_FXT_UPM0, NR_FXT_UPM1, NR_FXT_UPO0, NR_FXT_UPO1,
+    NR_FXT_UPC0, NR_FXT_UPC1, NR_FXT_UPZ0, NR_FXT_UPZ1, NR_FXT_UPM0, NR_FXT_UPM1, NR_FXT_UPO0, NR_FXT_UPO1, NR_FXT_UPB0, NR_FXT_UPB1,
+    NR_FXT_EFFECT, NR_FXT_MASK,      /* the lit 3D with the effects of the game (flames, smoke, the shield) in the console's colours, and where they are */
     NR_FXT_COUNT,
     NR_FXT_VRAM = NR_FXT_COUNT,      /* input only: the VRAM the textures are read from, sx x sy per pixel */
     NR_FXT_SCALED                    /* input only: the picture the renderer has enlarged (nr_fx_mix) */
 };
 /* depth buffers */
-enum { NR_FXZ_GEOM, NR_FXZ_SCENE, NR_FXZ_PROBE, NR_FXZ_COUNT };
+enum { NR_FXZ_GEOM, NR_FXZ_ORDER /* not distances: which triangle of the console came last */, NR_FXZ_ORDER_FX /* the same in the size of NR_FXT_EFFECT */, NR_FXZ_SCENE, NR_FXZ_PROBE, NR_FXZ_COUNT };
 enum { NR_FXF_RGBA8 = 0, NR_FXF_RGBA16F, NR_FXF_RGBA32F, NR_FXF_R32F /* only for the upscalers */ };
 
 /* full-screen programs */
@@ -64,7 +66,7 @@ enum {
     NR_FXP_AO, NR_FXP_BLUR, NR_FXP_LIGHT, NR_FXP_SSR, NR_FXP_FOG, NR_FXP_RAYS, NR_FXP_AIR, NR_FXP_TAA, NR_FXP_MBLUR, NR_FXP_DOF,
     NR_FXP_BRIGHT, NR_FXP_DOWN, NR_FXP_UP, NR_FXP_EXPO, NR_FXP_FINAL, NR_FXP_LUT, NR_FXP_SMAA1, NR_FXP_SMAA2, NR_FXP_SMAA3,
     NR_FXP_COPY, NR_FXP_RESOLVE, NR_FXP_PROBESKY, NR_FXP_PROBEBLUR, NR_FXP_RTSUN, NR_FXP_RTLIGHT, NR_FXP_DEBUG,
-    NR_FXP_HUD, NR_FXP_FILL, NR_FXP_UPC, NR_FXP_UPZ, NR_FXP_UPM, NR_FXP_UPO, NR_FXP_COUNT
+    NR_FXP_HUD, NR_FXP_FILL, NR_FXP_UPC, NR_FXP_UPZ, NR_FXP_UPM, NR_FXP_UPO, NR_FXP_MASK, NR_FXP_UPB, NR_FXP_SHOW, NR_FXP_EFFECT, NR_FXP_COUNT
 };
 /* what nr_fx_ops.prims draws */
 enum {
@@ -91,6 +93,7 @@ enum { NR_FXL_GLSL = 0, NR_FXL_SM4, NR_FXL_SM3, NR_FXL_SM6 /* the programs with 
 typedef struct {
     int view;                          /* player */
     int color, depth, motion, out;     /* NR_FXT_* */
+    int mask;                          /* red: where flames, smoke and the like cover the picture (0 to 1): what was there before is of little use */
     int in_w, in_h, out_w, out_h;
     float jitter[2];                   /* how far the picture was moved, input pixels */
     float near_z, fov_y, ms;           /* metres (depth 1), radians, time since the picture before */
@@ -116,7 +119,8 @@ typedef struct {
     /* draws into the VRAM target again (between two parts of a replay) */
     void (*resume)(void *ctx);
     /* makes depth buffer id (as large as the target drawn next), empties it
-     * and uses it for the draws that ask for one */
+     * and uses it for the draws that ask for one. w = 0: goes back to one
+     * already made, with what it holds */
     bool (*depth)(void *ctx, int id, int w, int h);
     void (*prims)(void *ctx, int what, int out, const nr_gvtx *v, int n, int pass, int semi_mode, const int scissor[4]);
     /* only where the card traces rays itself (Direct3D 12 with DXR 1.1), else

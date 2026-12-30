@@ -37,7 +37,7 @@ Validation (2026-12-22): the user's disc converted with MAME's `chdman`
 as the `.bin`, ECC included; `nrtool verify` 108/108; the game tests from the
 CHD reproduce the reference checksums. `tests/data/chd_synth.chd` (synthetic,
 made by `tests/data/gen_chd_synth.py`) covers LZMA, FLAC, Mode 1 ECC, padding
-and a stored pregap in the unit tests (last run 2026-12-28: pass, also with
+and a stored pregap in the unit tests (last run 2026-12-30: pass, also with
 AddressSanitizer; the 70 `.LSC` screens of the disc decode too).
 
 The layout follows MAME's CHD format; the decoders were written for this
@@ -213,12 +213,14 @@ wheels are models of their own.
 |---|---|
 | `+0x0B`, `+0x0C` | normals used for the reflection; detail levels |
 | `+0x14` | shadow: `+0x04` faces, `+0x08` and `+0x09` number of vertices and faces, `+0x0C` vertices |
-| `+0x1C`, `+0x20` | tables of vertices and normals: `s32`, then a pointer per level to `s32` count and count × 4 `s16` (x, y, z, 0). Vertices in world units, normals 4096 = 1 |
+| `+0x1C`, `+0x20` | tables of vertices and normals: `s32`, then a pointer per level to `s32` count and count × 4 `s16` (x, y, z, 0). Vertices in world units, normals 4096 = 1. A model without light (the funnel of the tornado, the rings of the prizes) has 0 normals |
 | `+0x24` | `s32` count and the faces |
 | `+0x2C` | 12 × `u8`: vertices of the lamps, 255 = none |
 
 **Face of a model** (24 bytes): a word with the GPU command in bits 0–7 (bit
-4: a normal per corner), bit 16 reflection layer, bit 17 lit, bit 18 stronger
+1: blended where its texels say so, set by the game while a prize such as the
+shield works on the car, together with other texture records; bit 4: a normal
+per corner), bit 16 reflection layer, bit 17 lit, bit 18 stronger
 reflection; three words as in a texture record; 4 vertices (a triangle
 repeats the third); 4 normals, or one normal and a colour. A stock car has
 166 vertices, 180 faces and 112 normals.

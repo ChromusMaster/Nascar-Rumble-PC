@@ -390,7 +390,7 @@ static const char k_fx_fog[] =
 "if (c < 0.5 || c > 4.5) return float4(0.0, 0.0, 0.0, 1.0);\n"
 "float3 dir = vpos(uv, 1.0); float k = length(dir); dir = dir / k; float len = c > 3.5 ? 260.0 : min(z * k, 420.0); float3 wd = wdir(dir);\n"
 "float mu = dot(dir, SUNV.xyz) * SUNV.w, gg = 0.62, ph = (1.0 - gg * gg) / pow(abs(1.0 + gg * gg - 2.0 * gg * mu), 1.5) * 0.25;\n"
-"float3 sun = SUNC.rgb * ph * SUNV.w, sky = lerp(HORIZON.rgb, ZENITH.rgb, 0.25);\n"
+"float3 sun = SUNC.rgb * ph * SUNV.w * X0.x, sky = lerp(HORIZON.rgb, ZENITH.rgb, 0.25);\n"
 "float dens = HORIZON.w * 0.011; float jit = ign(floor(px) + 5.588238 * floor(TIME.y)); float3 acc = V3(0.0); float tr = 1.0, t0 = 0.0;\n"
 "LOOP for (int i = 0; i < 18; i++) {\n"
 "float t1 = len * pow((float(i) + 1.0) / 18.0, 1.8), dt = t1 - t0, t = t0 + dt * jit; float3 q = dir * t; float h = UPV.w + wd.y * t;\n"
@@ -412,7 +412,8 @@ static const char k_fx_rays[] =
 "float2 uv = px * OUTS.zw, d = (SUNUV.xy - uv) / 40.0; float s = 0.0, w = 1.0, sum = 0.0; float2 u = uv + d * ign(floor(px));\n"
 "LOOP for (int i = 0; i < 40; i++) { float c = cls(PNT(T1, clamp(u, RECT.xy, RECT.zw), GSIZE)); float2 e = (u - SUNUV.xy) * float2(SUNUV.w, 1.0);\n"
 "s += (inrect(u) > 0.5 ? (c > 3.5 && c < 4.5 ? 1.0 : 0.0) : 0.6) * w * exp(-dot(e, e) * 14.0); sum += w; w *= 0.965; u += d; }\n"
-"return V4(s / sum);\n"
+"s = s / sum; if (X0.x > 0.5) { float2 h = uv + X0.yz; if (inrect(h) > 0.5) s = lerp(TEX(T0, torect(h)).x, s, 0.22); }\n"
+"return V4(s);\n"
 "}\n";
 
 static const char k_fx_air[] =
@@ -486,26 +487,27 @@ static const char k_fx_taa[] =
 "if (inrect(hu) < 0.5) return float4(now, 1.0);\n"
 "float3 h = ycc(comp(hist(hu))); float2 mv = (hu - uv) * GSIZE.xy; float sp = saturate(length(mv) * 0.05);\n"
 "float gam = lerp(1.35, 0.9, sp); float3 lo = m1 - m2 * gam, hi = m1 + m2 * gam; lo = min(lo, cur); hi = max(hi, cur);\n"
-"h = clamp(h, lo, hi); float conf = saturate(ws * X0.z); float a = lerp(0.09, 0.22, sp) * lerp(0.35, 1.0, conf);\n"
+"h = clamp(h, lo, hi); float conf = saturate(ws * X0.z); float a = lerp(0.09, 0.22, sp) * lerp(0.35, 1.0, conf); if (X1.x > 0.5) a = lerp(a, 1.0, TEX(T4, uv).x * 0.85);\n"
 "return float4(max(expd(rgb_(lerp(h, cur, a))), V3(0.0)), 1.0);\n"
 "}\n";
 
 static const char k_fx_mblur[] =
+"float still(float2 u) { return X0.x > 0.5 ? TEX(T2, u).x : 0.0; }\n"
 "float2 vel(float2 u) { float4 pv = PNT(T3, u, GSIZE); if (pv.z <= 0.0) return V2(0.0);\n"
 "return u - float2((pv.x / pv.z - K[36].y) / K[36].x, (pv.y / pv.z - K[36].w) / K[36].z); }\n"
 "float4 fx_main(float2 px) {\n"
 "float2 uv = px * OUTS.zw; float3 col = TEX(T0, uv).rgb; float4 g = PNT(T1, uv, GSIZE); float c = cls(g); if (c < 0.5 || c > 4.5) return float4(col, 1.0);\n"
-"float2 v = vel(uv) * PF.y; float l = length(v * float2(SUNUV.w, 1.0)); if (l > 0.055) v *= 0.055 / l; if (l * OUTS.y < 0.7) return float4(col, 1.0);\n"
+"float2 v = vel(uv) * (PF.y * (1.0 - still(uv))); float l = length(v * float2(SUNUV.w, 1.0)); if (l > 0.055) v *= 0.055 / l; if (l * OUTS.y < 0.7) return float4(col, 1.0);\n"
 "float j = ign(floor(px) + 5.588238 * floor(TIME.y)) - 0.5, w = 1.0;\n"
 "LOOP for (int i = 0; i < 10; i++) { float t = (float(i) + 0.5 + j) / 10.0 - 0.5; float2 u = uv + v * t; if (inrect(u) > 0.5) { float4 h = PNT(T1, u, GSIZE); float hc = cls(h);\n"
-"float k = hc > 4.5 ? 0.0 : (h.x < g.x - 0.6 && length(vel(u) * PF.y) < l * 0.35 && hc < 3.5 ? 0.0 : 1.0); col += TEX(T0, u).rgb * k; w += k; } }\n"
+"float k = hc > 4.5 ? 0.0 : (h.x < g.x - 0.6 && length(vel(u) * PF.y) < l * 0.35 && hc < 3.5 ? 0.0 : 1.0); k *= 1.0 - still(u); col += TEX(T0, u).rgb * k; w += k; } }\n"
 "return float4(col / w, 1.0);\n"
 "}\n";
 
 static const char k_fx_dof[] =
 "float coc(float4 g) { float c = cls(g); if (c < 0.5 || c > 4.5 || (c > 2.5 && c < 3.5 && g.x < PF.w + 3.0)) return 0.0; float z = c > 3.5 ? 1000.0 : g.x; float k = abs(1.0 / max(z, 0.5) - 1.0 / PF.w) * PF.w; return saturate((k - 0.25) * 0.85) * (z < PF.w ? 0.7 : 1.0) * PF.z * 0.011; }\n"
 "float4 fx_main(float2 px) {\n"
-"float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float r = coc(g); float3 col = TEX(T0, uv).rgb; float rot = ign(floor(px)) * 6.2831853; float w = 1.0; float3 s = col; float mx = PF.z * 0.011;\n"
+"float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float r = coc(g); if (X0.x > 0.5) r *= 1.0 - TEX(T2, uv).x; float3 col = TEX(T0, uv).rgb; float rot = ign(floor(px)) * 6.2831853; float w = 1.0; float3 s = col; float mx = PF.z * 0.011;\n"
 "if (cls(g) < 0.5 || cls(g) > 4.5) return float4(col, 1.0);\n"
 "LOOP for (int i = 0; i < 26; i++) { float a = rot + float(i) * 2.3999632, d = sqrt((float(i) + 0.5) / 26.0) * mx; float2 u = torect(uv + float2(cos(a) / SUNUV.w, sin(a)) * d);\n"
 "float4 h = PNT(T1, u, GSIZE); float hr = coc(h); if (h.x > g.x + 0.5 || cls(h) > 3.5) hr = min(hr, r); if (cls(h) > 4.5 || cls(h) < 0.5) hr = -1.0;\n"
@@ -531,14 +533,15 @@ static const char k_fx_up[] =
 
 static const char k_fx_expo[] =
 "float4 fx_main(float2 px) {\n"
-"float s = 0.0, w = 0.0;\n"
+"float s = 0.0, w = 0.0, sv = 0.0;\n"
+"LOOP for (int j = 0; j < 8; j++) { float a = float(j) * 0.7853982; float2 u = SUNUV.xy + float2(cos(a) / SUNUV.w, sin(a)) * 0.008; float c = cls(PNT(T2, u, GSIZE)); if (inrect(u) > 0.5 && c > 3.5 && c < 4.5) sv += 0.125; }\n"
 "LOOP for (int i = 0; i < 64; i++) { float2 u = RECT.xy + (RECT.zw - RECT.xy) * (float2(modp(float(i), 8.0), floor(float(i) / 8.0)) + 0.5) / 8.0; float c = cls(PNT(T2, u, GSIZE));\n"
-"if (c > 0.5 && c < 4.5) { s += log(0.002 + luma(TEX(T0, u).rgb)); w += 1.0; } }\n"
-"float l = w > 0.0 ? exp(s / w) : 0.18, p = TEX(T1, V2(0.5)).x; if (X0.x < 0.5 || p <= 0.0) p = l; float k = l > p ? 0.10 : 0.035; return float4(lerp(p, l, k), 0.0, 0.0, 1.0);\n"
+"if (c > 0.5 && c < 4.5) { float k = X0.y > 0.5 ? max(1.0 - TEX(T3, u).x, 0.02) : 1.0; s += log(0.002 + luma(TEX(T0, u).rgb)) * k; w += k; } }\n"
+"float l = w > 0.0 ? exp(s / w) : 0.18, p = TEX(T1, V2(0.5)).x, q = TEX(T1, V2(0.5)).y; if (X0.x < 0.5 || p <= 0.0) { p = l; q = sv; } float k = l > p ? 0.10 : 0.035; return float4(lerp(p, l, k), lerp(q, sv, 0.25), 0.0, 1.0);\n"
 "}\n";
 
 static const char k_fx_final[] =
-"float sunvis() { float s = 0.0; LOOP for (int i = 0; i < 8; i++) { float a = float(i) * 0.7853982; float2 u = SUNUV.xy + float2(cos(a) / SUNUV.w, sin(a)) * 0.008; float c = cls(PNT(T1, u, GSIZE)); if (inrect(u) > 0.5 && c > 3.5 && c < 4.5) s += 0.125; } return s; }\n"
+"float sunvis() { return TEX(T3, V2(0.5)).y; }\n"
 "float3 pic(float2 u) { return max(TEX(T0, torect(u)).rgb, V3(0.0)); }\n"
 "float4 fx_main(float2 px) {\n"
 "float2 uv = px * OUTS.zw; float4 g0 = PNT(T1, uv, GSIZE); if (cls(g0) < 0.5 || cls(g0) > 4.5) return float4(l2s(PNT(T0, uv, X2).rgb), 1.0);\n"
@@ -661,6 +664,23 @@ static const char k_fx_upm[] =
 
 static const char k_fx_upo[] =
 "float4 fx_main(float2 px) { return float4(TEX(T0, (px * OUTS.zw - RECT.xy) / (RECT.zw - RECT.xy)).rgb, 1.0); }\n";
+
+static const char k_fx_mask[] =
+"float4 fx_main(float2 px) { float2 uv = px * OUTS.zw; float3 d = abs(PNT(T0, uv, OUTS).rgb - l2s(PNT(T1, uv, OUTS).rgb)); return V4(saturate((max(d.r, max(d.g, d.b)) - 0.02) * 5.0)); }\n";
+
+static const char k_fx_show[] =
+"float4 fx_main(float2 px) { return float4(l2s(PNT(T0, px * OUTS.zw, OUTS).rgb), 1.0); }\n";
+
+static const char k_fx_effect[] =
+"float4 fx_main(float2 px) {\n"
+"float2 uv = px * OUTS.zw; float3 c = PNT(T0, uv, OUTS).rgb, e = PNT(T1, uv, OUTS).rgb, d = abs(e - l2s(c));\n"
+"float3 r = lerp(c, s2l(e) + max(c - V3(1.0), V3(0.0)) * e, saturate(max(d.r, max(d.g, d.b)) * 255.0 - 1.0));\n"
+"float k = X0.x > 0.5 ? 1.0 / clamp(0.17 / max(TEX(T2, V2(0.5)).x, 0.02), 1.0, 1.9) : 1.0;\n"
+"return float4(r - max(r - c, V3(0.0)) * (1.0 - k), 1.0);\n"
+"}\n";
+
+static const char k_fx_upb[] =
+"float4 fx_main(float2 px) { return V4(PNT(T0, lerp(RECT.xy, RECT.zw, px * OUTS.zw), GSIZE).x * 0.85); }\n";
 
 static const char k_fx_debug[] =
 "float4 fx_main(float2 px) { float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float m = X0.x; float3 c = V3(0.0);\n"

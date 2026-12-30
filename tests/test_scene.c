@@ -208,6 +208,123 @@ static void test_batching(void)
     CHECK(saved > 1000);
 }
 
+/* ------------------------------------------------ pictures in a row */
+
+/* a renderer that draws nothing and notes what the chain asks for */
+typedef struct { bool prog[NR_FXP_COUNT]; int ran[NR_FXP_COUNT]; float k33[NR_FXP_COUNT][4]; int depth[NR_FXZ_COUNT], again[NR_FXZ_COUNT], late, placed, w[NR_FXT_COUNT]; } notes;
+static bool fop_program(void *c, int id, const char *src, char *err, size_t n) { (void)src; (void)err; (void)n; ((notes *)c)->prog[id] = true; return true; }
+static bool fop_texture(void *c, int id, int w, int h, int f, bool t) { (void)h; (void)f; (void)t; ((notes *)c)->w[id] = w; return true; }
+static void fop_upload(void *c, int id, int w, int h, int f, const void *p) { (void)c; (void)id; (void)w; (void)h; (void)f; (void)p; }
+static void fop_clear(void *c, int id, const float *v) { (void)c; (void)id; (void)v; }
+static void fop_pass(void *c, int p, int out, const int *in, int nin, const float (*k)[4], const int r[4])
+{
+    notes *o = (notes *)c;
+    int i;
+    (void)r;
+    o->ran[p]++;
+    memcpy(o->k33[p], k[33], 16);
+    for (i = 0; i < nin; i++) CHECK(in[i] != out);       /* no picture is read while it is drawn */
+}
+static void fop_grab(void *c, int id, int x, int y, int w, int h) { (void)c; (void)id; (void)x; (void)y; (void)w; (void)h; }
+static void fop_resume(void *c) { (void)c; }
+static int g_z;
+static bool fop_depth(void *c, int id, int w, int h) { (void)h; if (w > 0) ((notes *)c)->depth[id]++; else ((notes *)c)->again[id]++; g_z = id; return true; }
+static void fop_prims(void *c, int what, int out, const nr_gvtx *v, int n, int pass, int mode, const int sc[4])
+{
+    int i;
+    (void)out; (void)mode; (void)sc;
+    if (g_z == NR_FXZ_SCENE && what == (NR_FXD_PRIM | NR_FXD_TEST)) {
+        /* smoke at a place of its own counts a little nearer than it is, but not before the camera */
+        for (i = 0; i < n; i++) { float d = NR_GV_NEAR / (v[i].pad1 / v[i].pad0); CHECK(v[i].pad0 == 3000.0f && d < 3000.0f && d > 500.0f); ((notes *)c)->placed++; }
+    }
+    if (!(what & (NR_FXD_DEPTH | NR_FXD_TEST)) || (g_z != NR_FXZ_ORDER && g_z != NR_FXZ_ORDER_FX)) return;
+    /* an effect comes after the triangle drawn before it and before the next */
+    for (i = 0; i < n; i++) { float d = v[i].pad1 / v[i].pad0; CHECK(d > 0.0f && d < 1.0f); if (pass) { ((notes *)c)->late++; CHECK(d > 2.0f / 7.0f && d < 3.0f / 7.0f); } }
+}
+
+static u8 g_owner;       /* whose the blended triangle of scene_list is */
+static void scene_list(nr_rlist *l, double z, int y)
+{
+    int i, k;
+    nr_scene_view *v;
+    nr_rlist_clear(l);
+    for (i = 0; i < 4; i++) {
+        nr_rcmd *c = nr_rlist_push(l);
+        nr_rscene *s = nr_rlist_scene(l, c);
+        c->type = R_TRI; c->flags = RF_PROJECTED | RF_PROJECTED_ALL | RF_PRECISE | (i == 1 ? RF_SEMI : 0);
+        c->clip_x2 = 319; c->clip_y1 = (s16)y; c->clip_y2 = (s16)(y + 239);
+        s->view = 0; s->obj = i == 1 ? g_owner : NR_SOBJ_WORLD;
+        for (k = 0; k < 3; k++) {
+            c->v[k].fx = (float)(k == 1 ? 300 : 20); c->v[k].fy = (float)(y + (k == 2 ? 200 : 20)); c->v[k].fw = 3000.0f;
+            s->vp[k][0] = c->v[k].fx; s->vp[k][1] = c->v[k].fy; s->vp[k][2] = 3000.0f;
+        }
+    }
+    l->nview = 1; l->scene_from = 0; l->scene_end = 4; l->depth = true;
+    l->display.disp_y = (u32)y; l->display.width = 320; l->display.height = 240; l->display.enabled = true;
+    v = &l->view[0];
+    memset(v, 0, sizeof(*v));
+    v->serial = 1; v->player_obj = -1; v->cam[2] = z; v->rot[0] = v->rot[8] = 1; v->rot[4] = -1;
+    v->focal[0] = v->focal[1] = 240; v->centre[0] = 160; v->centre[1] = (float)(y + 120);
+    v->clip[1] = y; v->clip[2] = 319; v->clip[3] = y + 239;
+}
+
+static void test_shots(void)
+{
+    static notes o;
+    nr_fx_ops ops;
+    nr_gpu_ops ro;
+    nr_gpu_replay_state st;
+    nr_gfx_settings g;
+    nr_fx *fx;
+    nr_rlist *l = nr_rlist_new();
+    nr_rcmd *c;
+    int w = 0, h = 0, at;
+    memset(&o, 0, sizeof(o)); memset(&ops, 0, sizeof(ops)); memset(&ro, 0, sizeof(ro));
+    ops.ctx = &o; ops.language = NR_FXL_GLSL; ops.program = fop_program; ops.texture = fop_texture; ops.upload = fop_upload; ops.clear = fop_clear;
+    ops.pass = fop_pass; ops.grab = fop_grab; ops.resume = fop_resume; ops.depth = fop_depth; ops.prims = fop_prims;
+    ro.ctx = calloc(1, sizeof(canvas)); ro.draw = rop_draw; ro.upload = rop_upload; ro.fill = rop_fill; ro.copy = rop_copy; ro.refresh = rop_refresh;
+    l->scene = true;
+    nr_gpu_replay_init(&st);
+    fx = nr_fx_new(&ops);
+    nr_gfx_defaults(&g);
+    g.true_color = true;
+    g.scene.taa = NR_SC_TAA_ON; g.scene.auto_exposure = true; g.scene.depth_buffer = true;
+    nr_fx_configure(fx, &g);
+    CHECK(nr_fx_active(fx) && o.prog[NR_FXP_TAA] && o.prog[NR_FXP_MASK] && ro.ctx);
+    g_owner = NR_SOBJ_FIRST;
+    scene_list(l, 100.0, 0); nr_fx_execute(fx, l, &st, 1, 1, &ro);
+    CHECK(o.ran[NR_FXP_TAA] == 1 && o.k33[NR_FXP_TAA][0] == 0.0f && o.k33[NR_FXP_EXPO][0] == 0.0f);
+    /* a prize on a car is drawn over the lit picture, in the order of the console */
+    CHECK(o.depth[NR_FXZ_ORDER] == 0 && o.depth[NR_FXZ_ORDER_FX] == 1 && o.depth[NR_FXZ_GEOM] == 1 && o.depth[NR_FXZ_SCENE] == 1 && o.again[NR_FXZ_ORDER_FX] == 1 && o.late == 3 && !o.placed);
+    CHECK(o.ran[NR_FXP_SHOW] == 1 && o.ran[NR_FXP_EFFECT] == 1 && o.ran[NR_FXP_MASK] == 1);
+    /* smoke by its distance: nothing needs the order */
+    g_owner = NR_SOBJ_EFFECT;
+    scene_list(l, 101.0, 256); nr_fx_execute(fx, l, &st, 1, 1, &ro);
+    CHECK(o.k33[NR_FXP_TAA][0] == 1.0f && o.k33[NR_FXP_EXPO][0] == 1.0f);
+    CHECK(o.depth[NR_FXZ_ORDER_FX] == 1 && o.late == 3 && o.placed == 3 && o.ran[NR_FXP_EFFECT] == 2);
+    /* another shot: nothing of the one before is added up */
+    scene_list(l, 400.0, 0); nr_fx_execute(fx, l, &st, 1, 1, &ro);
+    CHECK(o.k33[NR_FXP_TAA][0] == 0.0f && o.k33[NR_FXP_EXPO][0] == 0.0f);
+    scene_list(l, 401.0, 256); nr_fx_execute(fx, l, &st, 1, 1, &ro);
+    CHECK(o.k33[NR_FXP_TAA][0] == 1.0f && nr_fx_picture(fx, &l->display, &w, &h) == NR_FXT_OUT1 && w == 320);
+    /* 2D over it in a list of its own, which the game ends with a copy of two
+     * pixels onto themselves: the picture stays; a real copy replaces it */
+    nr_rlist_clear(l);
+    l->display.disp_y = 0; l->display.width = 320; l->display.height = 240; l->display.enabled = true;
+    c = nr_rlist_push(l); c->type = R_TRI; c->clip_x2 = 319; c->clip_y2 = 239;
+    c = nr_rlist_push(l); c->type = R_COPY; c->w = 2; c->h = 1;
+    nr_fx_execute(fx, l, &st, 1, 1, &ro);
+    at = nr_fx_picture(fx, &l->display, &w, &h);
+    CHECK(at == NR_FXT_OUT0);
+    c->sx = 4;
+    nr_fx_execute(fx, l, &st, 1, 1, &ro);
+    CHECK(nr_fx_picture(fx, &l->display, &w, &h) == -1);
+    nr_fx_free(fx);
+    nr_gpu_replay_free(&st);
+    nr_rlist_free(l);
+    free(ro.ctx);
+}
+
 /* ------------------------------------------------ scenery and backdrop */
 
 static void test_places(void)
@@ -437,6 +554,7 @@ int main(int argc, char **argv)
     test_dxr(NULL);
     test_spirv(NULL);
     test_batching();
+    test_shots();
     test_places();
     test_light();
     test_ambience();

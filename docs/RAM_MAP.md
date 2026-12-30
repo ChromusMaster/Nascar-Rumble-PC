@@ -22,6 +22,7 @@ Confidence: **[V]** checked here as described; **[H]** not checked.
 | car `+0xCC` | `u16` | speed shown by the speedometer, in mph | [V] |
 | `801A2E00` | `u8` | laps completed by player 1: 0 on the first lap | [V] |
 | `801A2E00 + 0x1404` | `u8` | the same for player 2 (one block per human player, not per car) | [H] |
+| `801A4214` | `u8` | the prize player 1 holds, 255 = none: 0 drum, 1 freeze, 2 shield, 3 explosion, 4 oil, 5 storm, 6 tyre protection, 7 tornado, 9 a red plate in front of the car, 10 shock wave (names after icon and effect; found on 2026-12-30 in snapshots with and without the icon, and by writing it; 8 showed nothing) | [V] |
 | `801A41F6` | `u8` | race position of player 1 minus 1 in a **single-player** race (`2` while the screen shows `3/6`) | [V] |
 | `800AA700` | 32 × 12 bytes | car roster (also in the executable): name pointer, car number (`u16`), model, rating, class; `nrtool cars` lists it | [V] |
 
@@ -81,6 +82,12 @@ height of the ground (16 units).
 | view `+0x0C` | 3 × 3 `s32` | orientation, 1.0 = `0x10000`; its columns are the camera's right, up and forward directions in world coordinates |
 | view `+0x60` | 3 × `s32` | camera position (equal to the one above) |
 
+**Replays.** When a replay changes to another camera, the view record moves
+first and the picture is drawn from it; the position of player k's camera
+(`800B617C`) follows one picture later. Until 2026-12-30 such a picture had no
+known camera, and the scene effects left it out. `nr_gamestate_drawn_view`
+finds the record by the rotation the game loads.
+
 How it was checked: a diagnostic of this engine (`--gte-log`) logged every
 perspective transform of race frames. The world is drawn with one rotation
 and no translation (the vertices are made relative to the camera rounded to
@@ -111,6 +118,13 @@ them (`src/app/scene_track.c`):
 - the scenery is drawn with no translation, its vertices relative to the
   camera and divided by 16 (the camera rounded down to 16 units); cars near
   the camera at full size, distant cars at 1/2, their shadows at 1/16;
+- puffs of smoke and fire: one point each, divided by 16 like the scenery, at
+  `8003C19C` (some emitters load a rotation before it, so the numbers alone do
+  not tell them from a car);
+- the funnel of the tornado is a model (42 vertices, 36 faces, 28 m, no
+  normals) that is not turned and drawn at 1/2: its transform has the rotation
+  of the scenery, but not its scale. Its picture moves from field to field; it
+  adds light by night (blend mode 1) and takes light by day (mode 2);
 - the backdrop (sky dome, mountains) is drawn first and follows the camera at
   a fraction of its movement (7/8 and 15/16);
 - row 1 of the light matrix is the direction of the sun in the car's own
@@ -182,7 +196,7 @@ How they were checked (2026-12-22, scripted single race, frames 5,590 to
   do **not** hold the speed in this race: the car structure moves between
   races, which is why the engine follows the pointer.
 
-Checked again on 2026-12-28 by the race test, at frame 5,600 without a memory
+Checked again on 2026-12-28, and by the race test on 2026-12-30, at frame 5,600 without a memory
 card: car at `800C0B54`, 39 mph, first lap, race position 4, six cars with one
 human, camera at 169886, 35393, 683449, 6 voices placed.
 

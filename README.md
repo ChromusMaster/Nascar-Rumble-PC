@@ -301,7 +301,13 @@ problem.
 - [docs/NATIVE.md](docs/NATIVE.md) — native routines and how they are verified
 - [docs/AUDIO.md](docs/AUDIO.md) — output quality, 3D sound and ray-traced acoustics
 - [docs/FORMATS.md](docs/FORMATS.md) — disc images (CHD) and game file formats documented so far
-- How the game works inside, identifier by identifier: [docs/VEHICLES.md](docs/VEHICLES.md) (the 56 vehicles, their files and handling), [docs/TRACKS.md](docs/TRACKS.md) (tracks, kinds of race, track scripts), [docs/SPEECH.md](docs/SPEECH.md) (the narrator's events and clips), [docs/TROPHIES.md](docs/TROPHIES.md) (cups, trophies, what opens what), [docs/SAVES.md](docs/SAVES.md) (memory card and password), [docs/TEXTS.md](docs/TEXTS.md) (texts and screens)
+- How the game works inside, identifier by identifier: 
+  1) [docs/VEHICLES.md](docs/VEHICLES.md) (the 56 vehicles, their files and handling)
+  2) [docs/TRACKS.md](docs/TRACKS.md) (tracks, kinds of race, track scripts)
+  3) [docs/SPEECH.md](docs/SPEECH.md) (the narrator's events and clips)
+  4) [docs/TROPHIES.md](docs/TROPHIES.md) (cups, trophies, what opens what)
+  5) [docs/SAVES.md](docs/SAVES.md) (memory card and password)
+  6) [docs/TEXTS.md](docs/TEXTS.md) (texts and screens)
 - [docs/RAM_MAP.md](docs/RAM_MAP.md) — the game's data in RAM used for telemetry, tests and cheats
 - [docs/CODE.md](docs/CODE.md) — reference of public functions and types
 - [docs/STATUS.md](docs/STATUS.md) — what is implemented and validated, differences, pending work

@@ -218,12 +218,19 @@ static bool settings_save(const settings *s)
 
 /* ------------------------------------------------------------ helpers */
 
-static void set_status(launcher *L, u32 color, const char *fmt, ...)
+static void NR_PRINTF(3, 4) set_status(launcher *L, u32 color, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(L->status, sizeof(L->status), fmt, ap);
     va_end(ap);
+    L->status_color = color;
+}
+
+/* the same with a text of the launcher, see l10n_fill */
+static void set_status_text(launcher *L, u32 color, int id, const char *a, const char *b)
+{
+    l10n_fill(L->status, sizeof(L->status), id, a, b);
     L->status_color = color;
 }
 
@@ -458,9 +465,9 @@ static void update_disc_status(launcher *L)
         set_status(L, LUI_RED, "%s", T(S_STATUS_NODISC));
         return;
     }
-    if (!nr_disc_probe(path, &c)) { set_status(L, LUI_RED, T(S_STATUS_BAD), T(S_DISC_UNREADABLE)); return; }
-    if (c.status == NR_CAND_OK) set_status(L, LUI_GREEN, T(S_STATUS_READY), "SLUS-01068");
-    else set_status(L, LUI_RED, T(S_STATUS_BAD), c.status == NR_CAND_OTHER_GAME ? T(S_DISC_OTHER) : T(S_DISC_UNREADABLE));
+    if (!nr_disc_probe(path, &c)) { set_status_text(L, LUI_RED, S_STATUS_BAD, T(S_DISC_UNREADABLE), NULL); return; }
+    if (c.status == NR_CAND_OK) set_status_text(L, LUI_GREEN, S_STATUS_READY, "SLUS-01068", NULL);
+    else set_status_text(L, LUI_RED, S_STATUS_BAD, c.status == NR_CAND_OTHER_GAME ? T(S_DISC_OTHER) : T(S_DISC_UNREADABLE), NULL);
 }
 
 static void browse_open(launcher *L, const char *dir);
@@ -800,10 +807,10 @@ static void upscaler_rows(launcher *L)
     int n = 0, c = 0, i;
     nr_gfx_frame_gen fmax;
     nr_gpu_detect(L->si.gpu_vendor_id, L->si.gpu_name, &gc);
-    snprintf(detected, sizeof(detected), T(S_GPU_DETECTED), L->si.gpu_name[0] ? L->si.gpu_name : "?");
+    l10n_fill(detected, sizeof(detected), S_GPU_DETECTED, L->si.gpu_name[0] ? L->si.gpu_name : "?", NULL);
     if (g->upscaler != GFX_UPSCALER_OFF) {
         if (!nr_upscaler_backend_available(g->upscaler)) nr_strlcpy(active, T(S_UP_NOT_ACTIVE), sizeof(active));
-        else if (!nr_upscaler_library_present(g->upscaler, o->renderer)) snprintf(active, sizeof(active), T(S_UP_NO_LIBRARY), nr_upscaler_library(g->upscaler, o->renderer));
+        else if (!nr_upscaler_library_present(g->upscaler, o->renderer)) l10n_fill(active, sizeof(active), S_UP_NO_LIBRARY, nr_upscaler_library(g->upscaler, o->renderer), NULL);
     }
     list[n] = GFX_UPSCALER_OFF; items[n++] = T(S_OFF);
     for (i = GFX_UPSCALER_DLSS; i < GFX_UPSCALER_COUNT; i++) {
@@ -1270,7 +1277,7 @@ static void tab_controls(launcher *L)
         int y = row_y(2) + 6 + 22 + 7 * 32 + 6;
         if (L->capture_mode) {
             char t[256];
-            snprintf(t, sizeof(t), L->capture_mode == 1 ? T(S_PRESS_KEY) : T(S_PRESS_BUTTON), T(k_ps_label[L->capture_button]));
+            l10n_fill(t, sizeof(t), L->capture_mode == 1 ? S_PRESS_KEY : S_PRESS_BUTTON, T(k_ps_label[L->capture_button]), NULL);
             lui_text(u, COL1, y + 8, 15, LUI_ACCENT, t);
         } else {
             if (!L->pad) lui_text(u, COL1, y + 8, 14, LUI_DIM, T(S_NO_DEVICE_OPEN));
@@ -1747,13 +1754,14 @@ int main(int argc, char **argv)
             int code = 0;
             while (SDL_PollEvent(&ev)) { }
             if (nr_proc_done(L->engine, &code)) {
-                char logf[1100];
+                char logf[1100], num[16];
                 nr_proc_free(L->engine);
                 L->engine = NULL;
                 L->running = false;
                 if (code == 0) break;               /* normal exit: the launcher closes too */
                 nr_path_join(logf, sizeof(logf), nr_user_dir(), "nrengine.log");
-                set_status(L, LUI_RED, T(S_STATUS_ENGINE_ERR), code, logf);
+                snprintf(num, sizeof(num), "%d", code);
+                set_status_text(L, LUI_RED, S_STATUS_ENGINE_ERR, num, logf);
                 SDL_ShowWindow(L->win);
                 SDL_RaiseWindow(L->win);
             } else {

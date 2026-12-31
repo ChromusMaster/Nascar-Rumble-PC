@@ -1606,6 +1606,7 @@ static bool open_device(vk *d, u32 api, char *err, size_t n)
 static bool make_common(vk *d, char *err, size_t n)
 {
     VkDescriptorSetLayoutBinding b[NR_FX_INPUTS];
+    const VkDescriptorSetLayoutBinding rays = { 0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
     VkDescriptorSetLayoutCreateInfo li = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo pi = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkSamplerCreateInfo si = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
@@ -1646,11 +1647,7 @@ static bool make_common(vk *d, char *err, size_t n)
     ok = ok && d->f.CreateDescriptorPool(d->dev, &dp, NULL, &d->consts_pool) == VK_SUCCESS;
     if (d->can_trace && ok) {
         VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-        memset(b, 0, sizeof(b));
-        b[0].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-        b[0].descriptorCount = 1;
-        b[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-        li.bindingCount = 1;
+        li.bindingCount = 1; li.pBindings = &rays;
         ps[1].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR; ps[1].descriptorCount = 1;
         dp.maxSets = 1; dp.pPoolSizes = &ps[1];
         pi.setLayoutCount = 3;

@@ -1085,3 +1085,23 @@ const char *T(int id)
     }
     return k_en_US[id] ? k_en_US[id] : "";
 }
+
+void l10n_fill(char *out, size_t n, int id, const char *a, const char *b)
+{
+    const char *s = T(id), *with[2];
+    size_t at = 0;
+    int k = 0;
+    if (!n) return;
+    with[0] = a ? a : ""; with[1] = b ? b : "";
+    for (; *s && at + 1 < n; s++) {
+        if (*s == '%' && (s[1] == 's' || s[1] == 'd')) {
+            const char *w = k < 2 ? with[k++] : "";
+            while (*w && at + 1 < n) out[at++] = *w++;
+            s++;
+        } else {
+            if (*s == '%' && s[1] == '%') s++;
+            out[at++] = *s;
+        }
+    }
+    out[at] = 0;
+}

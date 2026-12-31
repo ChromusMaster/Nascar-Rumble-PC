@@ -1953,6 +1953,35 @@ static void test_external_catalog(void)
     remove("nrtest-catalog.ini");
 }
 
+/* texts with a place for something else: a file may have written them, so what
+ * looks like a format of printf in them or in what is put there means nothing */
+static void test_text_fill(void)
+{
+    static const struct { int id, places; } with[] = {
+        { S_STATUS_READY, 1 }, { S_STATUS_BAD, 1 }, { S_STATUS_ENGINE_ERR, 2 }, { S_GPU_DETECTED, 1 }, { S_UP_NO_LIBRARY, 1 }, { S_PRESS_KEY, 1 }, { S_PRESS_BUTTON, 1 }
+    };
+    char t[1024], cut[12];
+    size_t i;
+    int l;
+    for (l = 0; l < l10n_count(); l++) {
+        l10n_set(l);
+        for (i = 0; i < sizeof(with) / sizeof(with[0]); i++) {
+            const char *a, *b;
+            l10n_fill(t, sizeof(t), with[i].id, "<%n%s%d>", "[%x]");
+            a = strstr(t, "<%n%s%d>"); b = strstr(t, "[%x]");
+            CHECK(a != NULL && (b != NULL) == (with[i].places == 2) && (!b || b > a));
+            CHECK_EQ(strlen(t), strlen(T(with[i].id)) - 2 * (size_t)with[i].places + 8 + (with[i].places == 2 ? 4 : 0));
+        }
+    }
+    l10n_set(0);
+    l10n_fill(t, sizeof(t), S_STATUS_ENGINE_ERR, "7", NULL);
+    CHECK(strcmp(t, "The engine stopped with an error (code 7). Details: ") == 0);
+    l10n_fill(cut, sizeof(cut), S_STATUS_READY, "SLUS-01068 and more", NULL);
+    CHECK(strcmp(cut, "SLUS-01068 ") == 0);
+    l10n_fill(t, sizeof(t), S_LIMIT_75, NULL, NULL);
+    CHECK(strcmp(t, T(S_LIMIT_75)) == 0);
+}
+
 static void test_gfx_budget(void)
 {
     nr_gfx_settings g, tmp;
@@ -2364,6 +2393,7 @@ int main(int argc, char **argv)
     test_adpcm();
     test_disc();
     test_external_catalog();
+    test_text_fill();
     test_misc();
     test_parts();
     test_launcher_font();

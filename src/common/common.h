@@ -58,6 +58,7 @@ void nr_log_ring_line(int i, char *out, size_t n);
 void nr_unimplemented(const char *sys, const char *what);
 /* Logs the list of unimplemented features that were hit (with counts). */
 void nr_unimplemented_report(void);
+int nr_unimplemented_count(void);          /* how many different ones were used so far */
 
 /* Checksums ---------------------------------------------------------------- */
 u32 nr_crc32(u32 crc, const void *data, size_t len);

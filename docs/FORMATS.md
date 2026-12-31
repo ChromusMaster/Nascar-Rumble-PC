@@ -60,6 +60,10 @@ are no CD-DA audio tracks and no XA-ADPCM sectors **[E]** (re-checked on a dump:
 | `*.WVE` | 5 | EA videos (logos, intro) **[V]** |
 | `*.AV` | 7 | EA SWVR streaming audio (music/speech) **[E]** |
 
+The volume was made on 29 December 1999 at 20:47; its files are dated from 2
+July to 29 December 1999, most of them from 21 to 23 December, the executable
+last **[V]**.
+
 Folders: `CW/ABOUTEA`, `CW/FEND`, `CW/HELPSCRN`, `CW/OPENING` and `CW/LOC*`
 (7 locales).
 
@@ -85,7 +89,7 @@ Resource types, by what the loader (`80024710`) does with them (survey of
 |---|---|---|
 | `Cpag` | texture page ([below](#cpag--texture-page-v)) | [V] |
 | `Ctrk` | track ([below](#ctrk--track-e-centre-line-v)) | [E] |
-| `Cobj` | model: vehicles ([VEHICLES.md](VEHICLES.md#resources-on-the-disc-e)), trophies ([TROPHIES.md](TROPHIES.md#trophies-e)), things on the road | [E] |
+| `Cobj` | model: vehicles ([VEHICLES.md](VEHICLES.md#resources-on-the-disc-e)), trophies ([TROPHIES.md](TROPHIES.md#trophies-v)), things on the road | [E] |
 | `Ceng` | engine sound of a vehicle (byte 3 is the bank, [VEHICLES.md](VEHICLES.md#handling-e)) | [E] |
 | `Ctos` | table of the streams of the `.AV`: offset, size, speech event ([SPEECH.md](SPEECH.md#clips-and-events)); in `GLBLDATA.PSX` and `FE.TRK` the offsets of the 171 vehicle groups | [V] |
 | `RPNS` | shared scripts of the track ([TRACKS.md](TRACKS.md#scripts-of-a-track-e)) | [V] |

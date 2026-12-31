@@ -94,7 +94,7 @@ replaced without touching the core.
 | `src/ui` | in-game overlay: pause/quit dialog, FPS counter, messages (public-domain 8×8 font) |
 | `src/launcher` | launcher: immediate-mode UI (`lui.c`), TrueType text with the embedded NREngine Sans font and system fonts as fallback (`ltext.c`, `lfont.c`, `stb_truetype.h`), translations (`l10n.c`, `l10n_tables.inc`), tabs and engine start (`launcher.c`) |
 | `src/tools/nrtool.c` | disc inspection tool and `export-text` |
-| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_regressions.c` (fixed defects, CD audio, crash report), `test_scene.c`, `test_geometry.c` (scene effects), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
+| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_play.c` with `play.c` (the modes of the game played to the end: menus, races, results, unlocks), `test_regressions.c` (fixed defects, CD audio, crash report), `test_scene.c`, `test_geometry.c` (scene effects), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
 | `packaging/` | `.desktop` entry, icon, udev rule, Debian `postinst` |
 
 ## Start-up

@@ -164,7 +164,7 @@ button.
 cd build
 ctest --output-on-failure                     # every test program, no game data needed
 ./nrtests                                     # the main unit tests alone
-NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also the game tests with your disc (8 to 10 min)
+NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also the game tests with your disc (about 13 min)
 ```
 
 ### 3.6 Install system-wide without a package

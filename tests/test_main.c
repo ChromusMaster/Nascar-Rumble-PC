@@ -24,6 +24,8 @@
 #include "../src/common/paths.h"
 #include "../src/common/thread.h"
 #include "step_check.h"
+#include "check.h"
+#include "test_play.h"
 #include "../src/launcher/ltext.h"
 #include "../src/launcher/l10n.h"
 
@@ -44,10 +46,7 @@
 #define NR_GOLDEN_FILE "golden_slus01068.txt"
 #endif
 
-static int g_pass, g_fail, g_skip;
-#define CHECK(cond) do { if (cond) g_pass++; else { g_fail++; fprintf(stderr, "  FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
-#define CHECK_EQ(a, b) do { unsigned long long _a = (unsigned long long)(a), _b = (unsigned long long)(b); \
-    if (_a == _b) g_pass++; else { g_fail++; fprintf(stderr, "  FAILED %s:%d: %s == %s (%llX != %llX)\n", __FILE__, __LINE__, #a, #b, _a, _b); } } while (0)
+int g_pass, g_fail, g_skip;
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -1566,6 +1565,17 @@ static u32 run_to(const char *path, const char *script, int frames, bool verify,
     return crc;
 }
 
+bool test_play_start(nr_app *a, const char *card, bool pad2)
+{
+    bool ok;
+    g_test_memcard = card;
+    g_test_pad2 = pad2;
+    ok = start_game(a, getenv("NR_DISC"), NULL, false);
+    g_test_memcard = NULL;
+    g_test_pad2 = false;
+    return ok;
+}
+
 static u32 golden_get(const char *key)
 {
     u8 *txt;
@@ -1579,17 +1589,18 @@ static u32 golden_get(const char *key)
     return v;
 }
 
-/* The checks with the game's data are nine runs of the game that do not
+/* The checks with the game's data are fourteen runs of the game that do not
  * depend on each other. Each one is a program of its own ("--data-part"), as
  * many at once as the processors this program may use (nr_cpu_limit); the
  * one that started them adds up what they report. "--serial" runs them one
  * after another in this program, for a debugger. */
-enum { PART_ENHANCED, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_FINE, PART_EXTRAS, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
+enum { PART_ENHANCED, PART_CUPS, PART_CLASSES, PART_MODES, PART_MODES2, PART_DRIVE, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_FINE, PART_EXTRAS, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
 /* The longest ones first. "enhanced" draws in software and is most of the
  * work: it may use every processor (0 threads), and the others, one processor
  * each, run beside it. */
 static const struct { const char *name; int threads; } k_part[PART_COUNT] = {
-    { "enhanced", 0 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "fine", 1 }, { "extras", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
+    { "enhanced", 0 }, { "cups", 1 }, { "classes", 1 }, { "modes", 1 }, { "modes2p", 1 }, { "drive", 1 },
+    { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "fine", 1 }, { "extras", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
 };
 static bool g_serial;
 
@@ -1755,7 +1766,7 @@ static u32 data_extras(const char *path)
     CHECK_EQ(psx_ram_r16(a.p, NR_GS_ROSTER + 33 * 12 + 4), 3);
     CHECK_EQ(psx_ram_r8(a.p, NR_GS_ROSTER + 34 * 12 + 6), 38);
     for (k = 0; k < 15; k++) name[k] = (char)psx_ram_r8(a.p, psx_ram_r32(a.p, NR_GS_ROSTER + 33 * 12) + k);
-    CHECK(strcmp(name, "Lost Truck") == 0);
+    CHECK(strcmp(name, "Jay Sauter") == 0);
     /* the race runs with it: roster id 33, blocks 105 to 107 of the disc */
     CHECK(nr_gamestate_read(a.p, 0, &gs) && gs.in_race);
     me = nr_gamestate_racer(a.p, gs.car);
@@ -1957,6 +1968,11 @@ static u32 run_part(int k, const char *path)
     case PART_EXTRAS: return data_extras(path);
     case PART_CARD: return data_card(path);
     case PART_VERIFY: return data_verify(path);
+    case PART_CUPS: return test_play_cups();
+    case PART_CLASSES: return test_play_classes();
+    case PART_MODES: return test_play_modes();
+    case PART_MODES2: return test_play_modes2();
+    case PART_DRIVE: return test_play_drive();
     default: return data_boot(path);
     }
 }
@@ -2043,40 +2059,44 @@ static void run_parts(u32 crc[PART_COUNT])
 static void test_data(bool update_golden)
 {
     const char *path = getenv("NR_DISC");
-    u32 crc[PART_COUNT] = { 0 }, boot1, race, race2p[2];
+    static const struct { int part; const char *name; } k_golden[] = {
+        { PART_BOOT, "boot400" }, { PART_RACE, "race5600" }, { PART_2P_EARLY, "race2p_early5600" }, { PART_2P_LATE, "race2p_late5600" },
+        { PART_DRIVE, "drive" }, { PART_MODES, "modes" }, { PART_MODES2, "modes2p" }, { PART_CUPS, "cups" }, { PART_CLASSES, "classes" }
+    };
+    const int k_ngolden = (int)(sizeof(k_golden) / sizeof(k_golden[0]));
+    u32 crc[PART_COUNT] = { 0 };
+    bool changed = false;
     int k;
     fprintf(stderr, "[game data]\n");
     if (!path || !*path) { fprintf(stderr, "  SKIPPED (set NR_DISC to the path of your disc image to run)\n"); g_skip++; return; }
     if (g_serial) for (k = 0; k < PART_COUNT; k++) crc[k] = run_part(k, path);
     else run_parts(crc);
-    boot1 = crc[PART_BOOT];
-    race = crc[PART_RACE];
-    race2p[0] = crc[PART_2P_EARLY];
-    race2p[1] = crc[PART_2P_LATE];
-    CHECK_EQ(crc[PART_ENHANCED], race);
+    CHECK_EQ(crc[PART_ENHANCED], crc[PART_RACE]);
 
-    fprintf(stderr, "  VRAM CRC: boot400=%08X race5600=%08X race2p_early5600=%08X race2p_late5600=%08X\n",
-            boot1, race, race2p[0], race2p[1]);
+    fprintf(stderr, "  CRC:");
+    for (k = 0; k < k_ngolden; k++) fprintf(stderr, " %s=%08X", k_golden[k].name, crc[k_golden[k].part]);
+    fprintf(stderr, "\n");
     if (update_golden) {
-        char txt[320];
-        snprintf(txt, sizeof(txt), "# VRAM CRC32 (regression) - SLUS-01068 SHA-1 %s\nboot400 %08X\nrace5600 %08X\n"
-                 "race2p_early5600 %08X\nrace2p_late5600 %08X\n", NR_EXPECTED_EXE_SHA1, boot1, race, race2p[0], race2p[1]);
+        char txt[640];
+        size_t at = 0;
+        snprintf(txt, sizeof(txt), "# CRC32 (regression) - SLUS-01068 SHA-1 %s\n# VRAM after so many fields; results, points, progress and records of the races played to the end\n", NR_EXPECTED_EXE_SHA1);
+        for (k = 0; k < k_ngolden; k++) { at = strlen(txt); snprintf(txt + at, sizeof(txt) - at, "%s %08X\n", k_golden[k].name, crc[k_golden[k].part]); }
         CHECK(nr_write_file(NR_GOLDEN_FILE, txt, strlen(txt)));
         fprintf(stderr, "  reference values updated in %s\n", NR_GOLDEN_FILE);
-    } else {
-        u32 g1 = golden_get("boot400 "), g2 = golden_get("race5600 ");
-        u32 g3 = golden_get("race2p_early5600 "), g4 = golden_get("race2p_late5600 ");
-        if (!g1 || !g2 || !g3 || !g4) { fprintf(stderr, "  warning: %s incomplete; run 'nrtests --update-golden'\n", NR_GOLDEN_FILE); g_skip++; }
-        else {
-            CHECK_EQ(boot1, g1);
-            CHECK_EQ(race, g2);
-            CHECK_EQ(race2p[0], g3);
-            CHECK_EQ(race2p[1], g4);
-            if (boot1 != g1 || race != g2 || race2p[0] != g3 || race2p[1] != g4)
-                fprintf(stderr, "  The output changed compared with the reference. If the change is intended and validated,\n"
-                                "  update it with: nrtests --update-golden\n");
-        }
+        return;
     }
+    for (k = 0; k < k_ngolden; k++) {
+        char key[40];
+        u32 want;
+        snprintf(key, sizeof(key), "\n%s ", k_golden[k].name);
+        want = golden_get(key);
+        if (!want) { fprintf(stderr, "  warning: %s has no %s; run 'nrtests --update-golden'\n", NR_GOLDEN_FILE, k_golden[k].name); g_skip++; continue; }
+        CHECK_EQ(crc[k_golden[k].part], want);
+        changed |= crc[k_golden[k].part] != want;
+    }
+    if (changed)
+        fprintf(stderr, "  The output changed compared with the reference. If the change is intended and validated,\n"
+                        "  update it with: nrtests --update-golden\n");
 }
 
 /* engine.cpu_limit, engine.gpu_limit */

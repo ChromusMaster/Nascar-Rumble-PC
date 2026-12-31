@@ -23,7 +23,11 @@ read in the executable, **[H]** not confirmed. No save is in the repository.
 The game uses the card in slot 1. It looks for the file when it starts and
 loads it by itself (routine at `80090D98`); later it saves and loads from the
 Load and Save screen, and offers to save when something was unlocked or a
-record fell.
+record fell. That question comes just before the main menu (or the Showcase)
+and has **No** chosen; so has the one whether to write over the save. Whoever
+only presses the button to go on keeps the old save **[V]**. `800B7118` is 1 when
+there is something to save, then the screen that comes after the question;
+`800B8D1A` is the answer (0 No, 1 Yes).
 
 ## The file **[V]**
 
@@ -121,7 +125,8 @@ The Load and Save screen turns the code at `800B8D25` into a menu text
 
 | Code | Text id | Meaning |
 |---|---|---|
-| 0, 3, 4 | 2421 | nothing to do |
+| 0, 4 | 2421 | nothing to do |
+| 3 | 2421 | behind it the game asks whether to write over the save that is there (2401) **[V]** |
 | 1 | 2409 | loading |
 | 2 | 2410 | saving |
 | −1 | 2407 | looking at the card |

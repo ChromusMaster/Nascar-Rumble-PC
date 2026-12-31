@@ -17,6 +17,57 @@ Reference used for all validation: NASCAR Rumble (USA), SLUS-01068, CUE/BIN
 image of 111 075 sectors, executable SHA-1
 `2726ac3e6f3d756f78982f7c66e507fc3aaf7aff`.
 
+## Game modes
+
+Every mode of the game, and how far each one was taken on this engine
+(2026-12-31, branch `claude-features-v7`). The words mean exactly this:
+
+- **driven**: whole races with throttle, brake and steering alone, by a small
+  program that steers along the middle of the road (`tests/play.c`); nothing in
+  the game's memory is touched.
+- **to the end**: started from the menus; once the race runs, the racers are put
+  at the last metres of their last lap, one after the other, and the clock is
+  moved. From the finishing line on everything is the game's: places, times,
+  results, points, records, what is unlocked, the way back to the menu.
+- **every run**: `nrtests` does it again each time it runs with the disc
+  ([TESTS.md](TESTS.md#with-the-users-data-nr_disc)).
+
+All of it ran without a window on Windows 10. A person driving whole races in a
+window, on the GPU renderers, is another test, and it is still open.
+
+| Mode | Classes and cups played to the end | Driven | Every run |
+|---|---|---|---|
+| Single Race, standard | the 21 tracks, in Rookie, Pro or Elite; Kid Play | Copper Canyon, 4 laps, won | Copper Canyon driven; Golden Rule in Kid Play, Ship Shape in Rookie |
+| Single Race with a Cyber Driver | Rookie | — | Rookie |
+| Championship, **Rookie** | the 6 cups, in order from an empty profile: 1, 2, 3, 4, 5 and 6 cups open just what [TROPHIES.md](TROPHIES.md#what-opens-what) says, the last one Pro | the first two races of Gold Rush (10 points, then 1 for the last place: 11 in the table) | the 6 cups from an empty profile |
+| Championship, **Pro** | the 6 cups; the last one opens Elite | — | the sixth cup |
+| Championship, **Elite** | the 6 cups; the last one opens the video of the Grand Champion | — | the sixth cup |
+| **Legend** championships | the 6 cups in Rookie, Pro and Elite; the Wild Card in Elite | — | Mardi Gras in Elite |
+| Wild Card Cup | Rookie, Pro, Elite | — | Elite |
+| EA Cup (6 races) | Rookie, Pro, Elite; opens the EA Sports Car | — | Elite; in Rookie, that six cups open it |
+| Championship with a Cyber Driver | one cup in each class | — | Rookie, gold as a team |
+| Not winning | second place in each class: silver, nothing opens | — | Rookie |
+| Fast Track (a short total time opens Pro) | one player, two players | — | two players |
+| Time Trial | Rookie | 4 laps | Rookie |
+| Showdown | Rookie | 1 lap | Rookie |
+| Two players: Single Race standard, as a team, each with a Cyber Driver | Rookie | — | the three |
+| Two players: championship standard, as a team, each with a Cyber Driver | Rookie | — | the first two |
+| Two players: Time Trial, Showdown | Rookie | — | both |
+| Showcase | the four videos, whole, the Grand Champion's included | | 7 s of each |
+| Hall of Champs | opens and closes, with the cups won | | yes |
+| Memory card | saved when the game asks, also over an older save; loaded by itself when the console is switched on again | | yes: progress, records and both sums |
+| Password | the one of six Rookie cups typed into a new profile: the same progress | | yes |
+
+That is 50 championships (159 races) and 22 single races, besides those of
+`nrtests`, without one that stopped. The driving program is a poor driver: in
+narrow bends (Night Flight, Circus Minimus) it gets stuck against a wall, so most
+tracks have no driven race. Not offered, as in the original: championships in
+Kid Play, a cup, class or Legend that is not open yet.
+
+**Still open**: whole races driven by a person in a window (all modes, two
+players above all); Race Options other than the defaults; a comparison with a
+real console.
+
 ## Native race checkpoint
 
 ### The cars without the interpreter (2026-12-28, `claude-features-v4`)
@@ -151,6 +202,15 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Determinism | two identical runs produce the same VRAM (automated test) |
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
+
+### Validated on the branch `claude-features-v7` (2026-12-31)
+
+| Item | How it was validated |
+|---|---|
+| Every game mode to its end | [Game modes](#game-modes) |
+| Results, points, records, unlocks, memory card, password | five new runs of `nrtests` with the disc ([TESTS.md](TESTS.md#with-the-users-data-nr_disc)): 6,784 ok, and 8,894 with `NR_TEST_GEOMETRY=1`, zero failures. The reference values of the nine runs that have one are the same with the native routines and without them; the four older ones did not change |
+| Tests without the disc | CTest 12/12 (GCC Release, warnings as errors); the new files compile with MSVC (`/W3 /WX`) |
+| Not run | Linux and the `.deb` ([TESTS.md](TESTS.md#linux)), Windows 11: this computer has Windows 10 |
 
 ### Validated on the branch `claude-features-v6` (2026-12-31)
 
@@ -620,8 +680,9 @@ exit). None of these was triggered by the game in the tests.
 0d. Anisotropic filtering: done on 2026-12-27
    ([GRAPHICS.md](GRAPHICS.md#anisotropic-filtering)). (AMD FSR 1.0 and CAS, formerly 0c and part of 0d, work since 2026-12-22:
    see "Validated on the branch `claude-features`".)
-1. Walk systematically through every game mode (full race, championship,
-   2 players, every track) with input scripts and regression references.
+1. Walk systematically through every game mode: done on 2026-12-31
+   ([Game modes](#game-modes)), with regression references in `nrtests`. Open:
+   whole races by a person in a window.
 2. Compare with a real console: screenshots, audio and frame timing recorded
    on hardware for the same inputs.
 3. The cars: since 2026-12-28 they run through the instruction-level models
@@ -669,7 +730,7 @@ exit). None of these was triggered by the game in the tests.
    objects (`Cobj`) in the ray scene (the materials of the track faces were
    added on 2026-12-23), shipping `phonon.dll` in packages (its licence
    and notices would have to go with it).
-11. **The lost truck as a vehicle of its own** (asked for by the user on
+11. **The lost truck (Jay Sauter, number 3) as a vehicle of its own** (asked for by the user on
    2026-12-31, next branch). Today it takes the place of one of the six
    trucks. To have all 57: the roster moved to free memory with everything
    that reads it, the selection screen (where the list turns round, a table of
@@ -678,7 +739,8 @@ exit). None of these was triggered by the game in the tests.
    its byte, but the original does not know it: a vehicle it knows has to be
    written in its place). Passwords need nothing: the trucks are always open.
    What is known of each is in [VEHICLES.md](VEHICLES.md) and
-   [SAVES.md](SAVES.md).
+   [SAVES.md](SAVES.md); why the original may have hidden it,
+   [there](VEHICLES.md#why-it-may-be-hidden-h).
 
 ### After the first beta: improvements over the original
 

@@ -10,6 +10,30 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (0.0.5-alpha; branch `claude-features-v7`, merged into `main` on 2026-12-31)
+
+- The lost truck (`game.lost_truck`) has the name of its driver, **Jay
+  Sauter**, instead of the placeholder "Lost Truck". The game gives no name for
+  it: the driver was identified by the number, the sponsor on the paint and the
+  season ([VEHICLES.md](docs/VEHICLES.md#model-35-the-lost-truck-number-3-e)).
+  Why it may have been hidden is [written there too](docs/VEHICLES.md#why-it-may-be-hidden-h):
+  what is known, and hypotheses marked as such.
+- Every mode of the game was played to its end by a program with the
+  controller: the 21 tracks, the six cups of Rookie, Pro and Elite from an empty
+  profile, Legends, Wild Card and EA Cup, teams, two players, Time Trial,
+  Showdown, Showcase. [STATUS.md](docs/STATUS.md#game-modes) and the README have
+  the table, with what stays open. No fault of the engine showed up.
+- `nrtests` with the disc has five runs more, that end races: a race of four
+  laps driven whole, the championships of Rookie with the memory card and the
+  console switched on again, the ends of Pro and Elite, the other modes, and
+  two players. Results, points, trophies, records and everything that opens are
+  checked, and compared with reference values, also with the native routines on
+  ([TESTS.md](docs/TESTS.md#with-the-users-data-nr_disc)). The suite takes about
+  13 minutes now (9 before).
+- Documents: what opens what is confirmed on the running game; the Fast Track
+  also counts with two players; the questions before saving have No chosen
+  ([TROPHIES.md](docs/TROPHIES.md), [SAVES.md](docs/SAVES.md)).
+
 ## Unreleased (0.0.5-alpha; branch `claude-features-v6`, merged into `main` on 2026-12-31)
 
 - Three findings of GitHub's code scanning (CodeQL):

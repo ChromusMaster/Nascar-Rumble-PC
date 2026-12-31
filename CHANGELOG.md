@@ -10,7 +10,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v7`)
+## Unreleased (0.0.5-alpha; branch `claude-features-v7`, merged into `main` on 2026-12-31)
 
 - The lost truck (`game.lost_truck`) has the name of its driver, **Jay
   Sauter**, instead of the placeholder "Lost Truck". The game gives no name for

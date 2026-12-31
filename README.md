@@ -128,7 +128,7 @@ pass, and the game suite with the reference disc (8,894 checks with
 `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`)
 and those of the results, points, unlocks and records of 59 races ended, with the
 native routines and without them. The CI (MSVC, and GCC on Linux with the
-sanitizers) ran last on `claude-features-v6`. The GPU renderers
+sanitizers) is green on the same branch. The GPU renderers
 were compared with each other on 2026-12-30 in 20 scenes, Vulkan and ray tracing by the card
 included, and in 8 with DLSS, FSR 2 and FSR 3, without a failure (numbers in
 [GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-30)). All of it ran within a

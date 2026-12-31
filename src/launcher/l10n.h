@@ -107,5 +107,9 @@ bool l10n_load_catalog(int lang, const char *path);
 void l10n_set(int i);
 int l10n_current(void);
 const char *T(int id);
+/* text id with its %s and %d replaced, in order, by a and b ("%%" is a %).
+ * A text may come from a file of the user (mods/Language), so it is never
+ * given to printf as a format. */
+void l10n_fill(char *out, size_t n, int id, const char *a, const char *b);
 
 #endif

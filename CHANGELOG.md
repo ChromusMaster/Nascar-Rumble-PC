@@ -10,6 +10,17 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
+## Unreleased (claude-features-v6)
+
+- Three findings of GitHub's code scanning (CodeQL):
+  - the launcher gave texts that may come from a translation file
+    (`mods/Language/<code>/launcher.ini`) to `snprintf` as its format. The file
+    was checked when read, so that only `%s` and `%d` in the places of the
+    original got through; now such a text is never a format, there and in five
+    more places that were not reported (`l10n_fill`);
+  - Vulkan: the description of the rays' data is a constant of its own instead
+    of a list cleared and filled again.
+
 ## Unreleased (0.0.5-alpha; branch `claude-features-v5`, merged into `main` on 2026-12-30)
 
 - Fixed, from the user's six recordings of replays (2026-12-29), all of them

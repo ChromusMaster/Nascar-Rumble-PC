@@ -34,14 +34,15 @@ S_BTN_QUIT = Exit launcher
 
 Grammar: UTF-8, optional BOM, LF or CRLF, one `S_ID = value` per line. Leading and trailing whitespace is removed. `[strings]` is optional. Blank lines and lines starting with `#` or `;` are ignored. Values are literal: do not quote them, and do not use JSON or backslash escape sequences. The first `=` separates key and value. IDs are the `S_*` enum names in `src/launcher/l10n.h`, excluding `S_COUNT`.
 
-The file limit is 256 KiB; a value may contain at most 4,096 bytes. Unknown IDs, duplicate valid IDs, malformed UTF-8, disallowed controls and incompatible format arguments are rejected per entry. The first valid value for an ID wins. Runtime allocation failures are logged; missing entries continue using internal strings. Format arguments must preserve the exact sequence of `%s`, `%d` and `%%` in the English source. Positional arguments, additional conversions, width modifiers and `%n` are not accepted.
+The file limit is 256 KiB; a value may contain at most 4,096 bytes. Unknown IDs, duplicate valid IDs, malformed UTF-8, disallowed controls and incompatible format arguments are rejected per entry. The first valid value for an ID wins. Runtime allocation failures are logged; missing entries continue using internal strings. Format arguments must preserve the exact sequence of `%s`, `%d` and `%%` in the English source. Positional arguments, additional conversions, width modifiers and `%n` are not accepted. Whatever the catalog holds, a text is never used as a format: the launcher puts the arguments in by itself. Known limit: a text whose English source has a plain per cent sign (`S_LIMIT_75` and other explanations with percentages) cannot be translated by a catalog, because the check takes the sign for an argument.
 
 Strings added to the launcher after a translation was made (for example
 the Audio tab, `S_TAB_AUDIO` and `S_AUD_*`, and `S_H_MODS`, added on
 2026-12-22, the Scene tab, `S_TAB_SCENE` and `S_SC_*`, added on 2026-12-27,
 and its DXR row, `S_SC_RT_DXR`, on 2026-12-28, the limits and the explanations
 of every choice, `S_CPU_LIMIT`, `S_GPU_LIMIT`, `S_LIMIT_*` and `S_C_*`, the same
-day, all with English and Brazilian Portuguese text) show in English in the other languages until a
+day, and the lost truck and lines, `S_LOST_*`, `S_H_LOST_*` and `S_C_LOST_*`,
+on 2026-12-31, all with English and Brazilian Portuguese text) show in English in the other languages until a
 catalog or the built-in table translates them.
 
 The `S_C_*` texts explain the choices of a list, one after another, separated by `|`: keep their number and their order (`S_C_VSYNC = what Yes does|what No does`).

@@ -10,7 +10,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (claude-features-v6)
+## Unreleased (0.0.5-alpha; branch `claude-features-v6`, merged into `main` on 2026-12-31)
 
 - Three findings of GitHub's code scanning (CodeQL):
   - the launcher gave texts that may come from a translation file

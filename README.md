@@ -95,6 +95,7 @@ refused native calls and frames identical to the standard engine. See the
 | Boot without a BIOS (HLE kernel), legal screen, logos, intro video with audio in sync | ✅ |
 | Menus, car and track selection, loading screens | ✅ |
 | 3D race with AI cars, HUD, music and sound effects | ✅ |
+| How the game works inside, documented identifier by identifier: vehicles, tracks and their scripts, narrator, cups, saves, texts ([Documentation](#documentation)) | ✅ |
 | Memory card saving and loading | ✅ |
 | Steady physics step (handling independent of frame drops) | ✅ |
 | Collisions, ground and springs worked out twice as often, off by default ([CONFIG.md](docs/CONFIG.md#5-physics-step-handling-and-collisions)) | ✅ measured; whole races by hand pending |
@@ -121,14 +122,14 @@ refused native calls and frames identical to the standard engine. See the
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
 | PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12 | ✅ |
 
-Last verification (2026-12-30, branch `claude-features-v5`, Windows, GCC
+Last verification (2026-12-31, branch `claude-features-v6`, Windows, GCC
 16.2 + SDL3, warnings as errors; MSVC, and GCC on Linux with the sanitizers, in
 the CI): every program builds with GCC, all 12 test programs pass, and the game
-suite with the reference disc (6,562 checks with `NR_TEST_GEOMETRY=1`)
+suite with the reference disc (6,864 checks with `NR_TEST_GEOMETRY=1`)
 reproduces the golden
 VRAM checksums (`boot400=9B2E1255`, `race5600=6FA475B2`,
 `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). The GPU renderers
-were compared with each other in 20 scenes, Vulkan and ray tracing by the card
+were compared with each other on 2026-12-30 in 20 scenes, Vulkan and ray tracing by the card
 included, and in 8 with DLSS, FSR 2 and FSR 3, without a failure (numbers in
 [GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-30)). All of it ran within a
 quarter of the processor and of the graphics card
@@ -201,8 +202,8 @@ docs/                   # documentation (English)
 - Windows 7 SP1 or newer (x86-64), or Linux (x86-64).
 - A C99 compiler (MinGW-w64 GCC, Clang or MSVC), CMake 3.16+, and the SDL3
   (or SDL2 ≥ 2.0.18) development package for the launcher and the window.
-- Your own disc image of **NASCAR Rumble (USA)** (`.cue` + `.bin`, `.bin` or
-  `.iso`). Nothing else: no BIOS.
+- Your own disc image of **NASCAR Rumble (USA)** (`.cue` + `.bin`, `.bin`,
+  `.iso` or `.chd`). Nothing else: no BIOS.
 
 ## Building and running
 
@@ -242,7 +243,7 @@ screen, F12 = screenshot (local, personal use). Controllers:
 `sudo apt install ./dist/nrengine_*.deb` and run `nrlauncher`.
 
 **Game tests:** `NR_DISC=<your .cue> build/nrtests` adds the regression tests
-with your disc (about 8 minutes, within a quarter of the processor). Everything else, including the CMake
+with your disc (about 9 minutes, within a quarter of the processor). Everything else, including the CMake
 options, is in [docs/BUILD.md](docs/BUILD.md) and [docs/TESTS.md](docs/TESTS.md).
 
 ## How it works

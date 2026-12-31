@@ -154,6 +154,8 @@ packaging.
 | `session` | launcher session token: 32 hex digits, unique, accepted only when the command line and the environment match |
 | `color` | sRGB round trip; every tone curve keeps black and white, is monotonic and neutral on greys, keeps the hue of saturated yellow and does not crush dark purple; colour grade keeps grey luminance, does not clip saturated yellow and cyan, and is the identity at strength 0 |
 | `physics parts` | `engine.physics_parts`: values read, not enabled without the game's code, every step from 1 to 25 ticks handed out whole in parts no longer than asked |
+| `launcher font` | the embedded font covers every text of the launcher in the languages with Latin letters; the explanations of a list have one part per choice in every language, none of them empty |
+| `use limit` | `engine.cpu_limit` and `engine.gpu_limit`: 25, 50 and 75 accepted, anything else is no limit; read from the configuration file |
 | `lost truck and lines` | `game.lost_truck` and `game.lost_lines`: values read, nothing enabled or written without the game's code; when a hit is "again by the same car" (contact that goes on, parted and back, too soon, forgotten, another car, too light, another race), never the line said last, silence while paused, speaking or in a hard crash |
 | `pgxp` | precision cache hit/miss, one entry for the same vertex, several depths kept on one pixel and chosen per polygon, a corner shared with the polygon before, no mixture of two frames, 20 000 vertices without replacement, expiry after `NR_PGXP_MAX_AGE` flips |
 | `pgxp cpu` | vertices the CPU derives: a corner next to a projected point, through words and through halves; no vertex out of a loop counter, out of two plain integers, or out of a copy older than `NR_PGXP_MAX_AGE` flips; halves that do not get out of step with one left alone; the corner of a puff on the pixels of other vertices has the distance of the puff |
@@ -192,9 +194,10 @@ to the instruction-level models, and match
 raises either count fails. When a validated conversion lowers them, lower the
 ceilings in the same change.
 
-Typical time: under a second without data; about 8 minutes with data (four
-5 600-frame races: one single-player, two two-player, one with enhanced
-rendering) within a quarter of the computer. Last result, on the branch
+Typical time: under a second without data; about 9 minutes with data (six
+5 600-frame races: two single-player, two two-player, one with the lost truck
+and lines, one with enhanced rendering, by far the longest) within a quarter of
+the computer. Last result, on the branch
 `claude-features-v6` (2026-12-31): 4,645 ok without the disc and 6,864 ok with
 `NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest 12/12
 (GCC Release). The two-player races ran once more after that, with six checks

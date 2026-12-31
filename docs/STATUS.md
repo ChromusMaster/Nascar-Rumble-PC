@@ -416,6 +416,7 @@ Each item may produce behaviour different from the real hardware.
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |
 | D14 | Enhanced renderers | widescreen changes what the game computes (the GTE projection while 3D is shown and, to match it, the game's horizontal view tests, which keep up to about 20 pixels past the edges; see [GRAPHICS.md](GRAPHICS.md#widescreen)); PGXP: polygons with unknown vertices drawn affine (0.13 % of the textured 3D area in the race); 60 fps mode changes the pace | only with enhancements on |
 | D15 | Physics step | the steady step (default) changes the game's timing on purpose: heavy scenes run slightly slower instead of taking longer steps | `original` restores the console behaviour |
+| D16 | Lost truck and lines | `game.lost_truck` puts a vehicle in the roster that the original never shows, in the place of a truck; `game.lost_lines` lets the narrator say six lines the original never says | none while they are off (default); the race itself is worked out the same with the lines on |
 
 ### Original behaviour reproduced on purpose
 
@@ -668,6 +669,16 @@ exit). None of these was triggered by the game in the tests.
    objects (`Cobj`) in the ray scene (the materials of the track faces were
    added on 2026-12-23), shipping `phonon.dll` in packages (its licence
    and notices would have to go with it).
+11. **The lost truck as a vehicle of its own** (asked for by the user on
+   2026-12-31, next branch). Today it takes the place of one of the six
+   trucks. To have all 57: the roster moved to free memory with everything
+   that reads it, the selection screen (where the list turns round, a table of
+   56 × 18 bytes with no room after it), the handling (a number above 55 would
+   drive like a cup car), the draw of the opponents, and the saves (56 fits in
+   its byte, but the original does not know it: a vehicle it knows has to be
+   written in its place). Passwords need nothing: the trucks are always open.
+   What is known of each is in [VEHICLES.md](VEHICLES.md) and
+   [SAVES.md](SAVES.md).
 
 ### After the first beta: improvements over the original
 

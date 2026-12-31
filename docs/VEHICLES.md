@@ -134,9 +134,10 @@ classes, the only model where that happens.
 
 NR Engine can bring it back: `game.lost_truck` (launcher: Advanced, "Lost
 truck") puts it in the place of one of the six trucks, in the menus and in
-races **[V]**. It cannot be a 57th vehicle: nothing is free after the table,
-and the menus, the saves and the passwords count to 56. The game has no name
-for it; the engine calls it "Lost Truck".
+races **[V]**. The original has no place for a 57th vehicle: nothing is free
+after the table, and its menus and saves count to 56. Making it one of its own
+in the engine is planned ([STATUS.md](STATUS.md#5-pending-next-steps), item 11).
+The game has no name for it; the engine calls it "Lost Truck".
 
 ## Resources on the disc **[E]**
 

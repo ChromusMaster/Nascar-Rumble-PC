@@ -78,10 +78,35 @@ followed by the block's total size (`u32`).
 | `FILL` | padding up to the next `0x6000`-byte boundary; if fewer than 8 bytes remain, only the 4-byte tag is present |
 | `SWVR`, `VAGB`, `VAGM`, `SYNC` | embedded audio (see `.AV`) |
 
-Resource types seen: `RPNS`, `Cshd`, `Cvkh`, `Cvkb`, `Cpag`, `Ctrk`, `Ctos`,
-`Cnet`, `Cdcs`, `Cobj`, `Cact`, `Cctr`, `TkFE`, `Cfnt`, `Bmdc`, `Crle`,
-`Lmdc`, `Tmdc`, `Gmdc`, `McIc`, `TxtR`, `Csfx`. `Cpag` and `Ctrk` are
-described below; the meaning of the others is not documented yet.
+Resource types, by what the loader (`80024710`) does with them (survey of
+2026-12-31 with Ghidra):
+
+| Type | Content | |
+|---|---|---|
+| `Cpag` | texture page ([below](#cpag--texture-page-v)) | [V] |
+| `Ctrk` | track ([below](#ctrk--track-e-centre-line-v)) | [E] |
+| `Cobj` | model: vehicles ([VEHICLES.md](VEHICLES.md#resources-on-the-disc-e)), trophies ([TROPHIES.md](TROPHIES.md#trophies-e)), things on the road | [E] |
+| `Ceng` | engine sound of a vehicle (byte 3 is the bank, [VEHICLES.md](VEHICLES.md#handling-e)) | [E] |
+| `Ctos` | table of the streams of the `.AV`: offset, size, speech event ([SPEECH.md](SPEECH.md#clips-and-events)); in `GLBLDATA.PSX` and `FE.TRK` the offsets of the 171 vehicle groups | [V] |
+| `RPNS` | shared scripts of the track ([TRACKS.md](TRACKS.md#scripts-of-a-track-e)) | [V] |
+| `Cact`, `Csac` | an actor of the track; what produces more of them | [E] |
+| `Cnet` | paths of the computer's cars: nodes of 12 bytes, up to three ways on from each | [E] |
+| `Cctr` | mark in the loading: 0 the start of the track is in, 1 everything is | [E] |
+| `rscB`, `rscE` | begin and end of a vehicle group | [E] |
+| `TxtR` | menu texts by number ([TEXTS.md](TEXTS.md)) | [V] |
+| `TkFE` | small model of a track for the menus | [E] |
+| `McIc` | icon of the save ([SAVES.md](SAVES.md)) | [E] |
+| `Cfnt` | font | [E] |
+| `Bmdc`, `Gmdc` | backgrounds and pieces of the menus | [E] |
+| `Lmdc`, `Tmdc` | pictures of locales and tracks for the menus ([TRACKS.md](TRACKS.md)) | [E] |
+| `Crle` | the strip of vehicle pictures of the menus | [E] |
+| `Cshd`, `Cvkh`, `Cvkb` | sound effects: definitions, header and samples of the bank | [E] |
+| `Csfx` | visual effects of the race | [H] |
+| `Cdcs` | on ten tracks; the loader throws it away | [E] |
+
+A resource header may carry more after `+0x20`: `+0x24`, `+0x28`, `+0x2C`
+offsets in `RPNS`, `+0x30` and `+0x34` lengths of two scripts of its own that
+start at `+0x38`.
 
 `nrtool ctrl IMAGE FILE` lists the blocks and resources.
 
@@ -227,10 +252,14 @@ repeats the third); 4 normals, or one normal and a colour. A stock car has
 
 ### Car roster (in the executable) **[V]**
 
-32 records of 12 bytes at `800AA700` (file offset `9AF00` of `SLUS_010.68`):
-`u32` pointer to the driver's name, `u16` car number, `u8` model, `u8`
-rating, `u8` class (10/20/30/40/45), 3 bytes of padding. `nrtool cars`
-lists it. The table of the bonus vehicles is elsewhere **[H]**.
+56 records of 12 bytes at `800AA5EC` (file offset `9ADEC` of `SLUS_010.68`):
+`u32` pointer to the name, `u16` number, `u8` model, `u8` rating, `u8` how
+readily the driver blocks, 3 bytes of 0. All of them are in
+[VEHICLES.md](VEHICLES.md#roster-v).
+
+Corrected on 2026-12-31: this section gave 32 records from `800AA700`, which
+is record 23 of the 56, and called the last byte "class". `nrtool cars` lists
+all 56 since then.
 
 These three structures were first described by the
 [nascar-rumble-modsdk](https://github.com/andreigor17/nascar-rumble-modsdk)
@@ -290,12 +319,14 @@ The sample rate is **not** stored in the headers: the game sets it when
 programming the SPU. The music stream of a track (`VAGM`) plays at SPU pitch
 `052Ch`, **14,262 Hz** **[V]**: measured on this engine by replacing the music
 of `GR.AV` with test tones and reading their frequency in the SPU output
-(440 Hz came out at 439.75 Hz). The speech clips (`VAGB`) use other pitches
-(`0514h` and others seen) **[H]**. `nrtool swvr-wav` writes 22 050 Hz by
-default.
+(440 Hz came out at 439.75 Hz). The speech clips (`VAGB`) play at pitch
+`0400h`, **11,025 Hz** **[V]** (2026-12-31: one clip followed from its event to
+the SPU voice; it lasted as long as its size gives at that rate). `nrtool
+swvr-wav` writes 22 050 Hz by default.
 
 Each `.AV` holds one music stream (named like `dRush_F4.stream`) and many
-mono speech clips, each after its own `SWVR` header.
+mono speech clips, each after its own `SWVR` header. What each clip is and
+when the game plays it: [SPEECH.md](SPEECH.md).
 
 ## BS coding (MDEC) **[V]**
 

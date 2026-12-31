@@ -99,6 +99,7 @@ refused native calls and frames identical to the standard engine. See the
 | Steady physics step (handling independent of frame drops) | ✅ |
 | Collisions, ground and springs worked out twice as often, off by default ([CONFIG.md](docs/CONFIG.md#5-physics-step-handling-and-collisions)) | ✅ measured; whole races by hand pending |
 | Renderers: Vulkan and OpenGL 3.3 (Windows, Linux), Direct3D 9/10/11/12, software; up to 8× resolution, 16× supersampling | ✅ |
+| Quality of life, off by default: the complete truck (number 3) that the original keeps on the disc and never shows, and the narrator's lines that a mistake of the original keeps silent ([CONFIG.md](docs/CONFIG.md#4-nrengineini)) | ✅ whole races by hand pending |
 | Keyboard and generic USB controllers (system driver or direct HID), remapping | ✅ |
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | CHD disc images (MAME format, version 5: LZMA, deflate and FLAC CD codecs), read with the engine's own code | ✅ |
@@ -299,6 +300,7 @@ problem.
 - [docs/NATIVE.md](docs/NATIVE.md) — native routines and how they are verified
 - [docs/AUDIO.md](docs/AUDIO.md) — output quality, 3D sound and ray-traced acoustics
 - [docs/FORMATS.md](docs/FORMATS.md) — disc images (CHD) and game file formats documented so far
+- How the game works inside, identifier by identifier: [docs/VEHICLES.md](docs/VEHICLES.md) (the 56 vehicles, their files and handling), [docs/TRACKS.md](docs/TRACKS.md) (tracks, kinds of race, track scripts), [docs/SPEECH.md](docs/SPEECH.md) (the narrator's events and clips), [docs/TROPHIES.md](docs/TROPHIES.md) (cups, trophies, what opens what), [docs/SAVES.md](docs/SAVES.md) (memory card and password), [docs/TEXTS.md](docs/TEXTS.md) (texts and screens)
 - [docs/RAM_MAP.md](docs/RAM_MAP.md) — the game's data in RAM used for telemetry, tests and cheats
 - [docs/CODE.md](docs/CODE.md) — reference of public functions and types
 - [docs/STATUS.md](docs/STATUS.md) — what is implemented and validated, differences, pending work

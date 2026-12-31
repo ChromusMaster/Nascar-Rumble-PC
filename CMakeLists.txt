@@ -194,7 +194,7 @@ set(NR_CORE_SOURCES
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/eares.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/platform/vulkan/vk_glsl.c src/native/native.c src/native/pace.c src/native/parts.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
+  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/platform/vulkan/vk_glsl.c src/native/native.c src/native/pace.c src/native/parts.c src/native/extras.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
   src/render/rlist.c src/render/gfx.c src/render/scene_settings.c src/render/scenefx.c src/render/tess.c src/render/wear.c src/render/rtgeo.c src/render/scene_files.c src/render/dynres.c src/render/gpulimit.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/fxaa.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c src/mods/assets.c src/mods/models.c
   src/audio/rtscene.c src/audio/spatial.c src/audio/steamaudio.c src/audio/ambience.c

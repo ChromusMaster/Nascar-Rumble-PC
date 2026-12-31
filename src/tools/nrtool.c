@@ -26,7 +26,7 @@ static void usage(void)
         "  cpag FILE OUTDIR           export every Cpag texture page of a container as PNG (level 0)\n"
         "  ctrk FILE OUT.png          draw the centre line (TCRV) of the track in a .TRK\n"
         "  ctrk-obj FILE OUT.obj      export the track mesh (TSEG) as a Wavefront OBJ\n"
-        "  cars                       list the car roster stored in the executable\n"
+        "  cars                       list the 56 vehicles stored in the executable\n"
         "  lsc FILE OUT.png           decode a .LSC screen (native) to PNG\n"
         "  swvr FILE                  list the blocks of an .AV file (EA SWVR)\n"
         "  swvr-wav FILE OUT.wav      decode the audio of an .AV file to WAV\n"
@@ -117,17 +117,18 @@ static int cmd_ctrl(nr_disc *d, const char *path)
     return 0;
 }
 
-/* car roster of the executable (docs/FORMATS.md "Car roster"): 32 records
- * of 12 bytes at RAM 0x800AA700: name pointer, car number, model index,
- * rating, class */
+/* roster of the executable (docs/VEHICLES.md): 56 records of 12 bytes at RAM
+ * 0x800AA5EC: name pointer, number, model, rating, blocking. The model gives
+ * the resources of GLBLDATA.PSX and FE.TRK (Rookie; +10 Pro, +20 Elite) */
+#define ROSTER_COUNT 56u
 static int cmd_cars(nr_disc *d)
 {
-    u32 sz, i, base = 0x80010000u - 0x800u, at = 0x800AA700u - base;
+    u32 sz, i, base = 0x80010000u - 0x800u, at = 0x800AA5ECu - base;
     u8 *e = load_exe(d, &sz);
     if (!e) return 1;
-    if (at + 32 * 12 > sz) { free(e); fprintf(stderr, "ERROR: executable too small\n"); return 1; }
-    printf("  #  car  model rating class  name\n");
-    for (i = 0; i < 32; i++) {
+    if (at + ROSTER_COUNT * 12 > sz) { free(e); fprintf(stderr, "ERROR: executable too small\n"); return 1; }
+    printf(" id  no.  model  resources  rating  blocking  name\n");
+    for (i = 0; i < ROSTER_COUNT; i++) {
         const u8 *r = e + at + i * 12;
         u32 np = nr_rd32(r), no = np - base;
         char name[48] = "?";
@@ -136,7 +137,7 @@ static int cmd_cars(nr_disc *d)
             for (k = 0; k < sizeof(name) - 1 && no + k < sz && e[no + k] >= 0x20 && e[no + k] < 0x7F; k++) name[k] = (char)e[no + k];
             name[k] = 0;
         }
-        printf("%3u  %3u  %5u %6u %5u  %s\n", i, nr_rd16(r + 4), r[6], r[7], r[8], name);
+        printf("%3u  %3u  %5u  %9u  %6u  %8u  %s\n", i, nr_rd16(r + 4), r[6], 10000u + 100u * (r[6] + 1u), r[7], r[8], name);
     }
     free(e);
     return 0;

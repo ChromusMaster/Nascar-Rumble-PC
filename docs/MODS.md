@@ -69,8 +69,11 @@ accents = ascii        ; default: "ção" becomes "cao" (the game font is ASCII 
   The executable's copy **in memory** is changed in place; the translation must
   fit the space of the original. A longer translation is not used (the
   original message stays) and a warning is logged.
-- Codes such as `[+11]`, `[-02]` and `\x13` control position/colour: keep them.
+- Codes such as `[+11]`, `[-02]` and `\x13` control width/colour: keep them.
   Accepted escapes: `\xNN`, `\n`, `\\`.
+- What each number and each message is for, and the codes, are listed in
+  [TEXTS.md](TEXTS.md). Leave 2105 to 2115 alone: they are the game's fixed
+  passwords.
 
 ### Creating the full template
 
@@ -118,9 +121,10 @@ load = Packs/hd-cars, Cheats/endless-race
 ```
 
 Each may hold `text.txt`, `files/`, an asset pack (`textures/`, `sounds/`,
-`audio/`) and `cheats.txt`. The structure of the game's texture pages, tracks
-and car roster is in [FORMATS.md](FORMATS.md); `nrtool cpag`, `ctrk` and
-`cars` read them from your disc.
+`audio/`) and `cheats.txt`. The structure of the game's texture pages and
+tracks is in [FORMATS.md](FORMATS.md), the vehicles and their resources in
+[VEHICLES.md](VEHICLES.md); `nrtool cpag`, `ctrk` and `cars` read them from
+your disc.
 
 ## Asset packs
 
@@ -167,7 +171,8 @@ same places of the `.AV` file when the mod loads, and the virtual CD serves
 the new file. Music streams play at 14,262 Hz (SPU pitch 052Ch, measured on
 this engine): the song is resampled to that rate and cut or padded with
 silence to the original length. Mono clips (speech) are stretched to the
-original length. OGG is not read: convert to WAV.
+original length. OGG is not read: convert to WAV. Which clip is said when, its
+name and its length are in [SPEECH.md](SPEECH.md).
 
 **Models.** `<id>` is the CRC32 of the shape of the game's model, 8 hexadecimal
 digits; the dump folder shows them (`models/<id>.obj` with its `.mtl` and
@@ -176,7 +181,8 @@ file is a Wavefront OBJ in metres, y up, the front towards +z, faces
 anticlockwise, up to 40,000 triangles; `vn` and `vt` are optional. Materials:
 `usemtl t0`, `t1`... are the pictures the game puts on its own model, so
 every car keeps its paint (their coordinates are relative to the car's own
-part of the picture, as in the dumped file); any other name is a PNG of the
+part of the picture, as in the dumped file; which vehicles share a shape is in
+[VEHICLES.md](VEHICLES.md#resources-on-the-disc-e)); any other name is a PNG of the
 pack, `models/<name>.png` (up to 1024×1024, not repeated). Drawn by the GPU
 renderers; `scene.depth_buffer` turns on by itself. The game's collisions
 keep its own shape.
@@ -198,10 +204,17 @@ frame:
 #   80  write 16-bit VVVV at 80AAAAAA     30  write 8-bit VV (00VV)
 #   D0  next code only if the 16-bit value is VVVV   D1  ... is not VVVV
 #   E0  next code only if the 8-bit value is VV      E1  ... is not VV
-301A2E00 0000
+# Bad Lands and Mardi Gras open (docs/TROPHIES.md)
+300B7136 0002
 # named values of the RAM map (docs/RAM_MAP.md)
 p1_lap = 3
 ```
+
+The names follow the player wherever the game keeps its record; a code with an
+address does not, and the records of the racers move from race to race
+([RAM_MAP.md](RAM_MAP.md), correction of 2026-12-31). Addresses for codes of
+your own: [RAM_MAP.md](RAM_MAP.md), [TROPHIES.md](TROPHIES.md#progress-v) (cups
+and vehicles opened) and [SAVES.md](SAVES.md).
 
 Cheats change what the game computes (a "modded run"): the engine says so in
 the log, and results of such runs are not comparable with the reference.

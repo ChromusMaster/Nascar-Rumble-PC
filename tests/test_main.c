@@ -570,6 +570,96 @@ static void test_disc(void)
 
 /* ---------------------------------------------------------------- misc */
 
+/* game.lost_truck and game.lost_lines without the game: the values read, and
+ * when a hit is "again by the same car" */
+static void test_extras(void)
+{
+#define A    0x80100000u    /* the player's car, two others, and their racer records */
+#define B    0x80100200u
+#define C    0x80100400u
+#define RA   0x80110000u
+#define RB   0x80111000u
+#define RC   0x80112000u
+#define GP   0x80120000u
+#define VARS 0x80130000u
+#define EV   (0x800B0F40u + 17 * 8)
+    static const struct { u32 clock, other; s32 speed; const char *what; bool line; } k[] = {
+        { 1000, RB, 10, "first contact", false },
+        { 1040, RB, 10, "still the same contact", false },
+        { 1500, RB, 10, "apart and again", true },
+        { 1900, RB, 10, "again, but it has just been said", false },
+        { 9000, RB, 10, "long ago: forgotten", false },
+        { 9400, RC, 10, "another car", false },
+        { 9800, RB, 10, "the first one, not twice in a row", false },
+        { 10200, RB, 2, "too light to count", false },
+        { 10300, RB, 10, "again", true },
+        { 10280, RB, 10, "the clock went back (another race)", false },
+    };
+    psx *p = psx_create();
+    const psx_override *o;
+    u64 cycles = 0;
+    int i, last = -1;
+    fprintf(stderr, "[lost truck and lines]\n");
+    CHECK_EQ(nr_lost_truck_parse(NULL), 0);
+    CHECK_EQ(nr_lost_truck_parse("off"), 0);
+    CHECK_EQ(nr_lost_truck_parse("24"), 24);
+    CHECK_EQ(nr_lost_truck_parse("86"), 86);
+    CHECK_EQ(nr_lost_truck_parse("3"), 0);
+    CHECK_EQ(nr_lost_truck_parse("truck"), 0);
+    CHECK(p != NULL);
+    if (!p) return;
+    nr_extras_register(p, 2, true);      /* no game in memory: nothing is enabled or written */
+    CHECK_EQ(p->novr, 0);
+    CHECK_EQ(psx_ram_r8(p, NR_GS_ROSTER + 33 * 12 + 6), 0);
+    nr_extras_lines_unchecked(p);
+    CHECK_EQ(p->novr, 1);
+    o = &p->ovr[0];
+    CHECK(o->observe_only && o->addr == 0x8005C8F4u);
+    psx_ram_w32(p, RA, A); psx_ram_w32(p, RB, B); psx_ram_w32(p, RC, C);
+    psx_ram_w8(p, A + NR_GS_CAR_CONTROL, 0x01); psx_ram_w8(p, B + NR_GS_CAR_CONTROL, 0x11); psx_ram_w8(p, C + NR_GS_CAR_CONTROL, 0x11);
+    psx_ram_w32(p, NR_GS_PLAYER_CARS, A);
+    psx_ram_w32(p, 0x800AF744u, VARS); psx_ram_w32(p, VARS + 8, 1);
+    psx_ram_w32(p, 0x80010DE0u + 4, 0x28000);                                      /* 2.5 in this class */
+    psx_ram_w16(p, EV, 137); psx_ram_w16(p, EV + 2, 6); psx_ram_w16(p, EV + 4, 0xFFFF); psx_ram_w16(p, EV + 6, (u16)-10000);
+    p->cpu.r[28] = GP;
+    for (i = 0; i < (int)NR_ARRAY_COUNT(k); i++) {
+        u32 before = nr_extras_lines_given();
+        bool line;
+        psx_ram_w32(p, 0x800AF748u, k[i].clock);
+        p->cpu.r[18] = i & 1 ? k[i].other : RA; p->cpu.r[19] = i & 1 ? RA : k[i].other;   /* the player is either of the two */
+        p->cpu.r[20] = (u32)k[i].speed;
+        p->cpu.r[21] = 0xFFFFFFFFu;
+        CHECK(!o->fn(p, &cycles));
+        line = p->cpu.r[21] != 0xFFFFFFFFu;
+        if (line != k[i].line) fprintf(stderr, "  %s: %s\n", k[i].what, line ? "a line" : "no line");
+        CHECK_EQ(line, k[i].line);
+        CHECK_EQ(nr_extras_lines_given() - before, k[i].line);
+        if (line) {
+            int pick = (int)p->cpu.r[21] - 137;
+            CHECK(pick >= 0 && pick < 6 && pick != last && pick == psx_ram_r16(p, EV + 4));
+            last = pick;
+        }
+    }
+    /* nothing while the game is paused, something is being said, or in a hard crash */
+    for (i = 0; i < 3; i++) {
+        psx_ram_w16(p, EV + 6, (u16)-10000);
+        psx_ram_w8(p, 0x800AF710u, i == 0); psx_ram_w8(p, 0x800AF77Cu, i == 1 ? 0x40 : 0); psx_ram_w32(p, GP + 1964, i == 2 ? A : 0);
+        psx_ram_w32(p, 0x800AF748u, 20000u + (u32)i * 5000u); o->fn(p, &cycles);
+        psx_ram_w32(p, 0x800AF748u, 20400u + (u32)i * 5000u); p->cpu.r[21] = 0xFFFFFFFFu; o->fn(p, &cycles);
+        CHECK_EQ(p->cpu.r[21], 0xFFFFFFFFu);
+    }
+    psx_destroy(p);
+}
+#undef A
+#undef B
+#undef C
+#undef RA
+#undef RB
+#undef RC
+#undef GP
+#undef VARS
+#undef EV
+
 /* engine.physics_parts: every step is handed out whole, in parts no longer
  * than asked and none of them empty, and the game is told to test the bodies
  * in each */
@@ -1435,6 +1525,7 @@ static void test_cross_wide(const psx_override *o)
 }
 
 static int g_test_parts;
+static bool g_test_extras;                  /* the lost truck (in place of number 2) and the lost lines */
 
 static bool start_game(nr_app *a, const char *path, const char *script, bool verify)
 {
@@ -1443,6 +1534,7 @@ static bool start_game(nr_app *a, const char *path, const char *script, bool ver
     a->opt.physics_step = 0;   /* regression values follow the console behaviour */
     if (g_test_parts) { a->opt.physics_step = 30; a->opt.physics_parts = g_test_parts; }
     nr_strlcpy(a->opt.disc_path, path, sizeof(a->opt.disc_path));
+    if (g_test_extras) { a->opt.lost_truck = 2; a->opt.lost_lines = true; }
     a->opt.headless = true;
     a->opt.log_level = NR_LOG_ERROR;
     a->opt.memcard_path[0][0] = 0;   /* no memory card: deterministic */
@@ -1487,17 +1579,17 @@ static u32 golden_get(const char *key)
     return v;
 }
 
-/* The checks with the game's data are eight runs of the game that do not
+/* The checks with the game's data are nine runs of the game that do not
  * depend on each other. Each one is a program of its own ("--data-part"), as
  * many at once as the processors this program may use (nr_cpu_limit); the
  * one that started them adds up what they report. "--serial" runs them one
  * after another in this program, for a debugger. */
-enum { PART_ENHANCED, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_FINE, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
+enum { PART_ENHANCED, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_FINE, PART_EXTRAS, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
 /* The longest ones first. "enhanced" draws in software and is most of the
  * work: it may use every processor (0 threads), and the others, one processor
  * each, run beside it. */
 static const struct { const char *name; int threads; } k_part[PART_COUNT] = {
-    { "enhanced", 0 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "fine", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
+    { "enhanced", 0 }, { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "fine", 1 }, { "extras", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
 };
 static bool g_serial;
 
@@ -1628,6 +1720,72 @@ static u32 data_fine(const char *path)
     return 0;
 }
 
+/* what the original left unused (game.lost_truck, game.lost_lines): the
+ * truck chosen in the menu, raced, and a rival put before it again and again */
+static const char *k_truck_script =
+    "3610 cross\n3618 none\n3730 cross\n3738 none\n3860 r1\n3868 none\n3970 cross\n3978 none\n"
+    "4090 cross\n4098 none\n4210 cross\n4218 none\n4330 cross\n4338 none\n4450 cross\n4458 none\n4700 cross\n";
+
+/* the rival's car a car's length ahead of the player's, a little slower */
+static void put_ahead(psx *p, u32 me, u32 rival)
+{
+    u32 a = psx_ram_r32(p, me), b = psx_ram_r32(p, rival), i;
+    for (i = 0x10; i < 0x14; i++) psx_ram_w8(p, b + i, psx_ram_r8(p, a + i));                      /* the track under it */
+    for (i = 0; i < 9; i++) psx_ram_w32(p, b + 0x34 + i * 4, psx_ram_r32(p, a + 0x34 + i * 4));    /* orientation */
+    for (i = 0; i < 3; i++) {
+        s32 fwd = (s32)psx_ram_r32(p, a + 0x4C + i * 4), at = (s32)psx_ram_r32(p, a + NR_GS_OBJ_POS + i * 4) + (s32)(((s64)fwd * 3300) >> 16);
+        psx_ram_w32(p, b + NR_GS_OBJ_POS + i * 4, (u32)at);
+        psx_ram_w32(p, b + 0x64 + i * 4, (u32)at);
+        psx_ram_w32(p, rival + 0x16C + i * 4, (u32)at);
+        psx_ram_w32(p, rival + 0x154 + i * 4, (u32)((s32)psx_ram_r32(p, me + 0x154 + i * 4) * 7 / 8));
+        psx_ram_w32(p, rival + 0x18C + i * 4, (u32)((s32)psx_ram_r32(p, me + 0x18C + i * 4) * 7 / 8));
+    }
+}
+
+static u32 data_extras(const char *path)
+{
+    nr_app a;
+    nr_gamestate gs;
+    u32 me, rival = 0, ev = 0x800B0F40u + 17 * 8, first, k, heard = 0;
+    char name[16] = "";
+    g_test_extras = true;
+    run_to(path, script_file("extras", k_truck_script), 5300, false, &a);
+    /* record 33: model 35 and number 3, every other truck as it was */
+    CHECK_EQ(psx_ram_r8(a.p, NR_GS_ROSTER + 33 * 12 + 6), 35);
+    CHECK_EQ(psx_ram_r16(a.p, NR_GS_ROSTER + 33 * 12 + 4), 3);
+    CHECK_EQ(psx_ram_r8(a.p, NR_GS_ROSTER + 34 * 12 + 6), 38);
+    for (k = 0; k < 15; k++) name[k] = (char)psx_ram_r8(a.p, psx_ram_r32(a.p, NR_GS_ROSTER + 33 * 12) + k);
+    CHECK(strcmp(name, "Lost Truck") == 0);
+    /* the race runs with it: roster id 33, blocks 105 to 107 of the disc */
+    CHECK(nr_gamestate_read(a.p, 0, &gs) && gs.in_race);
+    me = nr_gamestate_racer(a.p, gs.car);
+    k = psx_ram_r16(a.p, gs.car + 0x1C) - 1000u;
+    CHECK(me && k < 6);
+    if (me && k < 6) {
+        CHECK_EQ(psx_ram_r8(a.p, 0x800B0E42u + k * 8), 33);
+        CHECK_EQ(psx_ram_r8(a.p, 0x800B0E46u + k * 8), 105);
+        for (k = 0; k < 6 && !rival; k++) if (psx_ram_r32(a.p, NR_GS_RACER_LIST + k * 4) != me) rival = psx_ram_r32(a.p, NR_GS_RACER_LIST + k * 4);
+        /* the narrator speaks of it, once in a while, with a clip of event 17 */
+        first = psx_ram_r16(a.p, ev);
+        for (k = 0; k < 900 && !a.p->halted; k++) {
+            u32 clip;
+            if (k % 120 == 0) put_ahead(a.p, me, rival);
+            nr_app_frame(&a);
+            clip = psx_ram_r32(a.p, 0x800AF780u);
+            heard += clip >= first && clip < first + 6;
+        }
+        fprintf(stderr, "  extras: %u line(s) given, event 17 said for %u fields\n", nr_extras_lines_given(), heard);
+        CHECK(!a.p->halted);
+        CHECK(nr_extras_lines_given() >= 1 && nr_extras_lines_given() <= 2);   /* 21 s apart in this class */
+        CHECK(heard > 20);
+        CHECK(nr_gamestate_read(a.p, 0, &gs) && gs.in_race);
+    }
+    nr_app_shutdown(&a);
+    g_test_extras = false;
+    remove_script("extras");
+    return 0;
+}
+
 /* scripted race (menus, loading, 3D race) */
 static u32 data_race(const char *path)
 {
@@ -1649,6 +1807,7 @@ static u32 data_race(const char *path)
         CHECK_EQ(gs.speed_mph, 39);
         CHECK_EQ(gs.lap, 0);
         CHECK_EQ(gs.position, 4);   /* the screen shows 4/6 */
+        CHECK_EQ(nr_gamestate_racer(ra.p, gs.car), psx_ram_r32(ra.p, NR_GS_RACER_LIST + 3 * 4));   /* fourth of the list in race order */
         /* the six cars, the camera (from the game's view record) and the
          * voices the game places in the world (docs/RAM_MAP.md) */
         {
@@ -1754,7 +1913,7 @@ static u32 data_2p(const char *path, bool late)
     {
         nr_gs_camera cam[2];
         nr_gs_voice vs[24];
-        int k, np[2] = { 0, 0 };
+        int k, np[2] = { 0, 0 }, place[2] = { 0, 0 };
         CHECK(nr_gamestate_camera(pa.p, 0, &cam[0]) && nr_gamestate_camera(pa.p, 1, &cam[1]));
         CHECK(nr_gamestate_voices(pa.p, cam, 2, vs));
         /* each camera looks at its own player's car */
@@ -1766,7 +1925,12 @@ static u32 data_2p(const char *path, bool late)
             for (j = 0; r && j < 3; j++) { double d = (double)(s32)nr_rd32(r + 4 * j) - cam[k].pos[j]; ahead += d * cam[k].fwd[j]; d2 += d * d; }
             fprintf(stderr, "  player %d: camera %d %d %d%s, own car %.0f units ahead of %.0f\n", k + 1, cam[k].pos[0], cam[k].pos[1], cam[k].pos[2], cam[k].from_view ? "" : " (no view record)", ahead, sqrt(d2));
             CHECK(d2 > 0 && ahead > 0.9 * sqrt(d2));
+            /* lap and place of each, from its own record (docs/RAM_MAP.md) */
+            place[k] = gs.position;
+            fprintf(stderr, "  player %d: lap %u, place %d\n", k + 1, gs.lap + 1u, place[k]);
+            CHECK(gs.lap == 0 && place[k] >= 1 && place[k] <= 6);
         }
+        CHECK(place[0] != place[1]);
         for (k = 0; k < 24; k++) {
             const u8 *r = psx_ram_ptr(pa.p, NR_GS_VOICES + (u32)k * NR_GS_VOICE_STRIDE);
             if (!vs[k].placed) continue;
@@ -1790,6 +1954,7 @@ static u32 run_part(int k, const char *path)
     case PART_2P_EARLY: return data_2p(path, false);
     case PART_2P_LATE: return data_2p(path, true);
     case PART_FINE: return data_fine(path);
+    case PART_EXTRAS: return data_extras(path);
     case PART_CARD: return data_card(path);
     case PART_VERIFY: return data_verify(path);
     default: return data_boot(path);
@@ -2396,6 +2561,7 @@ int main(int argc, char **argv)
     test_text_fill();
     test_misc();
     test_parts();
+    test_extras();
     test_launcher_font();
     test_hle();
     test_audio_sync();

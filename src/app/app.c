@@ -97,6 +97,8 @@ static void usage(void)
         "  --overclock N         emulated CPU multiplier (1 = console)\n"
         "  --physics-step S      auto (default) | original | 30 | 60: steady game step in Hz\n"
         "  --physics-parts P     original (default) | fine: the cars move and are tested in parts of 1/60 s\n"
+        "  --lost-truck N        the unused truck of the disc in place of truck 2, 6, 16, 24, 52 or 86 (default: off)\n"
+        "  --lost-lines          the narrator's unused lines, for being hit again by the same car\n"
         "  --no-native           disable the native reimplementations (original code only)\n"
         "  --verify-natives      compare every native call with the original routine\n"
         "  --native-trials       also run the experimental native race routines (alpha; reports calls on exit)\n"
@@ -269,6 +271,8 @@ static void apply_config(nr_options *o, const nr_config *c)
     o->cpu_overclock = nr_config_get_int(c, "engine.cpu_overclock", o->cpu_overclock);
     if ((v = nr_config_get(c, "engine.physics_step", NULL))) o->physics_step = nr_physics_step_parse(v);
     if ((v = nr_config_get(c, "engine.physics_parts", NULL))) o->physics_parts = nr_physics_parts_parse(v);
+    if ((v = nr_config_get(c, "game.lost_truck", NULL))) o->lost_truck = nr_lost_truck_parse(v);
+    o->lost_lines = nr_config_get_int(c, "game.lost_lines", o->lost_lines) != 0;
     o->show_fps = nr_config_get_int(c, "video.show_fps", o->show_fps) != 0;
     if ((v = nr_config_get(c, "debug.log_file", NULL)) && *v) nr_strlcpy(o->log_file, v, sizeof(o->log_file));
     o->verify = nr_config_get_int(c, "game.verify", o->verify) != 0;
@@ -398,6 +402,8 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--fps") == 0) { char *v = NEXT(); if (!v) return false; o->fps_mode = nr_strcasecmp(v, "original") == 0 ? 0 : atoi(v); }
         else if (strcmp(s, "--physics-step") == 0) { char *v = NEXT(); if (!v) return false; o->physics_step = nr_physics_step_parse(v); }
         else if (strcmp(s, "--physics-parts") == 0) { char *v = NEXT(); if (!v) return false; o->physics_parts = nr_physics_parts_parse(v); }
+        else if (strcmp(s, "--lost-truck") == 0) { char *v = NEXT(); if (!v) return false; o->lost_truck = nr_lost_truck_parse(v); }
+        else if (strcmp(s, "--lost-lines") == 0) o->lost_lines = true;
         else if (strcmp(s, "--overclock") == 0) { char *v = NEXT(); if (!v) return false; o->cpu_overclock = atoi(v); }
         else if (strcmp(s, "--launcher-session") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->launcher_session, v, sizeof(o->launcher_session)); }
         else if (strcmp(s, "--help") == 0 || strcmp(s, "-h") == 0) { usage(); return false; }
@@ -603,6 +609,8 @@ bool nr_app_start(nr_app *a)
         if (a->opt.verify_natives) NR_WARN("mods", "--verify-natives is on: translated texts are disabled for this run");
         else nr_mods_attach(a->mods, a->p);
     }
+    if (a->report.exe_sha1_match) nr_extras_register(a->p, a->opt.lost_truck, a->opt.lost_lines);
+    else if (a->opt.lost_truck || a->opt.lost_lines) NR_WARN("app", "executable differs from the reference: the lost truck and lines stay off");
     if (nr_user_models_active() && !nr_scene_wants_geometry(&a->opt.gfx.scene) && !a->opt.headless) {
         a->opt.gfx.scene.depth_buffer = true;
         NR_INFO("mods", "models of a mod: scene.depth_buffer turned on (they need a GPU renderer)");
@@ -1104,6 +1112,7 @@ bool nr_app_load_state(nr_app *a, const char *path)
     nr_native_state_loaded();
     nr_pace_state_loaded();
     if (a->mods) nr_mods_state_loaded(a->mods, a->p);
+    if (a->report.exe_sha1_match) nr_extras_state_loaded(a->p);
     NR_INFO("app", "snapshot loaded: %s (frame %llu)", path, (unsigned long long)a->frame);
     return true;
 }

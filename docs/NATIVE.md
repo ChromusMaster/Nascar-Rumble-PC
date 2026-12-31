@@ -91,6 +91,7 @@ time and the measured time of the original.
 | `8009905C` | EA's BS decoder (bitstream → MDEC RLE), used by the `.WVE` videos, `.LSC` screens and other MDEC pictures | **replaced** by `nr_bs_decode_game` (`src/formats/bs.c`) |
 | `800269E0`, `80026CF8` | game frame timing (wait for the next tick, final averaged step) | **observers** of the steady physics step, see [CONFIG.md](CONFIG.md) |
 | `80057614`, `80057CA0`, `80057CBC`, `80058DC0`, `80058E4C` | the loop over the parts of the cars' step | **observers** of `engine.physics_parts`, only when it is on ([below](#the-cars-2026-12-28)) |
+| `8005C8F4` | end of the contact between two cars, before the narrator is told | **observer** of `game.lost_lines`, only when it is on ([SPEECH.md](SPEECH.md#events)) |
 | `80016B54` | camera setup, after the lens values are copied to `800AFA30` | **observer** (widescreen only): widens the horizontal view tests, see [GRAPHICS.md](GRAPHICS.md#validation-status) |
 
 Original behaviour reproduced by the native version (including quirks): it

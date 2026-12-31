@@ -114,6 +114,8 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `game.gamedata` | — | another `gamedata` folder |
 | `game.language` | — | language folder in `mods/Language` ([MODS.md](MODS.md)) |
 | `game.verify` | 0 | 1 = check the CRC32 of every disc file at start |
+| `game.lost_truck` | `off` | the complete truck, number 3, that the original has on the disc and never shows: `2`, `6`, `16`, `24`, `52` or `86` = the number of the truck whose place it takes, in the menus and in races ([VEHICLES.md](VEHICLES.md#model-35-a-truck-without-a-driver-e)). Saves work with and without it: the vehicle keeps its place in the list |
+| `game.lost_lines` | 0 | 1 = the narrator says the lines for being hit again by the same car, which a mistake in the original keeps silent ([SPEECH.md](SPEECH.md#events)) |
 | `mods.load` | — | other folders of `mods/`, comma separated (the launcher's Advanced tab switches them) |
 | `mods.dump_assets` | — | folder where the textures and sounds the game uses are written ([MODS.md](MODS.md#asset-packs)) |
 | `audio.spatial`, `audio.raytracing`, `audio.engine`, `audio.output_rate`, `audio.channels`, `audio.upmix`, `audio.interpolation`, `audio.game_reverb`, `audio.reverb`, `audio.thread` | see [AUDIO.md](AUDIO.md) | 3D sound, ray tracing and output quality (launcher: Audio tab) |
@@ -259,7 +261,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--gamedata DIR`, `--list-discs` | `gamedata` folder / list the images found |
 | `--language NAME`, `--mod LIST` | language and other mods ([MODS.md](MODS.md)) |
 | `--dump-assets DIR` | write the textures and sounds the game uses to DIR, named for an asset pack ([MODS.md](MODS.md#asset-packs)) |
-| `--telemetry N` | headless: log the player's speed, lap and race position (single-player races), the camera and the placed voices every N frames ([RAM_MAP.md](RAM_MAP.md)) |
+| `--telemetry N` | headless: log the players' speed, lap and race position, the camera and the placed voices every N frames ([RAM_MAP.md](RAM_MAP.md)) |
 | `--audio KEY=VALUE` | an `[audio]` setting ([AUDIO.md](AUDIO.md)), e.g. `--audio spatial=headphones` |
 | `--gte-log A,B`, `--voice-log A,B` | diagnostics: every perspective transform of frames A and B, the sounding SPU voices of frames A to B (local analysis; outputs stay on your PC) |
 | `--renderer R` | renderer name (headless always draws with the software renderer) |
@@ -270,6 +272,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso]
 | `--anisotropy N` | anisotropic filtering 2/4/8/16 with `--filter 1` or `2` (GPU renderers); ignored by the headless runner |
 | `--upscaler U`, `--upscale-mode M`, `--dlss-model M` | DLSS and FSR 2/3/4 (Direct3D 12, Vulkan; ignored by the headless runner) |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
+| `--lost-truck N`, `--lost-lines` | what the original left unused (`game.lost_truck`, `game.lost_lines`) |
 | `--overclock N`, `--physics-step S`, `--physics-parts P`, `--threads N` | emulated CPU, physics step and its parts, renderer threads |
 | `--cpu-limit N`, `--gpu-limit N` | limits of the game window: 25, 50, 75 or 0 |
 | `--verify`, `--allow-modified` | disc checks |

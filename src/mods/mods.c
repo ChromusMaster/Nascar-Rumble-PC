@@ -37,7 +37,8 @@ typedef struct { int id; char *text; u32 addr; } fe_entry;
 typedef struct { char *orig; char *repl; } exe_entry;
 
 /* cheat code (cheats.txt): GameShark-style type, RAM address, value */
-typedef struct { u8 type; u32 addr; u16 value; } cheat_code;
+typedef struct { u8 type; u32 addr; u16 value; } cheat_code;   /* type CHEAT_NAMED: addr = nr_gamestate_cheat */
+#define CHEAT_NAMED 0x00
 
 struct nr_mods {
     cheat_code *cheat;
@@ -326,7 +327,7 @@ static void add_cheat(nr_mods *m, u8 type, u32 addr, u16 value)
         m->cap_cheat = nc;
     }
     m->cheat[m->ncheat].type = type;
-    m->cheat[m->ncheat].addr = 0x80000000u | (addr & 0x1FFFFFu);
+    m->cheat[m->ncheat].addr = type == CHEAT_NAMED ? addr : 0x80000000u | (addr & 0x1FFFFFu);
     m->cheat[m->ncheat].value = value;
     m->ncheat++;
 }
@@ -353,11 +354,11 @@ static void load_cheats(nr_mods *m, const char *rel, const char *path)
         s = trim(line);
         if (!*s || *s == '#' || *s == ';') continue;
         if ((eq = strchr(s, '=')) != NULL) {
-            u8 type;
-            u32 addr;
             u16 value;
+            int id;
             *eq = 0;
-            if (nr_gamestate_cheat(trim(s), (int)strtol(trim(eq + 1), NULL, 0), &type, &addr, &value)) add_cheat(m, type, addr, value);
+            id = nr_gamestate_cheat(trim(s), (int)strtol(trim(eq + 1), NULL, 0), &value);
+            if (id >= 0) add_cheat(m, CHEAT_NAMED, (u32)id, value);
             else NR_WARN("mods", "mods/%s/cheats.txt:%d: unknown name or value \"%s\"", rel, line_no, trim(s));
             continue;
         }
@@ -504,7 +505,9 @@ void nr_mods_frame(nr_mods *m, psx *p)
     if (!m) return;
     for (i = 0; i < m->ncheat; i++) {
         const cheat_code *c = &m->cheat[i];
-        u8 *r = psx_ram_ptr(p, c->addr);
+        u8 *r;
+        if (c->type == CHEAT_NAMED) { nr_gamestate_apply(p, (int)c->addr, c->value); continue; }
+        r = psx_ram_ptr(p, c->addr);
         if (!r) continue;
         switch (c->type) {
         case 0x80: if (psx_ram_ptr(p, c->addr + 1)) nr_wr16(r, c->value); break;

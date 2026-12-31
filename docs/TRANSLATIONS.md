@@ -67,6 +67,8 @@ Create a local template using your own disc:
 nrtool export-text "/path/to/your-disc.cue" text.txt
 ```
 
+What every number is for, and where the executable's messages appear, is listed in [TEXTS.md](TEXTS.md); numbers 2105 to 2115 are the game's fixed passwords and must stay as they are.
+
 Do not redistribute that extracted template. Fill only the entries you intend to replace. `text.txt` supports `[options]`, `[fe]` and `[exe]`, as documented in `MODS.md`. `accents = ascii` transliterates supported Latin-1 accents; `accents = keep` emits Latin-1 bytes and requires compatible game glyphs. The original game does not automatically acquire Unicode font support.
 
 Accepted escapes are `\n`, `\\` and `\xNN` with two hexadecimal digits. `\x00`, malformed escapes, invalid UTF-8, surrogates and unsupported characters beyond Latin-1 reject the entry rather than truncating it. Preserve game control sequences when translating. The file limit is 1 MiB, with up to 4,096 front-end entries and 4,096 executable entries. Front-end IDs must be decimal integers from 0 through `INT_MAX`. Duplicate front-end IDs keep the first valid definition.

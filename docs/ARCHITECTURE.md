@@ -59,6 +59,7 @@ replaced without touching the core.
 | `src/native/native.c` | registry of SLUS-01068 native routines |
 | `src/native/pace.c` | steady physics step (two observers in the game's frame-timing routine) |
 | `src/native/parts.c` | the cars' step in shorter parts, with the collisions tested in each (observers in the game's own loop) |
+| `src/native/extras.c` | what the original left unused: a truck without a place in the roster, and six lines of the narrator |
 | `src/native/widescreen.c` | widescreen view tests (one observer in the game's camera setup) |
 | `src/native/game_geometry.c` | native race routines (`engine.native_trials`); other race routines run through the instruction-level models |
 | `src/native/step.c`, `step_ranges.c` | instruction-level models: continue declined native calls in C and run the model-only routines, decoded at run time from the user's disc |

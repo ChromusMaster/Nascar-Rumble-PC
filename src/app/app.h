@@ -67,6 +67,8 @@ typedef struct {
     int cpu_overclock;             /* 1 = console; >1 enhancement (60 fps mode) */
     int physics_step;              /* -1 auto, 0 = original variable step, 30 or 60 = steady step (Hz) */
     int physics_parts;             /* longest part of the cars' step in ticks of 1/300 s, 0 = the original's halves */
+    int lost_truck;                /* number of the truck the unused one takes the place of, 0 = off */
+    bool lost_lines;               /* the narrator's lines for being hit again by the same car */
     u32 peek[32]; int npeek;       /* debug: RAM words printed at exit */
     u32 watch_pc;                  /* debug: log when PC hits this address */
     int prof_from, prof_to;        /* debug: PC sampling profile between these frames (0 = off) */
@@ -166,6 +168,13 @@ void nr_pace_state_loaded(void);
 int nr_physics_step_parse(const char *v);
 #define NR_PARTS_FINE 5
 int nr_physics_parts_parse(const char *v);
+/* What the original left unused (src/native/extras.c). Call after the mods:
+ * a translation may have changed the names in memory. */
+void nr_extras_register(psx *p, int lost_truck, bool lost_lines);
+void nr_extras_lines_unchecked(psx *p);     /* tests: no code check */
+void nr_extras_state_loaded(psx *p);
+u32 nr_extras_lines_given(void);
+int nr_lost_truck_parse(const char *v);     /* 2, 6, 16, 24, 52 or 86; anything else 0 */
 /* engine.cpu_limit and engine.gpu_limit: 25, 50 or 75; anything else is no limit (0) */
 int nr_use_limit(int percent);
 

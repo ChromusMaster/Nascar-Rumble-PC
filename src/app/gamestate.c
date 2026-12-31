@@ -13,9 +13,21 @@ static bool rd32(psx *p, u32 a, u32 *v)
     return true;
 }
 
+u32 nr_gamestate_racer(psx *p, u32 car)
+{
+    u32 n = 0, rec, of, i;
+    if (!car || !rd32(p, NR_GS_RACER_COUNT, &n) || n > NR_GS_RACERS_MAX) return 0;
+    for (i = 0; i < n; i++) {
+        if (!rd32(p, NR_GS_RACER_LIST + i * 4u, &rec)) return 0;
+        if ((rec & 0xFFE00000u) != 0x80000000u || (rec & 3) || !psx_ram_ptr(p, rec + NR_GS_RACER_LAPS + 3)) continue;
+        if (rd32(p, rec + NR_GS_RACER_CAR, &of) && of == car) return rec;
+    }
+    return 0;
+}
+
 bool nr_gamestate_read(psx *p, int player, nr_gamestate *s)
 {
-    u32 car = 0;
+    u32 car = 0, rec;
     u8 *r;
     memset(s, 0, sizeof(*s));
     if (player < 0 || player > 1 || !rd32(p, NR_GS_PLAYER_CARS + (u32)player * 0x40u, &car)) return false;
@@ -26,13 +38,11 @@ bool nr_gamestate_read(psx *p, int player, nr_gamestate *s)
     if (s->control != 0x01 && s->control != 0x11) return false;
     s->car = car;
     s->speed_mph = nr_rd16(r + NR_GS_CAR_SPEED);
-    r = psx_ram_ptr(p, NR_GS_LAP_BASE + (u32)player * NR_GS_LAP_STRIDE);
-    s->lap = r ? r[0] : 0;
-    /* the position byte follows the screen only when there is no player 2 */
-    if (player == 0) {
-        u32 p2 = 0;
-        r = psx_ram_ptr(p, NR_GS_P1_POSITION);
-        if (r && r[0] < 8 && rd32(p, NR_GS_PLAYER_CARS + 0x40u, &p2) && p2 == 0) s->position = (u8)(r[0] + 1);
+    rec = nr_gamestate_racer(p, car);
+    if (rec) {
+        r = psx_ram_ptr(p, rec);
+        s->lap = r[NR_GS_RACER_LAPS];
+        if (r[NR_GS_RACER_PLACE] < NR_GS_RACERS_MAX) s->position = (u8)(r[NR_GS_RACER_PLACE] + 1);
     }
     s->in_race = true;
     return true;
@@ -45,17 +55,26 @@ void nr_gamestate_format(const nr_gamestate *s, int player, char *out, size_t n)
     else snprintf(out, n, "P%d %3u mph  lap %u", player + 1, s->speed_mph, s->lap + 1u);
 }
 
-bool nr_gamestate_cheat(const char *name, int value, u8 *type, u32 *addr, u16 *v)
+enum { CHEAT_P1_LAP, CHEAT_P2_LAP };
+
+int nr_gamestate_cheat(const char *name, int value, u16 *v)
 {
     /* lap counters of player 1 and 2: the value is the lap shown (1..) */
     if (nr_strcasecmp(name, "p1_lap") == 0 || nr_strcasecmp(name, "p2_lap") == 0) {
-        if (value < 1 || value > 99) return false;
-        *type = 0x30;
-        *addr = NR_GS_LAP_BASE + (name[1] == '2' ? NR_GS_LAP_STRIDE : 0);
+        if (value < 1 || value > 99) return -1;
         *v = (u16)(value - 1);
-        return true;
+        return name[1] == '2' ? CHEAT_P2_LAP : CHEAT_P1_LAP;
     }
-    return false;
+    return -1;
+}
+
+void nr_gamestate_apply(psx *p, int cheat, u16 v)
+{
+    nr_gamestate s;
+    u32 rec;
+    if (cheat != CHEAT_P1_LAP && cheat != CHEAT_P2_LAP) return;
+    if (!nr_gamestate_read(p, cheat == CHEAT_P2_LAP, &s) || !(rec = nr_gamestate_racer(p, s.car))) return;
+    psx_ram_w32(p, rec + NR_GS_RACER_LAPS, v);
 }
 
 static bool rds32(psx *p, u32 a, s32 *v)

@@ -19,7 +19,7 @@ they do not need more:
 
 | Tool | How it keeps to it | Why it is not slower |
 |---|---|---|
-| `nrtests` with `NR_DISC` | limits itself to a quarter of the processors, below normal priority (not on a CI machine; `NR_NO_LIMIT=1` turns it off) | the checks with the game's data are eight runs that do not depend on each other: they run side by side, each in a program of its own (`--serial`: one after another in one program). The longest one, drawn in software, uses all the processors allowed |
+| `nrtests` with `NR_DISC` | limits itself to a quarter of the processors, below normal priority (not on a CI machine; `NR_NO_LIMIT=1` turns it off) | the checks with the game's data are nine runs that do not depend on each other: they run side by side, each in a program of its own (`--serial`: one after another in one program). The longest one, drawn in software, uses all the processors allowed |
 | `nr_render_check` | the same; a frame waits until it fits into the share of the card of the last second (`--gpu N`, default 20) | the game runs once and every renderer draws the same frames, only those that lead to the picture, from a snapshot |
 | Direct3D renderers | — | compiled shaders are kept in `shaders/` in the settings folder, so only the first start compiles them |
 | `python scripts/limit.py COMMAND` | for everything else: builds (`limit.py ninja -j 4 -C build`), `ctest`, and with `--gpu 25` programs that draw | — |
@@ -119,7 +119,7 @@ renderers started again for every scene or kept.
 | `nr_scene_tests` (`scene`) | scene effects without a GPU: settings and quality levels written and read back, damaged `.hdr` and `.cube` files, the shader sources of every API, the programs compiled for DXR and Vulkan against their sources, what a cut of the camera starts again, prizes in the console's order and smoke by its distance, batching of semi-transparent primitives (the same result as one by one), scenery told from the backdrop, baked light, weather sound, dynamic resolution, the limit of the graphics card against a simulated one |
 | `nr_geometry_tests` (`geometry`) | the 3D built again, on a made-up track and model in RAM: the reader (damaged memory included), curved patches without cracks, the tree for the rays against every triangle, OBJ files (damaged ones included), pictures of the worn road, relief that grows without a jump, whole frames that leave RAM and VRAM untouched, what a prize puts on a car told from the car, the shield, the body of the tornado by night and by day, models without normals, the end of the backdrop, the camera of a replay |
 | `nr_render_check` (not in CTest: needs the disc and a graphics card) | the renderers against each other and against an earlier build ([below](#renderers-against-each-other-nr_render_check)) |
-| `nr_asset_tests` (`assets`) | PNG write/read, WAV reading, SPU-ADPCM encoding, re-encoding of the streams of a synthetic `.AV`, sample hash, texture identification, dump and replacement (palette, any palette, GPU-drawn areas), named cheat values |
+| `nr_asset_tests` (`assets`) | PNG write/read, WAV reading, SPU-ADPCM encoding, re-encoding of the streams of a synthetic `.AV`, sample hash, texture identification, dump and replacement (palette, any palette, GPU-drawn areas), named cheat values, lap and place of two players in two grids with the records in other places |
 | `nr_config_security` | configuration fault injection and atomic replacement |
 | `nr_font_security` | font bitmap sizes and allocation failures |
 | `nr_mod_security` | translation catalog parsing and unsafe paths |
@@ -154,6 +154,7 @@ packaging.
 | `session` | launcher session token: 32 hex digits, unique, accepted only when the command line and the environment match |
 | `color` | sRGB round trip; every tone curve keeps black and white, is monotonic and neutral on greys, keeps the hue of saturated yellow and does not crush dark purple; colour grade keeps grey luminance, does not clip saturated yellow and cyan, and is the identity at strength 0 |
 | `physics parts` | `engine.physics_parts`: values read, not enabled without the game's code, every step from 1 to 25 ticks handed out whole in parts no longer than asked |
+| `lost truck and lines` | `game.lost_truck` and `game.lost_lines`: values read, nothing enabled or written without the game's code; when a hit is "again by the same car" (contact that goes on, parted and back, too soon, forgotten, another car, too light, another race), never the line said last, silence while paused, speaking or in a hard crash |
 | `pgxp` | precision cache hit/miss, one entry for the same vertex, several depths kept on one pixel and chosen per polygon, a corner shared with the polygon before, no mixture of two frames, 20 000 vertices without replacement, expiry after `NR_PGXP_MAX_AGE` flips |
 | `pgxp cpu` | vertices the CPU derives: a corner next to a projected point, through words and through halves; no vertex out of a loop counter, out of two plain integers, or out of a copy older than `NR_PGXP_MAX_AGE` flips; halves that do not get out of step with one left alone; the corner of a puff on the pixels of other vertices has the distance of the puff |
 | `widescreen view` | the lens calculation of the widescreen view tests and the camera observer, which changes nothing while the GTE is not narrowed |
@@ -175,6 +176,7 @@ packaging.
 | memory card | Game Options > Load and Save > Save on a new card image: the image holds the `MC` header and the directory entry `BASLUS-01068` in use (0x51) |
 | RAM reserved for mods | 0x6000–0xBFFF stays zero up to the race without mods (neither the game nor the HLE kernel uses it) |
 | short parts of the cars' step | the scripted race with the steady step and `engine.physics_parts = fine`: two parts per step, the bodies tested in every one, the CPU at 2x, six cars in the race and at least four of them moving |
+| lost truck and lines | the truck chosen in the menu and raced (roster record, block of the disc loaded), a rival put before the player every two seconds: one line of event 17 is said, not three |
 | picture enhancements | the same race with 2× + AA 16x + 24-bit + bilinear + PGXP + CRT + ACES produces the same console VRAM |
 
 The data tests run with `engine.physics_step = original`, so the reference
@@ -193,7 +195,11 @@ ceilings in the same change.
 Typical time: under a second without data; about 8 minutes with data (four
 5 600-frame races: one single-player, two two-player, one with enhanced
 rendering) within a quarter of the computer. Last result, on the branch
-`claude-features-v5` (2026-12-30): 4,358 ok without the disc and 6,562 ok with
+`claude-features-v6` (2026-12-31): 4,645 ok without the disc and 6,864 ok with
+`NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest 12/12
+(GCC Release). The two-player races ran once more after that, with six checks
+added (lap and place of each player).
+Before that, on `claude-features-v5` (2026-12-30): 4,358 ok without the disc and 6,562 ok with
 `NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest 12/12
 (GCC Release here; in the CI GCC on Windows, GCC on Linux also with the
 sanitizers, and MSVC). Before that, on `claude-features-v3` (2026-12-28, with DXR): 986 ok without the disc and 3,139

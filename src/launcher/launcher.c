@@ -141,6 +141,8 @@ static bool settings_save(const settings *s)
     put(s, "game.language", "%s", o->language);
     put(s, "mods.load", "%s", o->mods_extra);
     put(s, "game.verify", "%d", o->verify ? 1 : 0);
+    if (o->lost_truck) put(s, "game.lost_truck", "%d", o->lost_truck); else put(s, "game.lost_truck", "off");
+    put(s, "game.lost_lines", "%d", o->lost_lines ? 1 : 0);
     put(s, "memcard.slot1", "%s", o->memcard_path[0]);
     put(s, "memcard.slot2", "%s", o->memcard_path[1]);
     put(s, "video.renderer", "%s", o->renderer);
@@ -1336,6 +1338,14 @@ static void tab_advanced(launcher *L)
         if (i != c) o->physics_parts = i ? NR_PARTS_FINE : 0;   /* a number from nrengine.ini stays */
     }
     {
+        static const int number[7] = { 0, 2, 6, 16, 24, 52, 86 };
+        const char *items[7];
+        items[0] = T(S_OFF); items[1] = "2"; items[2] = "6"; items[3] = "16"; items[4] = "24"; items[5] = "52"; items[6] = "86";
+        for (i = c = 0; i < 7; i++) if (number[i] == o->lost_truck) c = i;
+        o->lost_truck = number[combo_row(L, COL1, 8, T(S_LOST_TRUCK), T(S_H_LOST_TRUCK), T(S_C_LOST_TRUCK), NULL, items, 7, c)];
+    }
+    o->lost_lines = toggle_row(L, COL2, 5, T(S_LOST_LINES), T(S_H_LOST_LINES), T(S_C_LOST_LINES), o->lost_lines);
+    {
         lui *u = &L->u;
         char t[1200];
         lui_text(u, COL2, row_y(0) + 8, 15, LUI_DIM, T(S_FOLDERS));
@@ -1348,10 +1358,10 @@ static void tab_advanced(launcher *L)
         lui_help(u, T(S_BTN_OPEN_USER), T(S_H_OPEN_USER), NULL, NULL);
         if (lui_button(u, lui_r(u, COL2, row_y(3), 240, 30), T(S_BTN_OPEN_USER), false)) open_folder(nr_user_dir());
         snprintf(t, sizeof(t), "CPU: %d threads, RAM: %llu MiB", L->si.cpu_threads, (unsigned long long)(L->si.ram_total >> 20));
-        lui_text_fit(u, lui_px(u, COL2), lui_px(u, row_y(4) + 8), lui_px(u, 13), LUI_DIM, t, lui_px(u, 430));
+        lui_text_fit(u, lui_px(u, COL2), lui_px(u, row_y(4)), lui_px(u, 13), LUI_DIM, t, lui_px(u, 430));
         if (L->si.gpu_vram) snprintf(t, sizeof(t), "GPU: %s, %llu MiB", L->si.gpu_name[0] ? L->si.gpu_name : "?", (unsigned long long)(L->si.gpu_vram >> 20));
         else snprintf(t, sizeof(t), "GPU: memory unknown");
-        lui_text_fit(u, lui_px(u, COL2), lui_px(u, row_y(4) + 30), lui_px(u, 13), LUI_DIM, t, lui_px(u, 430));
+        lui_text_fit(u, lui_px(u, COL2), lui_px(u, row_y(4) + 19), lui_px(u, 13), LUI_DIM, t, lui_px(u, 430));
     }
     {
         /* other mods (asset packs, cheats) = mods.load; three rows here, more in nrengine.ini */

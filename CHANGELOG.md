@@ -18,8 +18,8 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
     was checked when read, so that only `%s` and `%d` in the places of the
     original got through; now such a text is never a format, there and in five
     more places that were not reported (`l10n_fill`);
-  - Vulkan: the description of the rays' data is a constant of its own instead
-    of a list cleared and filled again.
+  - Vulkan: the descriptions of what the shaders read are filled in full, so
+    nothing has to be cleared first.
 
 ## Unreleased (0.0.5-alpha; branch `claude-features-v5`, merged into `main` on 2026-12-30)
 

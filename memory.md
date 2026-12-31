@@ -132,7 +132,7 @@ seems to need one, stop and ask the user.
 - **Game tests:** set `NR_DISC` to the user's `.cue`; the `[game data]` group
   must reproduce the golden VRAM CRCs in `tests/golden_slus01068.txt`
   (`boot400=9B2E1255`, `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`,
-  `race2p_late5600=B35925F2`). It takes about 8 minutes within the load limit below. With
+  `race2p_late5600=B35925F2`). It takes about 9 minutes within the load limit below. With
   `NR_TEST_GEOMETRY=1` it also enforces the native progress ceilings in
   `tests/test_main.c`; lower them when a validated conversion improves them.
 - **CI:** `.github/workflows/security.yml` — unit (Linux/Windows), windows-gui
@@ -154,7 +154,9 @@ seems to need one, stop and ask the user.
   the existing style of each file.
 - **Documentation map:** `README.md` → `docs/` (`STATUS.md` is the current
   state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, `AUDIO.md`, `RAM_MAP.md`,
-  `FORMATS.md`, …) and `CHANGELOG.md`.
+  `FORMATS.md`, …) and `CHANGELOG.md`. How the game works inside, identifier by
+  identifier: `VEHICLES.md`, `TRACKS.md`, `SPEECH.md`, `TROPHIES.md`,
+  `SAVES.md`, `TEXTS.md`.
 - **No recompilation of the executable in the repository:** translating,
   decompiling or recompiling `SLUS_010.68` makes a derived work; never
   propose committing one. Native code is written from behaviour and checked
@@ -229,8 +231,8 @@ seems to need one, stop and ask the user.
   goes through every camera and prize, so it is the quickest test of the scene
   effects. Compare each picture with the console's own (`gpu_get_display`) of
   the same field: what flashes in ours for one picture and not in the console's
-  is a fault. The prize player 1 holds can be set at `801A4214`
-  (docs/RAM_MAP.md). Smoke, fire and the tornado are placed by distance, what
+  is a fault. The prize a player holds can be set at `+0x338` of its racer
+  record, found with `nr_gamestate_racer` (docs/RAM_MAP.md). Smoke, fire and the tornado are placed by distance, what
   belongs to a car by drawing order (docs/GRAPHICS.md, "The 3D built again").
   Where an improvement on the console is wanted (the solid body of the tornado,
   nothing seen through walls) the user calls it quality of life of the new
@@ -335,3 +337,6 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-30 — Claude (claude-features-v5) — faults seen in the user's six recordings of replays fixed (CHANGELOG.md); how to test the scene effects with a replay added to the working facts.
 - 2026-12-30 — Claude (claude-features-v5) — tornado and smoke by distance and over the lit picture; PGXP: halves out of step, the vertex read last, shared corners (docs/GRAPHICS.md, "PGXP").
 - 2026-12-30 — Claude (claude-features-v5) — every document brought up to date; merged into main at the user's request; Claude's next branch is claude-features-v6.
+- 2026-12-31 — Claude (claude-features-v6) — survey of the executable with Ghidra: docs/VEHICLES.md, TRACKS.md, SPEECH.md, TROPHIES.md, SAVES.md and TEXTS.md hold every identifier of vehicles, tracks, narrator, cups, saves and texts. Describe texts and lines there in our own words, never quote them. Laps, places and prizes of all racers are in the records listed at `800B12C0`: reach them with `nr_gamestate_racer`, never at a fixed address.
+- 2026-12-31 — Claude (claude-features-v6) — `src/native/extras.c`: the unused truck and the narrator's unused lines as quality of life, off by default; telemetry, cheats and `nrtool cars` corrected. New options of this kind go to the launcher's Advanced tab (first column full now) with their text in English and Portuguese.
+- 2026-12-31 — Claude (claude-features-v6) — every document checked against the code and brought up to date; merged into main at the user's request; Claude's next branch is claude-features-v7, for the lost truck as a vehicle of its own (docs/STATUS.md, item 11).

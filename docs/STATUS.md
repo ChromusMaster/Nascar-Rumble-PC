@@ -152,6 +152,17 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
 
+### Validated on the branch `claude-features-v6` (2026-12-31)
+
+| Item | How it was validated |
+|---|---|
+| Lap and place of the players (telemetry, cheats) | the scripted race of four laps at nine moments and a two-player race: as on the screen, where the old addresses showed another racer's lap; a race with a memory card: `6/6` on the screen, 6 now, 3 before; two grids made for the test, with the records in other places |
+| Lost truck (`game.lost_truck`) | chosen in the menu, in its three classes, with its own picture, name and number; driven in a race; the other trucks unchanged |
+| Lost lines (`game.lost_lines`) | a race in which a rival is put before the player every two seconds: one line, from the right clips, and no second one within 21 s; the rules one by one without the game |
+| Both off | the regression images are the same: `nrtests` 6,864 ok with the disc and `NR_TEST_GEOMETRY=1`, CTest 12/12 (GCC Release, warnings as errors) |
+| Launcher | both options in the Advanced tab, in English and Portuguese; every control and choice explained in every language (`NRLAUNCHER_TEST_AUDIT`) |
+| Not run | whole races by hand with either of them; every line by ear |
+
 ### Validated on the branch `claude-features-v5` (2026-12-30)
 
 The faults of the user's six recordings of replays ([CHANGELOG](../CHANGELOG.md)).
@@ -405,6 +416,7 @@ Each item may produce behaviour different from the real hardware.
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |
 | D14 | Enhanced renderers | widescreen changes what the game computes (the GTE projection while 3D is shown and, to match it, the game's horizontal view tests, which keep up to about 20 pixels past the edges; see [GRAPHICS.md](GRAPHICS.md#widescreen)); PGXP: polygons with unknown vertices drawn affine (0.13 % of the textured 3D area in the race); 60 fps mode changes the pace | only with enhancements on |
 | D15 | Physics step | the steady step (default) changes the game's timing on purpose: heavy scenes run slightly slower instead of taking longer steps | `original` restores the console behaviour |
+| D16 | Lost truck and lines | `game.lost_truck` puts a vehicle in the roster that the original never shows, in the place of a truck; `game.lost_lines` lets the narrator say six lines the original never says | none while they are off (default); the race itself is worked out the same with the lines on |
 
 ### Original behaviour reproduced on purpose
 
@@ -637,14 +649,18 @@ exit). None of these was triggered by the game in the tests.
 8. Document the CTRL/SHOC resource types and car/track formats for mods.
    Done on 2026-12-22: texture pages (`Cpag`), the track's centre line and
    mesh (`TCRV`, `TSEG`) and the car roster; on 2026-12-23 `TTEX` (texture
-   regions of the mesh) and `TCOL` (a colour table, not collision). Still
-   open: `TTXA`, `THOR`, `TIGR`, `TSUN`, scenery objects (`Cobj`, so the
-   rays of the 3D audio do not see them yet), car models.
-9. RAM: the race position of player 1 in a single-player race was found on
-   2026-12-23 (`801A41F6`, see [RAM_MAP.md](RAM_MAP.md)); in a two-player
-   race that byte does not follow the screen, and player 2's position, the
-   positions of the computer's cars and their lap counters were not found
-   (searches over 58 snapshots of a 4-lap race, see RAM_MAP.md).
+   regions of the mesh) and `TCOL` (a colour table, not collision). On
+   2026-12-31 a survey with Ghidra gave the purpose of nearly every resource
+   type, the scripts of the tracks, and every identifier of vehicles, tracks,
+   narrator, cups, saves and texts ([VEHICLES.md](VEHICLES.md),
+   [TRACKS.md](TRACKS.md), [SPEECH.md](SPEECH.md), [TROPHIES.md](TROPHIES.md),
+   [SAVES.md](SAVES.md), [TEXTS.md](TEXTS.md)). Still open: `TTXA`, `THOR`,
+   `TIGR`, `TSUN`, the inside of `Cobj` (so the rays of the 3D audio do not
+   see scenery objects yet) and of the sound effect banks.
+9. RAM: laps, places, times and prizes of all six racers were found on
+   2026-12-31 (`800B12C0`, see [RAM_MAP.md](RAM_MAP.md)). The telemetry, the
+   race test and the cheats `p1_lap` and `p2_lap`, which read fixed addresses
+   that were another racer's in some races, follow it since the same day.
 10. Audio: option D of the audio plan (recreating treble with an AI
    super-resolution model, as an asset pack) was set aside by the user on
    2026-12-22. Ideas left: a measured HRTF for the own engine (Steam Audio
@@ -653,6 +669,16 @@ exit). None of these was triggered by the game in the tests.
    objects (`Cobj`) in the ray scene (the materials of the track faces were
    added on 2026-12-23), shipping `phonon.dll` in packages (its licence
    and notices would have to go with it).
+11. **The lost truck as a vehicle of its own** (asked for by the user on
+   2026-12-31, next branch). Today it takes the place of one of the six
+   trucks. To have all 57: the roster moved to free memory with everything
+   that reads it, the selection screen (where the list turns round, a table of
+   56 × 18 bytes with no room after it), the handling (a number above 55 would
+   drive like a cup car), the draw of the opponents, and the saves (56 fits in
+   its byte, but the original does not know it: a vehicle it knows has to be
+   written in its place). Passwords need nothing: the trucks are always open.
+   What is known of each is in [VEHICLES.md](VEHICLES.md) and
+   [SAVES.md](SAVES.md).
 
 ### After the first beta: improvements over the original
 

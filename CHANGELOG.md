@@ -10,7 +10,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (claude-features-v6)
+## Unreleased (0.0.5-alpha; branch `claude-features-v6`, merged into `main` on 2026-12-31)
 
 - Three findings of GitHub's code scanning (CodeQL):
   - the launcher gave texts that may come from a translation file
@@ -20,6 +20,39 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
     more places that were not reported (`l10n_fill`);
   - Vulkan: the descriptions of what the shaders read are filled in full, so
     nothing has to be cleared first.
+- Quality of life of the new engine, off by default (launcher: Advanced):
+  - `game.lost_truck`: the disc holds a complete truck, number 3, that the
+    original never shows. It takes the place of one of the six trucks, in the
+    menus and in races;
+  - `game.lost_lines`: six lines of the narrator, for being hit again by the
+    same car, that a mistake in the original's code keeps silent.
+- Fixed: lap and place in the telemetry (F10, `--telemetry`), in the race test
+  and in the cheats `p1_lap` and `p2_lap` were another racer's in some races:
+  the engine read fixed addresses, and the records move with the grid. They
+  follow the player now, with two players too.
+- Fixed: `nrtool cars` listed 32 of the 56 vehicles, from the 24th on.
+- Documentation of how the game works inside, from a survey of the executable
+  with Ghidra (2026-12-31), checked with the engine's RAM, two real saves and
+  saves made for the test:
+  - [VEHICLES.md](docs/VEHICLES.md): all 56 vehicles (the earlier documents
+    had 32, starting at the wrong record), their resources, the 13 kinds of
+    handling, the racers of a race, and a truck on the disc that nobody
+    drives;
+  - [TRACKS.md](docs/TRACKS.md): the 21 tracks, the kinds of race, the script
+    language of the tracks and the nine hidden vehicles;
+  - [SPEECH.md](docs/SPEECH.md): the narrator's 55 events, when each may be
+    said, and the 498 clips by name, number and length;
+  - [TROPHIES.md](docs/TROPHIES.md): the eight cups, the trophies, and what
+    opens each class, locale, track and vehicle;
+  - [SAVES.md](docs/SAVES.md): the memory card file byte by byte and the
+    password bit by bit;
+  - [TEXTS.md](docs/TEXTS.md): the 285 menu texts by number, the 20 screens,
+    and the messages of the executable by address;
+  - [RAM_MAP.md](docs/RAM_MAP.md): laps, places, times and prizes of all
+    racers. Correction: `801A2E00`, `801A41F6` and `801A4214` belong to a place
+    on the grid, not to player 1;
+  - [FORMATS.md](docs/FORMATS.md): purpose of the resource types; speech plays
+    at 11,025 Hz.
 
 ## Unreleased (0.0.5-alpha; branch `claude-features-v5`, merged into `main` on 2026-12-30)
 

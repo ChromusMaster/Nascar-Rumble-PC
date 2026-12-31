@@ -70,12 +70,22 @@ only **non-expressive metadata**:
   kept;
 - VRAM CRC32 values for regression (`tests/golden_slus01068.txt`).
 
+The documents add identifiers: numbers, addresses, names of vehicles, tracks,
+files and streams, sizes, and what each thing does, in our own words
+([VEHICLES.md](VEHICLES.md), [TRACKS.md](TRACKS.md), [SPEECH.md](SPEECH.md),
+[TROPHIES.md](TROPHIES.md), [SAVES.md](SAVES.md), [TEXTS.md](TEXTS.md)). They
+never quote the game's texts, passwords or spoken lines, and give no pictures,
+sounds or code.
+
 None of these values allows rebuilding game content.
 
 ## Reverse engineering
 
 The documented formats and routines were found by observing the original
-program running on the engine, from the user's copy, for interoperability.
+program running on the engine, from the user's copy, for interoperability, and by
+reading its executable with a disassembler (Ghidra). What the disassembler
+writes is a translation of the game's code: it stays on the PC where it was
+made.
 Native routines are written from what a routine does, never as an
 instruction-by-instruction or register-level translation of its code.
 Routines without native code run through the instruction-level models,

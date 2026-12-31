@@ -590,14 +590,32 @@ of every block are kept. Returns how many streams were replaced.
 
 ### `bool nr_gamestate_read(psx *p, int player, nr_gamestate *s)` / `void nr_gamestate_format(...)`
 
-Speed and lap of human player 0 or 1, following the player car pointer
-([RAM_MAP.md](RAM_MAP.md)), and the race position of player 1 in a
-single-player race (`position`, 0 when unknown); false when there is no
-such car (menus, one player). Reads only.
+Speed, lap and race position of human player 0 or 1, following the player car
+pointer and the player's racer record ([RAM_MAP.md](RAM_MAP.md)); `position`
+is 0 when unknown; false when there is no such car (menus, one player). Reads
+only.
 
-### `bool nr_gamestate_cheat(const char *name, int value, u8 *type, u32 *addr, u16 *v)`
+### `u32 nr_gamestate_racer(psx *p, u32 car)`
 
-Turns a named cheat value (`p1_lap`, `p2_lap`) into a code (8-bit write).
+Address of the racer record of a car (lap, place, times: `NR_GS_RACER_*`), 0
+when the car is not in the race. The records lie where the grid put them, so
+nothing may read them at a fixed address.
+
+### `int nr_gamestate_cheat(const char *name, int value, u16 *v)` / `void nr_gamestate_apply(psx *p, int cheat, u16 v)`
+
+The first turns a named cheat value (`p1_lap`, `p2_lap`) into its number and
+the value to keep, -1 when it knows neither; the second writes it where the
+game keeps it now, every frame.
+
+## native/extras.c — what the original left unused
+
+`nr_extras_register(p, lost_truck, lost_lines)` puts the unused truck in the
+roster and hooks the contact between two cars for the narrator's unused lines
+(both options in [CONFIG.md](CONFIG.md#4-nrengineini)); called after the mods
+are attached and only with the reference executable.
+`nr_extras_state_loaded(p)` writes the trucks again after a snapshot.
+`nr_lost_truck_parse(v)` reads the option; `nr_extras_lines_given()` and
+`nr_extras_lines_unchecked(p)` are for the tests.
 
 ## formats — textures, tracks, audio, PNG
 

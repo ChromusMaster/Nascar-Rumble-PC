@@ -11,10 +11,17 @@
 #define NR_GS_PLAYER_CARS 0x800B6188u   /* human players' car pointers, one every 0x40 bytes */
 #define NR_GS_CAR_SPEED   0xCCu         /* u16: the speedometer value (mph) */
 #define NR_GS_CAR_CONTROL 0x22u         /* u8: 0x01 / 0x11 for a car the race updates */
-#define NR_GS_LAP_BASE    0x801A2E00u   /* u8 lap counter (0 = first lap), one block per human player */
-#define NR_GS_LAP_STRIDE  0x1404u
-#define NR_GS_P1_POSITION 0x801A41F6u   /* u8: player 1's race position - 1, single-player races only */
-#define NR_GS_ROSTER      0x800AA700u   /* 32 cars x 12 bytes: name, number, model, rating, class */
+#define NR_GS_ROSTER      0x800AA5ECu   /* 56 vehicles x 12 bytes: name, number, model, rating, blocking */
+#define NR_GS_ROSTER_COUNT 56
+
+/* racers: one record each, listed in race order (first to last). The records
+ * lie wherever the grid put them, so they are always reached through the list */
+#define NR_GS_RACER_COUNT 0x800AF7CCu   /* u32: how many */
+#define NR_GS_RACER_LIST  0x800B12C0u   /* their addresses */
+#define NR_GS_RACERS_MAX  6
+#define NR_GS_RACER_CAR   0x000u        /* u32: the car (race object) */
+#define NR_GS_RACER_PLACE 0x31Au        /* u8: race position - 1 */
+#define NR_GS_RACER_LAPS  0x328u        /* u32: laps completed (0 on the first lap) */
 
 /* race objects: records of 0xFC bytes (the six cars and other objects),
  * reached through a list; where they lie differs from track to track */
@@ -55,7 +62,7 @@ typedef struct {
     u16 speed_mph;    /* what the speedometer shows */
     u8 lap;           /* laps completed (0 on the first lap) */
     u8 control;       /* car + 0x22 */
-    u8 position;      /* race position (1 = first); 0 when unknown (two-player races) */
+    u8 position;      /* race position (1 = first); 0 when unknown */
 } nr_gamestate;
 
 typedef struct {
@@ -83,12 +90,16 @@ typedef struct {
 
 /* player 0 or 1 (two players); false when not in a race */
 bool nr_gamestate_read(psx *p, int player, nr_gamestate *s);
-/* one line for the overlay or a log, e.g. "P1 105 mph  lap 1  pos 4" (the
- * position only in single-player races) */
+/* the racer record of a car (NR_GS_RACER_*), 0 when it is not in the race */
+u32 nr_gamestate_racer(psx *p, u32 car);
+/* one line for the overlay or a log, e.g. "P1 105 mph  lap 1  pos 4" */
 void nr_gamestate_format(const nr_gamestate *s, int player, char *out, size_t n);
-/* named cheat of mods/<name>/cheats.txt ("name = value") -> a code applied
- * every frame (type 0x80 16-bit or 0x30 8-bit write). False if unknown. */
-bool nr_gamestate_cheat(const char *name, int value, u8 *type, u32 *addr, u16 *v);
+/* named cheat of mods/<name>/cheats.txt ("name = value"): its number and the
+ * value to keep, -1 if the name or the value is not known ... */
+int nr_gamestate_cheat(const char *name, int value, u16 *v);
+/* ... written where the game keeps it now, every frame; nothing when not in a
+ * race (the place changes from race to race) */
+void nr_gamestate_apply(psx *p, int cheat, u16 v);
 /* address of race object i, 0 when there is none (or it cannot be one) */
 u32 nr_gamestate_object(psx *p, int i);
 /* the cars of the race (human and computer); returns how many */

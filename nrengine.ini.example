@@ -24,6 +24,14 @@
 ;
 ; 1 = check the CRC32 of every disc file at start (slower start)
 verify = 0
+;
+; --- What the original left unused (off by default) ---
+; The disc holds a complete truck, number 3, that the game never shows. It
+; takes the place of truck 2, 6, 16, 24, 52 or 86, in menus and races.
+lost_truck = off
+; The narrator has lines for being hit again by the same car that a mistake in
+; the original keeps silent. 1 = he says them.
+lost_lines = 0
 
 [mods]
 ; Other folders of mods/ (comma separated): asset packs (textures, sounds,

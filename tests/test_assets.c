@@ -239,20 +239,61 @@ static void test_textures(void)
     rm_dir("nrtest_pack");
 }
 
+/* laps and places belong to the players wherever they start: the same two
+ * players in two grids, with the records in other places */
+static void test_gamestate(void)
+{
+    static const u32 car[4] = { 0x80100000u, 0x80100200u, 0x80100400u, 0x80100600u };
+    static const u32 rec[4] = { 0x80110000u, 0x801106ACu, 0x80120000u, 0x80110D58u };
+    static const u8 order[2][4] = { { 2, 0, 3, 1 }, { 1, 3, 2, 0 } };   /* cars from first to last; 0 and 1 are the players */
+    psx *p = psx_create();
+    nr_gamestate g;
+    u16 v = 0;
+    int id1, id2, grid, k;
+    CHECK(p != NULL);
+    if (!p) return;
+    id1 = nr_gamestate_cheat("p1_lap", 3, &v);
+    CHECK(id1 >= 0 && v == 2);
+    id2 = nr_gamestate_cheat("P2_LAP", 1, &v);
+    CHECK(id2 >= 0 && id2 != id1 && v == 0);
+    CHECK(nr_gamestate_cheat("p1_lap", 0, &v) < 0 && nr_gamestate_cheat("p1_lap", 100, &v) < 0 && nr_gamestate_cheat("speed", 5, &v) < 0);
+    nr_gamestate_apply(p, id1, 2);                   /* no race: nothing to write */
+    CHECK(!nr_gamestate_read(p, 0, &g) && nr_gamestate_racer(p, car[0]) == 0);
+    for (grid = 0; grid < 2; grid++) {
+        for (k = 0; k < 4; k++) {
+            u32 r = rec[(k + grid) & 3];
+            int c = order[grid][k];
+            psx_ram_w8(p, car[c] + NR_GS_CAR_CONTROL, c < 2 ? 0x01 : 0x11);
+            psx_ram_w16(p, car[c] + NR_GS_CAR_SPEED, (u16)(100 + c));
+            psx_ram_w32(p, r + NR_GS_RACER_CAR, car[c]);
+            psx_ram_w8(p, r + NR_GS_RACER_PLACE, (u8)k);
+            psx_ram_w32(p, r + NR_GS_RACER_LAPS, (u32)(c + 1));
+            psx_ram_w32(p, NR_GS_RACER_LIST + (u32)k * 4u, r);
+        }
+        psx_ram_w32(p, NR_GS_RACER_COUNT, 4);
+        psx_ram_w32(p, NR_GS_PLAYER_CARS, car[0]);
+        psx_ram_w32(p, NR_GS_PLAYER_CARS + 0x40u, car[1]);
+        CHECK(nr_gamestate_read(p, 0, &g) && g.speed_mph == 100 && g.lap == 1 && g.position == (grid ? 4 : 2));
+        CHECK(nr_gamestate_read(p, 1, &g) && g.speed_mph == 101 && g.lap == 2 && g.position == (grid ? 1 : 4));
+        nr_gamestate_apply(p, id1, 7);
+        CHECK(nr_gamestate_read(p, 0, &g) && g.lap == 7);
+        CHECK(nr_gamestate_read(p, 1, &g) && g.lap == 2);
+        nr_gamestate_apply(p, id2, 9);
+        CHECK(nr_gamestate_read(p, 1, &g) && g.lap == 9);
+        for (k = 0; k < 4; k++) if (order[grid][k] >= 2) CHECK(psx_ram_r32(p, nr_gamestate_racer(p, car[order[grid][k]]) + NR_GS_RACER_LAPS) == (u32)(order[grid][k] + 1));
+    }
+    psx_ram_w32(p, NR_GS_RACER_COUNT, 7);            /* not a race of this game: no lap, no place */
+    CHECK(nr_gamestate_read(p, 0, &g) && g.lap == 0 && g.position == 0);
+    psx_destroy(p);
+}
+
 int main(void)
 {
     test_png();
     test_audio();
     test_streams();
     test_textures();
-    {
-        u8 type;
-        u32 addr;
-        u16 v;
-        CHECK(nr_gamestate_cheat("p1_lap", 3, &type, &addr, &v) && type == 0x30 && addr == NR_GS_LAP_BASE && v == 2);
-        CHECK(nr_gamestate_cheat("P2_LAP", 1, &type, &addr, &v) && addr == NR_GS_LAP_BASE + NR_GS_LAP_STRIDE && v == 0);
-        CHECK(!nr_gamestate_cheat("p1_lap", 0, &type, &addr, &v) && !nr_gamestate_cheat("speed", 5, &type, &addr, &v));
-    }
+    test_gamestate();
     printf("assets: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -20,11 +20,36 @@ Confidence: **[V]** checked here as described; **[H]** not checked.
 | `800B6188` | `u32` ×2, every `0x40` bytes | pointer to the car of human player 1 (and player 2 at `800B61C8`); 0 when there is none | [V] |
 | car `+0x22` | `u8` | `0x01` / `0x11` for a car the race updates | [V] |
 | car `+0xCC` | `u16` | speed shown by the speedometer, in mph | [V] |
-| `801A2E00` | `u8` | laps completed by player 1: 0 on the first lap | [V] |
-| `801A2E00 + 0x1404` | `u8` | the same for player 2 (one block per human player, not per car) | [H] |
-| `801A4214` | `u8` | the prize player 1 holds, 255 = none: 0 drum, 1 freeze, 2 shield, 3 explosion, 4 oil, 5 storm, 6 tyre protection, 7 tornado, 9 a red plate in front of the car, 10 shock wave (names after icon and effect; found on 2026-12-30 in snapshots with and without the icon, and by writing it; 8 showed nothing) | [V] |
-| `801A41F6` | `u8` | race position of player 1 minus 1 in a **single-player** race (`2` while the screen shows `3/6`) | [V] |
-| `800AA700` | 32 × 12 bytes | car roster (also in the executable): name pointer, car number (`u16`), model, rating, class; `nrtool cars` lists it | [V] |
+| `800B12C0` | `u32` × 6 | the racers **in race order**, first to last: pointers to their records ([below](#cars-in-motion-v)) with laps, place, times and prize | [V] |
+| `800AF7CC` | `u32` | how many racers there are | [V] |
+| `800AF748` | `u32` | race clock, 1/300 s; the start is at 900 | [V] |
+| `801A2E00`, `801A4204` | `u8` | laps completed by racer 5 and by racer 2 of the grid; **not** always the players' (see the correction below) | [V] |
+| `801A4214`, `801A41F6` | `u8` | prize held and place minus 1 of racer 2 of the grid, which is player 1 in the scripted race without a memory card | [V] |
+| `800AA5EC` | 56 × 12 bytes | roster of vehicles (also in the executable): [VEHICLES.md](VEHICLES.md#roster-v) | [V] |
+| `800B0E40` | `u8`, then 6 × 8 bytes from `800B0E41` | the racers: who drives, vehicle, class, team, level: [VEHICLES.md](VEHICLES.md#racers-of-a-race-v) | [V] |
+| `800B7068` to `800B8D17` | record | the player's profile, the part that is saved: [SAVES.md](SAVES.md#the-file-v) | [V] |
+| `800B7135` | 36 bytes | progress: classes, locales, cups, vehicles: [TROPHIES.md](TROPHIES.md#progress-v) | [V] |
+| `800B7115`, `800B7159` and others | `u8` | kind of race, class, power-ups, laps: [TRACKS.md](TRACKS.md#kinds-of-race-e) | [E] |
+| `800AF744` | `u32` | pointer to the variables the scripts of the tracks use (`u32` each): 2 class, 3 players, 5 laps, 19 bonus vehicles found, 22 power-ups, 24 replay | [V] |
+| `800B0F40` | 55 × 8 bytes | the narrator's events: [SPEECH.md](SPEECH.md#clips-and-events) | [V] |
+| `800AF8C0 + 4 × k` | `u32` | camera of player k: 0 standard, 1 behind, 2 close behind, 3 bumper | [E] |
+| `800AF950` | `u32` | record of the menus: `+0` screen, `+2` the one before ([TEXTS.md](TEXTS.md#screens)) | [V] |
+
+**Correction of 2026-12-31: laps, places and prizes of everybody.** Each racer
+has a record of `0x6AC` bytes and `800B12C0` lists them in race order. The
+fixed addresses this map gave for "player 1" belong to a **place on the grid**:
+`801A2E00` to racer 5, `801A41F6` and `801A4214` to racer 2, `801A4204` (given
+as player 2's laps) to racer 2 as well. In the scripted race without a memory
+card player 1 is racer 2, so place and prize were right, but the lap was not: at
+frame 12,600 `801A2E00` holds 1 while the screen shows `lap 1/4`, and the
+player's own counter holds 0. With a memory card the player may start
+elsewhere (racer 3 in the run checked), and then none of the three is the
+player's. The mistake was this map's and the engine's, not the game's: the
+game itself always goes through the pointers. The way that always works, and
+the one the telemetry, the race test and the cheats `p1_lap` and `p2_lap` use
+since 2026-12-31 (`nr_gamestate_racer`): take the player's race object from
+`800B6188` (`800B61C8` for player 2) and look for the record in `800B12C0`
+whose first word is that address.
 
 ### Race objects (cars) [V]
 
@@ -67,6 +92,16 @@ and by writing speed and direction (the car went where it was sent).
 | `+0x180` | `u8` | bit 0 the body touched a wall, bit 1 the ground or another car |
 | `+0x18C` | 3 × `s32` | speed along the world's axes |
 | `+0x1A0` | `s32` | how high the car may be above the ground, world units |
+| `+0x318` | `s16` | point of the track's centre line the car is at |
+| `+0x31A`, `+0x31B` | `u8` | place in the race minus 1, and the one before |
+| `+0x31C`, `+0x320` | `u32` | how long it has had this place, and had the one before (1/300 s) |
+| `+0x324` | `s32` | points of the centre line driven in this lap |
+| `+0x328` | `u32` | laps completed: 0 on the first lap |
+| `+0x32C` | `u32` | race clock when this lap began |
+| `+0x330` | `u32` | race clock at the finish minus 900; 0 while racing |
+| `+0x334` | `u32` | best lap, 1/300 s |
+| `+0x338` | `s8` | power-up held, −1 none: numbers and names in [SPEECH.md](SPEECH.md#events) |
+| `+0x33A` | `u16` | effects on the car, one bit per power-up number |
 
 The race object's `+0x10` and `+0x11` are the stretch and the face of the track
 under the car (`0xFF`: none), `+0x12` its place along the track and `+0x7C` the
@@ -178,6 +213,14 @@ behaves like lap counters (same start, never decreasing, at least three
 going up at different times). The game may keep the computer's progress as
 a distance along the track and work out positions when it draws them.
 
+**Found on 2026-12-31** by reading the routine that sorts the racers
+(`8002FC9C`): all of it is in the records that `800B12C0` lists in race order
+(table above). Checked at nine moments of the 4-lap race and one of a
+two-player race: order, place and lap of both players matched the screen (`5/6`
+and `6/6` with two players), and the laps of the computer's cars went up one by
+one. The search could not find them because one of the six records lies apart
+from the other five, so no regular stride reaches them all.
+
 How they were checked (2026-12-22, scripted single race, frames 5,590 to
 16,000):
 
@@ -191,7 +234,8 @@ How they were checked (2026-12-22, scripted single race, frames 5,590 to
   38 mph at frame 5,599 while the RAM holds 39 at frame 5,600 (the race test
   checks this value);
 - `801A2E00` went 0 → 1 → 2 as the HUD went from lap 1 to lap 3
-  (frames 9,000 → 10,000 and 15,000 → 16,000);
+  (frames 9,000 → 10,000 and 15,000 → 16,000), with a memory card; without one
+  it is the counter of another racer (correction above);
 - the fixed speed addresses of the other project (`800B2D64`, `800C0A28`)
   do **not** hold the speed in this race: the car structure moves between
   races, which is why the engine follows the pointer.
@@ -207,4 +251,4 @@ human, camera at 169886, 35393, 683449, 6 voices placed.
 
 | Name | Effect |
 |---|---|
-| `p1_lap = N`, `p2_lap = N` | keeps player 1's / 2's lap counter at lap N (1 = first lap) every frame |
+| `p1_lap = N`, `p2_lap = N` | keeps player 1's / 2's lap counter at lap N (1 = first lap) every frame, wherever the player started |

@@ -22,18 +22,18 @@ Confidence: **[V]** checked here as described; **[H]** not checked.
 | car `+0xCC` | `u16` | speed shown by the speedometer, in mph | [V] |
 | `800B12C0` | `u32` × 6 | the racers **in race order**, first to last: pointers to their records ([below](#cars-in-motion-v)) with laps, place, times and prize | [V] |
 | `800AF7CC` | `u32` | how many racers there are | [V] |
-| `800AF748` | `u32` | race clock, 1/300 s; the start is at 900 | [V] |
+| `800AF748` | `u32` | race clock, 1/300 s; the start is at 900. Every step takes it from `800AF738`, which the timer interrupt counts, and keeps the one before in `800AF718`: to move the clock, change the three | [V] |
 | `801A2E00`, `801A4204` | `u8` | laps completed by racer 5 and by racer 2 of the grid; **not** always the players' (see the correction below) | [V] |
 | `801A4214`, `801A41F6` | `u8` | prize held and place minus 1 of racer 2 of the grid, which is player 1 in the scripted race without a memory card | [V] |
 | `800AA5EC` | 56 × 12 bytes | roster of vehicles (also in the executable): [VEHICLES.md](VEHICLES.md#roster-v) | [V] |
 | `800B0E40` | `u8`, then 6 × 8 bytes from `800B0E41` | the racers: who drives, vehicle, class, team, level: [VEHICLES.md](VEHICLES.md#racers-of-a-race-v) | [V] |
 | `800B7068` to `800B8D17` | record | the player's profile, the part that is saved: [SAVES.md](SAVES.md#the-file-v) | [V] |
 | `800B7135` | 36 bytes | progress: classes, locales, cups, vehicles: [TROPHIES.md](TROPHIES.md#progress-v) | [V] |
-| `800B7115`, `800B7159` and others | `u8` | kind of race, class, power-ups, laps: [TRACKS.md](TRACKS.md#kinds-of-race-e) | [E] |
+| `800B7115`, `800B7159` and others | `u8` | kind of race, class, power-ups, laps: [TRACKS.md](TRACKS.md#kinds-of-race-v) | [V] |
 | `800AF744` | `u32` | pointer to the variables the scripts of the tracks use (`u32` each): 2 class, 3 players, 5 laps, 19 bonus vehicles found, 22 power-ups, 24 replay | [V] |
 | `800B0F40` | 55 × 8 bytes | the narrator's events: [SPEECH.md](SPEECH.md#clips-and-events) | [V] |
 | `800AF8C0 + 4 × k` | `u32` | camera of player k: 0 standard, 1 behind, 2 close behind, 3 bumper | [E] |
-| `800AF950` | `u32` | record of the menus: `+0` screen, `+2` the one before ([TEXTS.md](TEXTS.md#screens)) | [V] |
+| `800AF950` | `u32` | record of the menus: `+0` screen, `+2` the one before ([TEXTS.md](TEXTS.md#screens)), `+8` the line the cursor is on | [V] |
 
 **Correction of 2026-12-31: laps, places and prizes of everybody.** Each racer
 has a record of `0x6AC` bytes and `800B12C0` lists them in race order. The
@@ -95,7 +95,7 @@ and by writing speed and direction (the car went where it was sent).
 | `+0x318` | `s16` | point of the track's centre line the car is at |
 | `+0x31A`, `+0x31B` | `u8` | place in the race minus 1, and the one before |
 | `+0x31C`, `+0x320` | `u32` | how long it has had this place, and had the one before (1/300 s) |
-| `+0x324` | `s32` | points of the centre line driven in this lap |
+| `+0x324` | `s32` | points of the centre line driven in this lap; when they reach the number of points of the track the lap is complete (routine at `8003014C`) |
 | `+0x328` | `u32` | laps completed: 0 on the first lap |
 | `+0x32C` | `u32` | race clock when this lap began |
 | `+0x330` | `u32` | race clock at the finish minus 900; 0 while racing |

@@ -116,7 +116,7 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `game.gamedata` | — | another `gamedata` folder |
 | `game.language` | — | language folder in `mods/Language` ([MODS.md](MODS.md)) |
 | `game.verify` | 0 | 1 = check the CRC32 of every disc file at start |
-| `game.lost_truck` | `off` | the complete truck, number 3, that the original has on the disc and never shows: `2`, `6`, `16`, `24`, `52` or `86` = the number of the truck whose place it takes, in the menus and in races ([VEHICLES.md](VEHICLES.md#model-35-a-truck-without-a-driver-e)). Saves work with and without it: the vehicle keeps its place in the list |
+| `game.lost_truck` | `off` | the complete truck, Jay Sauter's number 3, that the original has on the disc and never shows: `2`, `6`, `16`, `24`, `52` or `86` = the number of the truck whose place it takes, in the menus and in races ([VEHICLES.md](VEHICLES.md#model-35-the-lost-truck-number-3-e)). Saves work with and without it: the vehicle keeps its place in the list |
 | `game.lost_lines` | 0 | 1 = the narrator says the lines for being hit again by the same car, which a mistake in the original keeps silent ([SPEECH.md](SPEECH.md#events)) |
 | `mods.load` | — | other folders of `mods/`, comma separated (the launcher's Advanced tab switches them) |
 | `mods.dump_assets` | — | folder where the textures and sounds the game uses are written ([MODS.md](MODS.md#asset-packs)) |

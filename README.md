@@ -116,19 +116,19 @@ refused native calls and frames identical to the standard engine. See the
 | Anisotropic filtering up to 16x and dynamic resolution (GPU renderers) | ✅ |
 | Scene effects (GPU renderers, off by default): ambient occlusion and bounced light, sun shadows, reflections, highlights by surface, fog and light shafts, clouds, rain and snow, TAA/TSR/SMAA, motion blur, depth of field, bloom and lens effects, `.hdr` sky, `.cube` colour tables; the HUD stays sharp over them ([GRAPHICS.md](docs/GRAPHICS.md#scene-effects)) | ✅ four tracks checked |
 | The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks, smoke, fire and the tornado in their place, behind what stands before them; reflection probe and ray tracing on any card (OpenGL, Vulkan, Direct3D 10–12), by its ray tracing units on Direct3D 12 and Vulkan; models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ four tracks checked |
-| Two-player split screen | Two scripted runs reached racing. Full races remain open. |
-| Full races to the results screen, championship, every track and car | one-lap race to the results validated; the rest ⏳ not walked through systematically |
+| Every game mode to its end: results, points, trophies, everything that is unlocked, the 21 tracks ([table](#game-modes)) | ✅ by program; whole races by hand in a window pending |
 | Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
 | PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12 | ✅ |
 
-Last verification (2026-12-31, branch `claude-features-v6`, Windows, GCC
-16.2 + SDL3, warnings as errors; MSVC, and GCC on Linux with the sanitizers, in
-the CI): every program builds with GCC, all 12 test programs pass, and the game
-suite with the reference disc (6,864 checks with `NR_TEST_GEOMETRY=1`)
-reproduces the golden
-VRAM checksums (`boot400=9B2E1255`, `race5600=6FA475B2`,
-`race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`). The GPU renderers
+Last verification (2026-12-31, branch `claude-features-v7`, Windows, GCC
+16.2 + SDL3, warnings as errors): every program builds, all 12 test programs
+pass, and the game suite with the reference disc (8,894 checks with
+`NR_TEST_GEOMETRY=1`) reproduces the golden VRAM checksums (`boot400=9B2E1255`,
+`race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`)
+and those of the results, points, unlocks and records of 59 races ended, with the
+native routines and without them. The CI (MSVC, and GCC on Linux with the
+sanitizers) ran last on `claude-features-v6`. The GPU renderers
 were compared with each other on 2026-12-30 in 20 scenes, Vulkan and ray tracing by the card
 included, and in 8 with DLSS, FSR 2 and FSR 3, without a failure (numbers in
 [GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-30)). All of it ran within a
@@ -137,6 +137,33 @@ quarter of the processor and of the graphics card
 The complete list of differences
 and pending work is in [docs/STATUS.md](docs/STATUS.md); the history is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### Game modes
+
+Played on the engine from the menus to the end and back (2026-12-31); how, and
+what stays open, is in [docs/STATUS.md](docs/STATUS.md#game-modes).
+
+| Mode | Status |
+|---|---|
+| Single Race: 21 tracks, Kid Play to Elite, alone or with a Cyber Driver | ✅ |
+| Championship in Rookie: six cups from an empty profile, each opens what it should, the last one Pro | ✅ |
+| Championship in Pro and in Elite: six cups each, Elite and the Grand Champion's video opened | ✅ |
+| Legend championships: Rookie, Pro and Elite | ✅ |
+| Wild Card Cup, EA Cup (EA Sports Car), Fast Track | ✅ |
+| Teams: Cyber Driver, two players as a team, two teams | ✅ |
+| Time Trial, Showdown | ✅ |
+| Two players: Single Race, championship, Time Trial, Showdown | ✅ |
+| Showcase (four videos), Hall of Champs, password | ✅ |
+| Memory card: the game asks to save what was won (with No chosen, as in the original) and loads it by itself when switched on | ✅ |
+| Any of them by a person in a window, whole races | ⏳ |
+| Compared with a real console | ⏳ |
+
+✅ means that a program played it with the controller: some races driven whole,
+in most of them the racers put at the last metres of the last lap. The game's
+own code does the rest. `nrtests` repeats the main ones on every run, results,
+points and unlocks included.
+
+### Platforms
 
 | Platform | Status |
 |---|---|

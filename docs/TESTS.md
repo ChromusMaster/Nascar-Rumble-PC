@@ -19,7 +19,7 @@ they do not need more:
 
 | Tool | How it keeps to it | Why it is not slower |
 |---|---|---|
-| `nrtests` with `NR_DISC` | limits itself to a quarter of the processors, below normal priority (not on a CI machine; `NR_NO_LIMIT=1` turns it off) | the checks with the game's data are nine runs that do not depend on each other: they run side by side, each in a program of its own (`--serial`: one after another in one program). The longest one, drawn in software, uses all the processors allowed |
+| `nrtests` with `NR_DISC` | limits itself to a quarter of the processors, below normal priority (not on a CI machine; `NR_NO_LIMIT=1` turns it off) | the checks with the game's data are fourteen runs that do not depend on each other: they run side by side, each in a program of its own (`--serial`: one after another in one program). The longest one, drawn in software, uses all the processors allowed |
 | `nr_render_check` | the same; a frame waits until it fits into the share of the card of the last second (`--gpu N`, default 20) | the game runs once and every renderer draws the same frames, only those that lead to the picture, from a snapshot |
 | Direct3D renderers | — | compiled shaders are kept in `shaders/` in the settings folder, so only the first start compiles them |
 | `python scripts/limit.py COMMAND` | for everything else: builds (`limit.py ninja -j 4 -C build`), `ctest`, and with `--gpu 25` programs that draw | — |
@@ -88,6 +88,7 @@ Peaks are of one second.
 | The same with `tests/upscale_cases.txt`, 8 scenes, Direct3D 12 and Vulkan (`--gpu 5`, 480 lines) | 10 minutes | within its quarter | peak 13% |
 | 2026-12-30: `ctest` | 5 s | peak 6% | — |
 | 2026-12-30: `nrtests` with the disc and `NR_TEST_GEOMETRY=1` | 512 s | within its quarter | — |
+| 2026-12-31: `nrtests` with the disc, fourteen runs (with `NR_TEST_GEOMETRY=1`) | 800 to 890 s (703 s) | within its quarter | — |
 | 2026-12-30: the 20 scenes, one program per scene (`--gpu 15`) | 8 minutes | within its quarter | average of the busiest scene 12% |
 | 2026-12-30: the 8 scenes of the upscalers (`--gpu 15`) | 3 minutes | within its quarter | average of the busiest scene 8% |
 
@@ -179,7 +180,24 @@ packaging.
 | RAM reserved for mods | 0x6000–0xBFFF stays zero up to the race without mods (neither the game nor the HLE kernel uses it) |
 | short parts of the cars' step | the scripted race with the steady step and `engine.physics_parts = fine`: two parts per step, the bodies tested in every one, the CPU at 2x, six cars in the race and at least four of them moving |
 | lost truck and lines | the truck chosen in the menu and raced (roster record, block of the disc loaded), a rival put before the player every two seconds: one line of event 17 is said, not three |
+| `drive` | a race of four laps driven to the end with the controller alone (`play_drive` steers towards the centre line): places, times and best laps that agree with each other, the clock of the race against the fields shown, the new records of the track, the main menu again |
+| `cups` | the six championships of Rookie from an empty profile with a memory card in slot 1: what is closed cannot be chosen; three races each, points 10, 8, 6, 4, 2 and 1 added up race after race, the table in order; after every cup **exactly** what it opens (all 36 bytes of the progress), the record with its trophy, the game asks and saves, over the older save too; the file on the card (progress, records, both sums); the console switched on again: everything loaded, Pro and the EA Cup start; another console without a card: the password of the first gives the same progress. The Hall of Champs opens and closes |
+| `classes` | the sixth cup of Pro (opens Elite) and of Elite (opens the Grand Champion's video; the four videos of the Showcase move and read from the disc), a Legend in Elite (counts for the lower classes), the Wild Card and the six races of the EA Cup (opens the EA Sports Car). The five cups before and what they open are written into the memory first |
+| `modes` | one player: Single Race in Kid Play and Rookie, with a Cyber Driver, Time Trial, Showdown; a championship in second place (silver, opens nothing) and one with a Cyber Driver (gold as a team) |
+| `modes2p` | two players: Single Race standard, as a team and with Cyber Drivers, Time Trial, Showdown; a championship as a team; one under the time of the Fast Track, which opens Pro at once |
 | picture enhancements | the same race with 2× + AA 16x + 24-bit + bilinear + PGXP + CRT + ACES produces the same console VRAM |
+
+The five runs that play to the end (`tests/test_play.c`, with the player in
+`tests/play.c`) wait for what the game shows, not for fixed frames. But for
+`drive`, they do not drive the laps: once the race runs, the racers are put one
+after the other at the last metres of their last lap, and the clock is moved
+(a total of three seconds would open the Fast Track). Those are the only values
+written; crossing the line, places, times, points, records and what opens are the
+game's own work. Each one also gives a CRC32 of all results on the way and of
+the progress and records at the end, compared with a reference. It must be the
+same with `NR_TEST_GEOMETRY=1`: a native routine that changes a time by a
+hundredth of a second, or a point, fails. They also fail when the game asks for
+something the engine does not have.
 
 The data tests run with `engine.physics_step = original`, so the reference
 values describe the console behaviour. References are in
@@ -194,10 +212,14 @@ to the instruction-level models, and match
 raises either count fails. When a validated conversion lowers them, lower the
 ceilings in the same change.
 
-Typical time: under a second without data; about 9 minutes with data (six
+Typical time: under a second without data; 12 to 13 minutes with data (six
 5 600-frame races: two single-player, two two-player, one with the lost truck
-and lines, one with enhanced rendering, by far the longest) within a quarter of
-the computer. Last result, on the branch
+and lines, one with enhanced rendering, by far the longest; and the five runs
+that end 59 races) within a quarter of the computer. Last result, on the
+branch `claude-features-v7` (2026-12-31): 4,645 ok without the disc, 6,784 with it
+and 8,894 with `NR_TEST_GEOMETRY=1`, zero failures, the same regression values;
+CTest 12/12 (GCC Release). The run with `NR_TEST_GEOMETRY=1` was made before the
+password was added to `cups`, which then passed alone with it. Before that, on
 `claude-features-v6` (2026-12-31): 4,645 ok without the disc and 6,864 ok with
 `NR_TEST_GEOMETRY=1`, zero failures, the same regression images; CTest 12/12
 (GCC Release). The two-player races ran once more after that, with six checks

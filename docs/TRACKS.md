@@ -81,12 +81,13 @@ Card Cup) and 8 (`EA`, text 5080, EA Cup). They are cups, not places
 | `800AB7A0` | text | name of the `.TRK` file loaded | [V] |
 | `800B7194`, `800B7195` | `u8` | locale and track chosen in the menu (saved) | [V] |
 | `800B7169`, `800B716A` | `u8` | locale and track of the current race of a championship | [E] |
-| `800B716B`, `800B716C` | `u8` | races of the championship, and how many have started | [E] |
+| `800B716B`, `800B716C` | `u8` | races of the championship, and how many have started | [V] |
 | `800B716D`, `800B7173` | 6 × `u8` | locales and tracks of its races | [E] |
 
-## Kinds of race **[E]**
+## Kinds of race **[V]**
 
-`800B7115` holds the kind (checked on the running game for 0 and 7 **[V]**):
+`800B7115` holds the kind. All fifteen were started from the menus on
+2026-12-31 and the byte read:
 
 | Value | Players | Race |
 |---|---|---|
@@ -104,8 +105,8 @@ Card Cup) and 8 (`EA`, text 5080, EA Cup). They are cups, not places
 | `800B7114` | `u8` | human players | [V] |
 | `800B7159` | `u8` | racing class: 0 Kid Play, 1 Rookie, 2 Pro, 3 Elite | [V] |
 | `800B715A` | `u8` | power-ups: 0 none to 3 the most | [V] |
-| `800B7116` | `u8` | laps of this race: 1 in a showdown, 4 in championships and time trials, else what Race Options says (1 to 8) | [E] |
-| `800B7167` | `u8` | 1 when teams race | [E] |
+| `800B7116` | `u8` | laps of this race: 1 in a showdown, 4 in championships and time trials, else what Race Options says (1 to 8) | [V] |
+| `800B7167` | `u8` | 1 when teams race | [V] |
 | `800B7168` | `u8` | 0 no championship, 1 cup of a locale, 2 Wild Card Cup, 3 EA Cup | [E] |
 
 ## Scripts of a track **[E]**

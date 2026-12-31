@@ -37,9 +37,12 @@ no championships.
 the shorter total time. Teams add the points of their two racers. The table of
 a championship is `800B7068 + 0x18 × k` for racer k: `+4` place in the race,
 `+8` time, `+0xC` best lap, `+0x10` points, `+0x14` total time; times in 1/100 s
-**[E]**.
+**[V]**. While a race is over but its table was not shown yet, `+4` is the place
+from 1 on and the points are still those before it; the table adds them, and
+between two races the racers are sorted by it. After the last race they keep
+their order and `+4` is the place in the championship, from 0 on.
 
-## Trophies **[E]**
+## Trophies **[V]**
 
 The place in the final table is the trophy: **0 gold, 1 silver, 2 bronze**
 (names: text ids 2605, 2606, 2607). From fourth on there is no record. The
@@ -85,18 +88,18 @@ thing opened (text ids 2700 to 2711). In Kid Play nothing opens.
 
 | Opens | Condition | |
 |---|---|---|
-| Pro | the six locale cups won in Rookie, or the Fast Track (below) | [E] |
-| Elite | the six locale cups won in Pro | [E] |
+| Pro | the six locale cups won in Rookie, or the Fast Track (below) | [V] |
+| Elite | the six locale cups won in Pro | [V] |
 | Bad Lands | two locale cups won in one class | [V] |
-| Mardi Gras | four locale cups won in one class | [E] |
+| Mardi Gras | four locale cups won in one class | [V] |
 | Velodrome | one locale cup won | [V] |
 | Road to Ruin | three locale cups won in one class | [V] |
-| Circus Minimus | five locale cups won in one class | [E] |
-| Legend championship of a cup | that cup won in that class | [E] |
+| Circus Minimus | five locale cups won in one class | [V] |
+| Legend championship of a cup | that cup won in that class | [V] |
 | Legend as a vehicle | the Legend championship won in that class; it opens the lower classes too | [E] |
-| EA Cup of a class | the six locale cups won in that class | [E] |
-| Grand Champion video (Showcase) | the six locale cups won in Elite | [E] |
-| EA Sports Car | the EA Cup won in any class | [E] |
+| EA Cup of a class | the six locale cups won in that class | [V] |
+| Grand Champion video (Showcase) | the six locale cups won in Elite; the game then goes to the Showcase by itself, with the new video chosen | [V] |
+| EA Sports Car | the EA Cup won in any class | [V] |
 | the other bonus vehicles | found on a track (below) | [V] |
 
 "Won" counts a gold alone, with a Cyber Driver or as a pair. The Wild Card Cup
@@ -104,13 +107,19 @@ is always open and is not one of the six. Bonus tracks can be raced alone, not
 in a championship.
 
 The two real saves agree with the table: two Rookie cups had opened Bad Lands
-and the Velodrome, three also Road to Ruin.
+and the Velodrome, three also Road to Ruin. On 2026-12-31 the whole way was
+played on the running game, from an empty profile to the last cup of Elite, and
+after every cup the 36 bytes were exactly those of the table
+([STATUS.md](STATUS.md#game-modes)); `nrtests` repeats the six cups of Rookie
+and the ends of Pro and Elite.
 
 ### Fast Track
 
-In the **Rookie** championship of a locale (standard, one player), a total time
-under this limit opens Pro, all locales and the three Bonus tracks at once,
-whatever the place, as long as Pro is still closed. Six numbers at `800ABE64`,
+In the **Rookie** championship of a locale, a total time under this limit opens
+Pro, all locales and the three Bonus tracks at once, as long as Pro is still
+closed. It counts for a player who gets a trophy in a championship without teams,
+alone or with a second player (**[V]** for the first place, **[E]** for the
+others). Six numbers at `800ABE64`,
 in 1/100 s:
 
 | Cup | Total time under |

@@ -7,7 +7,9 @@
  * without rewriting the game: the table has no room after it, and the menus,
  * the saves and the passwords all count to 56. So it takes the place of one
  * of the six trucks: that record gets its model and number, and everything
- * that reads the roster (menus, pictures, races, results) follows.
+ * that reads the roster (menus, pictures, races, results) follows. The disc
+ * gives no name for it. "Jay Sauter" is this project's identification, from
+ * the number, the sponsor on the paint and the season (docs/VEHICLES.md).
  *
  * The lost lines. The narrator has six lines for being hit again by the same
  * car (event 17). The game asks for them only when one of the two cars does
@@ -35,7 +37,7 @@
 #define LOST_MODEL    35
 #define LOST_NUMBER   3
 #define NAME_SIZE     13u                 /* the shortest name of a truck and its zero */
-static const char k_lost_name[NAME_SIZE] = "Lost Truck";
+static const char k_lost_name[NAME_SIZE] = "Jay Sauter";
 static const int k_truck_number[TRUCKS] = { 2, 6, 16, 24, 52, 86 };
 
 static struct { u8 rec[12]; u8 name[NAME_SIZE]; } g_truck[TRUCKS];   /* as the game has them */
@@ -87,7 +89,7 @@ static void register_truck(psx *p)
     g_have_trucks = true;
     if (!g_lost) return;
     write_trucks(p);
-    NR_INFO("extras", "the lost truck, number 3, takes the place of truck %d", g_lost);
+    NR_INFO("extras", "the lost truck (Jay Sauter, number 3) takes the place of truck %d", g_lost);
 }
 
 /* ------------------------------------------------------------ the lines */

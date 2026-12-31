@@ -63,7 +63,8 @@ it opens (−1 none), screen to go back to, number of help texts, button line
 ## Screens
 
 The first `s16` of the front end's record is the screen, the second the one
-before **[V]** for 100, 200, 700, 1200, 1300, 2000; the rest **[E]**. The
+before; `+8` is the line the cursor is on. **[V]** for 100, 200, 600, 700, 800,
+900, 1100, 1200, 1300, 1400, 1500, 1700, 1800 and 2000; the rest **[E]**. The
 routine at `8007A994` calls the one of the screen.
 
 | Screen | Routine | What it is | Texts |

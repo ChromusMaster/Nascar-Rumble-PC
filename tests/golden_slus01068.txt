@@ -1,5 +1,11 @@
-# VRAM CRC32 (regression) - SLUS-01068 SHA-1 2726ac3e6f3d756f78982f7c66e507fc3aaf7aff
+# CRC32 (regression) - SLUS-01068 SHA-1 2726ac3e6f3d756f78982f7c66e507fc3aaf7aff
+# VRAM after so many fields; results, points, progress and records of the races played to the end
 boot400 9B2E1255
 race5600 6FA475B2
 race2p_early5600 EB4EC43C
 race2p_late5600 B35925F2
+drive 0FD92D0C
+modes 58EA106A
+modes2p B85B59BC
+cups 342AF441
+classes C00D1D28

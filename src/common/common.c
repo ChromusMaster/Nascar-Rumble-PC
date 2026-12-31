@@ -99,6 +99,8 @@ void nr_unimplemented_report(void)
     for (i = 0; i < g_unimpl_n; i++) nr_log(NR_LOG_WARN, "unimpl", "  %s (x%u)", g_unimpl[i].key, g_unimpl[i].count);
 }
 
+int nr_unimplemented_count(void) { return g_unimpl_n; }
+
 /* CRC32 (IEEE 802.3, reflected). The table is constant (it used to be built
  * on first use, a data race when two threads hashed at the same time). */
 static const u32 k_crc_table[256] = {

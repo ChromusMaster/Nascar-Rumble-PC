@@ -124,7 +124,7 @@ Each belongs to one cup ([TROPHIES.md](TROPHIES.md#legends)).
 | 54 | `800AA874` | Hot Rod | 609 | 54 | 15500, 15510, 15520 | 162, 163, 164 | 40 | 45 |
 | 55 | `800AA880` | Road Captain | 707 | 55 | 15600, 15610, 15620 | 165, 166, 167 | 55 | 45 |
 
-### Model 35: a truck without a driver **[E]**
+### Model 35: the lost truck, number 3 **[E]**
 
 Model 35 (resources 13600, 13610 and 13620, groups 105 to 107) is complete
 on the disc, in the race file and in the front end: a truck with the number 3
@@ -137,7 +137,45 @@ truck") puts it in the place of one of the six trucks, in the menus and in
 races **[V]**. The original has no place for a 57th vehicle: nothing is free
 after the table, and its menus and saves count to 56. Making it one of its own
 in the engine is planned ([STATUS.md](STATUS.md#5-pending-next-steps), item 11).
-The game has no name for it; the engine calls it "Lost Truck".
+
+**The driver.** The disc gives no name for this truck, and none can be read on
+its paint. The engine calls it **Jay Sauter**: that is this project's
+identification, not something found in the game **[H]**. What it rests on: the
+number 3 and the words "Goodwrench Service" on the paint, and the season. Jay
+Sauter drove the number 3 Chevrolet Silverado of Richard Childress Racing, with
+that sponsor, in the NASCAR Craftsman Truck Series from 1997 to 1999
+([1999 season](https://en.wikipedia.org/wiki/1999_NASCAR_Craftsman_Truck_Series)),
+and the game came out in 2000. Until 2026-12-31 the engine showed the
+placeholder "Lost Truck".
+
+#### Why it may be hidden **[H]**
+
+No document that explains it was found. What is known:
+
+| Fact | Where from |
+|---|---|
+| On 21 August 1999 the press reported that 1999 was the last season of GM Goodwrench with that truck, and that the team was putting its trucks behind its Cup and Busch cars | [Jayski, August 1999](https://www.jayski.com/jayski-archives/august-1999-craftsman-truck-series-archive/) |
+| The game came out on 3 February 2000, for a season in which that truck and sponsor were no longer together | [Wikipedia](https://en.wikipedia.org/wiki/NASCAR_Rumble) |
+| The file with the models of the races, this truck included, is dated 22 December 1999; the executable, whose roster leaves it out, 29 December 1999, the day the disc was made | dates of the disc **[V]** |
+| It has number 35 in the middle of the trucks (33 to 39): nothing was renumbered when it left the roster | the disc **[V]** |
+| Its paint is the same for the three classes, where the other six trucks have one for each, and it says "Goodwrench Service" where Dale Earnhardt's car says "Goodwrench Service Plus" | the disc **[V]** |
+
+What may have happened, from the likeliest to the least likely:
+
+1. **It was taken out late, by its line in the roster only.** It explains why
+   everything else is still on the disc: the dates and the numbers fit.
+2. **The sponsor was leaving.** A reason for number 1: the game would have
+   sold a truck that was not going to race.
+3. **There was no agreement with the driver or the team.** Nothing on the disc
+   speaks for it or against it. The sponsor's name by itself was no obstacle:
+   it is on Earnhardt's car.
+4. **Its art was never finished.** The one paint for three classes points that
+   way; it may as well be a consequence of numbers 1 to 3.
+5. **The trucks were limited to six.** Nothing in the game asks for six, and
+   there are seven legends.
+
+That it can be driven in Rookie, Pro and Elite says nothing about how far it
+had got: the three bodies are shared by all seven trucks.
 
 ## Resources on the disc **[E]**
 

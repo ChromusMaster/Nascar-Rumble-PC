@@ -1620,16 +1620,15 @@ static bool make_common(vk *d, char *err, size_t n)
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     ok = d->f.CreateSampler(d->dev, &si, NULL, &d->linear) == VK_SUCCESS;
-    memset(b, 0, sizeof(b));
     for (i = 0; i < 2; i++) {
         b[i].binding = (u32)i;
         b[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        b[i].pImmutableSamplers = NULL;
     }
     li.bindingCount = 2; li.pBindings = b;
     ok = ok && d->f.CreateDescriptorSetLayout(d->dev, &li, NULL, &d->sl_consts) == VK_SUCCESS;
-    memset(b, 0, sizeof(b));
     for (i = 0; i < NR_FX_INPUTS; i++) {
         b[i].binding = (u32)i;
         b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;

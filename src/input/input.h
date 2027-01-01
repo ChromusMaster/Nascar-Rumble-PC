@@ -75,7 +75,17 @@ void nr_port_config_load(nr_port_config *pc, const nr_config *cfg, int port);
 /* writes the port configuration back with nr_config_update_file */
 void nr_port_config_save(const nr_port_config *pc, const char *ini_path, int port);
 
-/* Button mask (PAD_* bits, 1 = pressed) of a port: keyboard + device. */
-u16 nr_port_read(const nr_port_config *pc, nr_pad *pad, const u8 *keyboard_state);
+/* Button mask (PAD_* bits, 1 = pressed) of a port: keyboard + device. sticks:
+ * the game gets them as they are, so the left one does not press the D-pad. */
+u16 nr_port_read(const nr_port_config *pc, nr_pad *pad, const u8 *keyboard_state, bool sticks);
+/* Has it two sticks (four axes that are not triggers)? */
+bool nr_pad_has_sticks(const nr_pad *p);
+/* Where they are, as a DualShock sends them: right x, right y, left x, left y,
+ * 0 left or up, 80h in the middle, FFh right or down. */
+void nr_pad_sticks(const nr_pad *p, u8 stick[4]);
+/* The motors of the controller: small 0 or FFh (the light, fast one), large 0 to
+ * FFh; they stop by themselves when nobody asks again for a second. False when
+ * the controller or its driver has none. */
+bool nr_pad_rumble(nr_pad *p, u8 small, u8 large);
 
 #endif

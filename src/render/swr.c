@@ -14,6 +14,7 @@
  * segment); each segment is replayed by every worker on its own horizontal
  * band of the high-resolution VRAM. */
 #include "swr.h"
+#include "edgefilter.h"
 #include "texrep.h"
 #include "../common/thread.h"
 
@@ -201,6 +202,38 @@ static bool texel_bilinear(const nr_swr *r, const nr_rcmd *c, float u, float v, 
     return true;
 }
 
+/* smooth outlines (edgefilter.h); texels: size of a pixel in texels */
+static bool texel_edges(const nr_swr *r, const nr_rcmd *c, float u, float v, bool sprite, float texels, u32 *out)
+{
+    const float fu = sprite ? u - 0.5f : u, fv = sprite ? v - 0.5f : v;
+    const s32 iu = (s32)floorf(fu), iv = (s32)floorf(fv), hu = uv_hi(r, c, 0, sprite), hv = uv_hi(r, c, 1, sprite);
+    static const int four[4] = { 5, 6, 9, 10 };
+    nr_edge_texel s[16];
+    u32 t[16];
+    float w[4], solid = 0.0f, most = 0.0f, acc[3] = { 0, 0, 0 };
+    u32 stp = 0;
+    int k, j;
+    for (k = 0; k < 16; k++) {
+        const s32 pu = iu + (k & 3) - 1, pv = iv + (k >> 2) - 1, eu = clampi(pu, c->uv_min_u, hu), ev = clampi(pv, c->uv_min_v, hv);
+        u32 beside;
+        s[k].solid = texel(r, c, eu, ev, &t[k]);
+        /* a letter fills its rectangle: where there is nothing beside it in the page, nothing is beside it here */
+        if (sprite && s[k].solid && (pu != eu || pv != ev) && pu == (pu & 255) && pv == (pv & 255)) s[k].solid = texel(r, c, pu, pv, &beside);
+        for (j = 0; j < 3; j++) s[k].c[j] = s[k].solid ? (float)((t[k] >> (8 * j)) & 0xFF) / 255.0f : 0.0f;
+    }
+    nr_edge_weights(s, fu - (float)iu, fv - (float)iv, texels, w);
+    for (k = 0; k < 4; k++) {
+        if (!s[four[k]].solid) continue;
+        solid += w[k];
+        for (j = 0; j < 3; j++) acc[j] += w[k] * s[four[k]].c[j];
+        if (w[k] > most) { most = w[k]; stp = t[four[k]] & 0xFF000000u; }
+    }
+    if (solid < 0.5f) return false;
+    *out = stp;
+    for (j = 0; j < 3; j++) *out |= (u32)(acc[j] / solid * 255.0f + 0.5f) << (8 * j);
+    return true;
+}
+
 /* replaced texture (texrep.h): nearest texel of the picture; alpha 0 is
  * transparent, below 255 semi-transparent (the STP bit) */
 static bool rep_texel(const nr_rcmd *c, float u, float v, bool sprite, u32 *out)
@@ -227,7 +260,8 @@ static bool rep_texel(const nr_rcmd *c, float u, float v, bool sprite, u32 *out)
 
 typedef struct {
     const nr_rcmd *c;
-    bool textured, raw, semi, dither, check_mask, filter, sprite;
+    bool textured, raw, semi, dither, check_mask, filter, edges, sprite;
+    float texels;       /* size of a pixel in texels, for edges */
     u32 set_mask;
 } shade_ctx;
 
@@ -242,7 +276,7 @@ static inline void put(const nr_swr *r, const shade_ctx *sc, int X, int Y, float
         if (sc->c->rep) {
             if (!rep_texel(sc->c, u, v, sc->sprite, &t)) return;
         } else if (sc->filter) {
-            if (!texel_bilinear(r, sc->c, u, v, sc->sprite, &t)) return;
+            if (!(sc->edges ? texel_edges(r, sc->c, u, v, sc->sprite, sc->texels, &t) : texel_bilinear(r, sc->c, u, v, sc->sprite, &t))) return;
         } else {
             s32 tu = (s32)floorf(sc->sprite ? u : u + 0.5f), tv = (s32)floorf(sc->sprite ? v : v + 0.5f);
             tu = clampi(tu, sc->c->uv_min_u, uv_hi(r, sc->c, 0, sc->sprite));
@@ -313,14 +347,38 @@ static void shade_init(const nr_swr *r, const nr_rcmd *c, shade_ctx *sc)
     sc->dither = (c->flags & RF_DITHER) && r->s.dithering && !r->s.true_color;
     sc->check_mask = (c->flags & RF_CHECK_MASK) != 0;
     sc->set_mask = (c->flags & RF_SET_MASK) ? 0x01000000u : 0;
-    sc->filter = sc->textured && (r->s.texture_filter >= 2 || (r->s.texture_filter == 1 && !sc->sprite));
+    sc->filter = sc->textured && (sc->sprite ? r->s.sprite_filter : r->s.texture_filter) != GFX_FILTER_NEAREST;
+    sc->edges = sc->textured && (sc->sprite ? r->s.sprite_filter : r->s.texture_filter) == GFX_FILTER_EDGES;
+    sc->texels = 1.0f / (float)(r->sx > r->sy ? r->sy : r->sx);
 }
 
 /* ------------------------------------------------------------- triangles */
 
+/* how many texels the texture coordinate moves from this pixel to the next
+ * one, across or down, whichever is more */
+static float footprint(const double w[3], const double dwx[3], const double dwy[3], double inv, const float *iw, const float *cu, const float *cv)
+{
+    float u[3], v[3], a, b;
+    int k, i;
+    for (k = 0; k < 3; k++) {
+        double l[3], sum = 0.0;
+        for (i = 0; i < 3; i++) {
+            l[i] = (w[i] + (k == 1 ? dwx[i] : k == 2 ? dwy[i] : 0.0)) * inv;
+            if (iw) l[i] *= iw[i];
+            sum += l[i];
+        }
+        if (sum < 1e-9) return 1.0f;
+        u[k] = (float)((l[0] * cu[0] + l[1] * cu[1] + l[2] * cu[2]) / sum);
+        v[k] = (float)((l[0] * cv[0] + l[1] * cv[1] + l[2] * cv[2]) / sum);
+    }
+    a = (u[1] - u[0]) * (u[1] - u[0]) + (v[1] - v[0]) * (v[1] - v[0]);
+    b = (u[2] - u[0]) * (u[2] - u[0]) + (v[2] - v[0]) * (v[2] - v[0]);
+    return sqrtf(a > b ? a : b);
+}
+
 static void draw_tri(const nr_swr *r, const nr_rcmd *c, int by0, int by1)
 {
-    double x[3], y[3], area, w[3], dwx[3], ny, inv;
+    double x[3], y[3], area, w[3], dwx[3], dwy[3], ny, inv;
     float cr[3], cg[3], cb[3], cu[3], cv[3], iw[3];
     bool persp = false;
     bool incl[3];
@@ -380,6 +438,7 @@ static void draw_tri(const nr_swr *r, const nr_rcmd *c, int by0, int by1)
     for (i = 0; i < 3; i++) {
         int a = (i + 1) % 3, b = (i + 2) % 3;
         dwx[i] = -(y[b] - y[a]) / sx;
+        dwy[i] = (x[b] - x[a]) / sy;
     }
     for (Y = Y0; Y < Y1; Y++) {
         /* the console samples polygons at integer coordinates: native pixel n
@@ -391,6 +450,7 @@ static void draw_tri(const nr_swr *r, const nr_rcmd *c, int by0, int by1)
             w[i] = (x[b] - x[a]) * (ny - y[a]) - (y[b] - y[a]) * (nx0 - x[a]);
         }
         for (X = X0; X < X1; X++) {
+            if (sc.edges && (X == X0 || !((X - X0) & 3))) sc.texels = footprint(w, dwx, dwy, inv, persp ? iw : NULL, cu, cv);
             if ((w[0] > 0 || (w[0] == 0 && incl[0])) && (w[1] > 0 || (w[1] == 0 && incl[1])) &&
                 (w[2] > 0 || (w[2] == 0 && incl[2]))) {
                 float l0 = (float)(w[0] * inv), l1 = (float)(w[1] * inv), l2 = (float)(w[2] * inv);

@@ -32,8 +32,10 @@ widescreen). The implementation is this engine's own.
 | `antialiasing` | 1, 2, 4, 8, 16 | real supersampling: 2 = 2×1, 4 = 2×2, 8 = 4×2, 16 = 4×4 samples per pixel, resolved by averaging |
 | `true_color` | 0/1 | Gouraud shading, blending and texture modulation in 24-bit instead of 15-bit |
 | `dithering` | 0/1 | the console's 4×4 dithering (on by default; off removes the pattern) |
-| `texture_filter` | 0, 1, 2 | 0 = nearest texel (console); 1 = bilinear on 3D polygons; 2 = bilinear on sprites/2D too. Honours transparency (texel 0) and texture windows |
-| `scaling` | `integer`, `nearest`, `bilinear`, `sharp`, `fsr1` | how the picture is fitted to the window; `fsr1` = AMD FSR 1.0 (see "AMD FSR 1.0") |
+| `texture_filter` | `nearest`, `bilinear`, `edges` | textures of the 3D: the console's square texels, soft, or smooth outlines ([below](#texture-filters)). Honours transparency (texel 0) and texture windows. The numbers 0, 1 and 2 of older files still work (2 = bilinear here and in `sprite_filter`) |
+| `sprite_filter` | `nearest`, `bilinear`, `edges` | the same for the 2D: letters, HUD, menus |
+| `film_smoothing` | 0/1 | films without the marks of their compression ([below](#films)) |
+| `scaling` | `integer`, `nearest`, `bilinear`, `sharp`, `lanczos`, `fsr1` | how the picture is fitted to the window; `lanczos`: sharper than bilinear, without halos, and nothing is skipped when the picture is larger than the window; `fsr1` = AMD FSR 1.0 (see "AMD FSR 1.0") |
 | `fsr1_sharpness` | 0–2 | FSR 1.0 sharpening (RCAS): 0 sharpest, 2 softest |
 | `aspect` | `4:3`, `stretch`, `16:9` | picture proportion in the window |
 | `post_fx` | `off`, `crt`, `scanlines`, `vignette`, `colorgrade`, `grain`, `sharpen`, `cinematic` | post-processing effect |
@@ -181,9 +183,13 @@ The largest load of the card in one second was 13%: no whole race was driven at
 full speed.
 
 
-**Not run yet: Linux.** The code was only compiled there-like (GCC with Unix
-headers); `scripts/test_linux.sh` and `scripts/test_linux_docker.sh` are ready
-for it ([TESTS.md](TESTS.md#linux)). Nor any other graphics card.
+**Linux** (2027-01-01, Debian 13 and Ubuntu 26.04, [TESTS.md](TESTS.md#linux)):
+every scene of `tests/render_cases.txt` against OpenGL, both drawn by Mesa with the
+processor, Khronos' validation layer on: within the limits. One fault was found
+there: triangles that are no numbers, which Vulkan lets a driver skip and the
+NVIDIA driver does, cost Mesa's driver `lavapipe` the whole tree of the rays; on
+such a driver they are triangles of no size now. **Not run**: any other graphics
+card than the RTX 3060.
 
 **Lighting and shading.** In NASCAR Rumble lighting is computed by the game
 itself (CPU + GTE) and reaches the GPU as per-vertex colours; the console has
@@ -459,6 +465,77 @@ Developers can show every row with the environment variable
 command line are the same in every build (and ignored where there is no
 code).
 
+## Texture filters
+
+The console's textures are small: one texel of a car is 4 to 8 pixels wide on a
+screen of today. Three ways to fill them:
+
+- **nearest**: squares, as on the console.
+- **bilinear**: soft; lettering and the HUD get blurred stairs.
+- **edges**: photographs as soft as with bilinear, and clean curves instead of stairs
+  wherever two colours meet: letters, logos, lines of the road, the map, the
+  speedometer, the outline of trees.
+
+`edges` is this engine's own design (`src/render/edgefilter.h`, and the same in
+the shaders). Between four texels it finds the diagonal that a line of the
+picture runs along, from the twelve texels around, and interpolates in the two
+triangles on its sides (data-dependent triangulation, D. Su and P. Willis, 2004).
+Then it weighs how much of the surroundings looks like each of the four
+colours, with a cubic spline over sixteen texels, and sharpens the step between
+colours that are unlike until it is one pixel wide. Like colours share their
+weight, so gradients stay gradients. All of it is continuous from texel to texel. A
+letter that fills its rectangle looks beside it in its page: where nothing is
+there, its corners are round as well.
+
+It works on OpenGL, Vulkan, Direct3D 10, 11 and 12 and in the software renderer;
+Direct3D 9 draws it as bilinear (Shader Model 3 has no room for it). Cost, with
+the card kept at a low clock: about twice the time of bilinear for the whole
+frame at 4x (9 ms against 4 to 7). Where pixels are larger than texels it turns
+into plain interpolation, or into the anisotropic filter when that is on.
+
+## Films
+
+The films of the game (24 bits, MDEC) come in blocks of 8×8 pixels with their
+colour at half the width and height. `film_smoothing` (`src/render/film.c`, on
+the processor, so the same on every renderer) spreads the colours between their
+centres, each pixel leaning towards the ones whose brightness is like its own, and
+turns the small steps at the borders of the blocks into slopes of four pixels.
+Larger steps belong to the picture and stay.
+
+## Television
+
+`post_fx = crt` was written again on 2027-01-01. In linear light, the beam draws
+each line of the console as a round spot that grows with its brightness: dark
+places show the gaps between the lines, bright ones close them. The phosphors
+stand in stripes of one pixel. Lines and stripes give back the light they take,
+so the picture is as bright as without them (measured: within 6%).
+
+## Compared with DuckStation
+
+On 2027-01-01 both drew the same moments of the same race
+(`scripts/picture_compare.py`, [TESTS.md](TESTS.md#the-same-pictures-from-another-emulator-picture_comparepy)),
+at 1280×960 from 4× internal resolution, DuckStation 0.1.13381 with Vulkan, 24-bit colour
+and PGXP; and the main menu, the choice of vehicle and the films.
+
+| | DuckStation | This engine before | Now |
+|---|---|---|---|
+| Geometry, perspective of textures and colours | PGXP; a stray black line in the city at night | the same, without the line | the same |
+| Soft textures | bilinear: the same picture | bilinear | bilinear |
+| Lettering, logos, lines on the road | xBR: clean curves, but photographs turn into patches of paint | stairs | `edges`: clean curves, photographs stay photographs |
+| HUD, map, speedometer | xBR: clean | stairs | as clean |
+| Letters of the menus and of the HUD | stairs also with xBR: each is a picture of its own | stairs | clean |
+| Films | smoothing of blocks and of colour | none | the same result |
+| Fitting to the window | Lanczos among others | bilinear, sharp bilinear, FSR 1.0 | Lanczos too |
+| Television | several shader packs | dark and coarse | written again |
+| Light, shadows, reflections, rebuilt geometry, upscalers | not in the emulator itself | yes | yes; dark paint no longer reflects the sky like glass |
+
+Nothing of DuckStation's code is in this engine: its licence allows neither
+changed versions nor works made from it. The comparison showed what to
+aim at; the methods are older than either program and are named above, and the code
+was written for this engine before the shaders of its filters were looked at.
+Not followed: its many other filters (MMPX, JINC2, Scale2x and so on), because one
+that serves both photographs and lettering needs no choice; and its shader packs.
+
 ## Anisotropic filtering
 
 "Anisotropic filtering" (`video.anisotropy` 2/4/8/16) keeps textures sharp on
@@ -466,8 +543,8 @@ surfaces seen at a steep angle, such as the track far ahead. The engine
 decodes PlayStation textures (palette/CLUT) from VRAM in the shader and
 filters them there, so the GPU's own anisotropic sampler cannot be used; it
 is done in the shader with several bilinear taps along the axis of the
-texture footprint. It applies only to 3D polygons with bilinear texture
-filtering (`video.texture_filter = 1` or `2`), on the GPU renderers (OpenGL,
+texture footprint. It applies only to 3D polygons with a texture
+filter (`video.texture_filter = bilinear` or `edges`), on the GPU renderers (OpenGL,
 Direct3D 9/10/11/12). The launcher shows the row only in that case.
 
 ## Scene effects
@@ -692,6 +769,33 @@ and the same numbers in two runs. Read like the table above.
   Direct3D 12, Vulkan within 19 (12 pixels of 409,920 above 8); Direct3D 9 has
   no rays, so its light differs.
 
+### Validation (2027-01-01)
+
+`tests/track_cases.txt` ([TESTS.md](TESTS.md#every-track-teststrack_casestxt)):
+every track of the game for the first time, two moments of a driven race on each of the 21, 640×480 at
+3×, preset `high`, the 3D built again, probe, three kinds of rays. 42 of 42
+within their limits:
+
+| Against Direct3D 12 | Largest difference (of 255) | Pixels of 307,200 above 8, at most |
+|---|---:|---:|
+| Direct3D 11 | 18 | 4 |
+| Vulkan | 20 | 3 |
+| OpenGL | 43 | 5 |
+
+The new scene `mirror` of `tests/render_cases.txt` (the rear-view mirror with
+`ultra`): all six renderers within their limits.
+
+The picture filters, against Direct3D 11 at 480 lines (five renderers for `edges`,
+six for the others), and OpenGL against Vulkan on Linux without a graphics card:
+
+| Scene | Largest difference (of 255), pixels above the limit | On Linux |
+|---|---|---|
+| `edges` | OpenGL 48 (1 pixel), the others 1 | 2 |
+| `edges_scene` (with `ultra`) | 18 (3) | 20 (3) |
+| `lanczos` | 21 (1) | 15 (1) |
+| `lanczos_small` (8× in a small window) | 4 | 1 |
+| `crt` | 3 | 3 |
+
 ## Temporal upscalers: DLSS, FSR 2, FSR 3, FSR 4
 
 The 3D is drawn small and the vendor's library makes the large picture out
@@ -740,7 +844,8 @@ Native keeps the size and only smooths the edges. The row of the internal
 resolution, supersampling, MSAA and FSR 1.0 are left out while an upscaler is
 on; CAS, the scene effects, the screen effects and widescreen work with it.
 With **FPS counter** on, a second line tells which library runs and the two
-sizes. In split screen each player's view is upscaled by itself.
+sizes. In split screen each player's view is upscaled by itself, and so is the
+rear-view mirror (R1).
 
 A picture that was drawn for the console has few details to win back. What
 the upscalers give here is smooth, steady edges and distant scenery for less
@@ -781,6 +886,22 @@ same moment drawn at 640×480 with 16 samples per pixel. Higher is closer.
 | Paused race (nothing moves; 70 fields) | 36.0 dB | 30.9 dB | 29.6 dB |
 | Race (40 fields) | 28.8 dB | 26.1 dB | 25.5 dB |
 | Race in split screen | 29.9 dB | 27.1 dB | not run |
+
+**The rear-view mirror (2027-01-01).** While R1 is held the game draws a second
+small view, 112×42 pixels, in a frame list of its own. Up to 0.0.5 it shared
+what an effect remembers from picture to picture with the player's view: DLSS
+and FSR were made again twice per picture, with an empty history each time, and
+TAA and the exposure began anew. Each mirror has its own memory now
+(`LANES` in `src/render/scenefx.c`). Measured over 40 fields with the mirror on:
+
+| With the mirror | DLSS before | DLSS now | FSR 3 before | FSR 3 now |
+|---|---:|---:|---:|---:|
+| Closeness, Direct3D 12 | 27.87 dB | 28.88 dB | 26.09 dB | 25.64 dB |
+| Time per 3D frame, Direct3D 12 | 13.1 ms | 7.2 ms | 24.5 ms | 6.3 ms |
+| Time per 3D frame, Vulkan | 11.2 ms | 6.8 ms | 17.8 ms | 5.7 ms |
+
+(FSR 3 without a history gives back the picture enlarged, which is a little
+closer in motion, as said below, but flickers.)
 
 The numbers are those of Direct3D 12; Vulkan gave the same within 0.1 dB.
 Again on 2026-12-30, with the effects of the game over the lit picture: DLSS

@@ -15,13 +15,14 @@ struct nr_trackfiles {
     struct { u32 lba, nsec; char path[160]; } trk[MAX_TRK];
     int ntrk, seen;
     bool host_read;
+    bool named;             /* the game's memory names the track */
 };
 
 static void read_hook(void *user, u32 lba)
 {
     nr_trackfiles *o = (nr_trackfiles *)user;
     int i;
-    if (o->host_read) return;
+    if (o->host_read || o->named) return;
     for (i = 0; i < o->ntrk; i++) if (lba >= o->trk[i].lba && lba < o->trk[i].lba + o->trk[i].nsec) { o->seen = i; return; }
 }
 
@@ -55,6 +56,22 @@ void nr_trackfiles_close(nr_trackfiles *t)
 }
 
 int nr_trackfiles_seen(const nr_trackfiles *t) { return t ? t->seen : -1; }
+
+void nr_trackfiles_look(nr_trackfiles *t, psx *p)
+{
+    const u8 *name = t ? psx_ram_ptr(p, NR_GS_TRACK_FILE) : NULL;
+    size_t n, l;
+    int i;
+    if (!name) return;
+    for (n = 0; n < 12 && name[n] > ' ' && name[n] < 0x7F; n++) { }
+    if (n < 5 || name[n]) { t->named = false; return; }
+    for (i = 0; i < t->ntrk; i++) {
+        const char *path = t->trk[i].path;
+        l = strlen(path);
+        if (l >= n && (l == n || path[l - n - 1] == '/') && nr_strcasecmp(path + l - n, (const char *)name) == 0) { t->seen = i; t->named = true; return; }
+    }
+    t->named = false;
+}
 
 void nr_trackfiles_set(nr_trackfiles *t, int idx)
 {

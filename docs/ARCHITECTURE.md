@@ -53,7 +53,7 @@ replaced without touching the core.
 | `src/psx/mdec.c` | MDEC: quantisation/scale tables, RLE, IDCT, 4/8/15/24 bpp output |
 | `src/psx/cdrom.c` | CD controller (commands, INT1..5, data FIFO, 1x/2x sector timing), CD-DA playback (Play/Forward/Backward, autopause, report), XA-ADPCM decoding, CD volume matrix |
 | `src/psx/pgxp_cpu.c` | PGXP: the precision of a vertex followed through the instructions of the CPU |
-| `src/psx/dma.c`, `timers.c`, `sio.c` | DMA (block, request, linked list, OTC), root counters, controller port |
+| `src/psx/dma.c`, `timers.c`, `sio.c` | DMA (block, request, linked list, OTC), root counters, controller port (digital controller, and DualShock with its configuration mode and motors) |
 | `src/psx/hle_bios.c` | HLE kernel: A/B/C tables, exception chains with 4 priorities, events, minimal threads, HookEntryInt/ReturnFromException, pads (InitPAD/StartPAD), file-level memory cards, TTY |
 | `src/psx/overrides.c` | native replacement mechanism, observers and verification mode (native first, then the original run to where it stopped, machine and devices restored in between); event horizon and charging of native time |
 | `src/psx/psx.c` | event scheduler, interrupt controller, frame loop, machine snapshots (every index validated on load) |
@@ -76,6 +76,7 @@ replaced without touching the core.
 | `src/app/gamestate.c` | the game's data in RAM (docs/RAM_MAP.md): telemetry, test checks, cheat names, cars, cameras, the game's sound records |
 | `src/app/audio_out.c`, `src/audio/spatial.c`, `rtscene.c`, `steamaudio.c` | audio output: the SPU's output path processed (rate, channels, 3D placement, ray-traced acoustics on the track mesh with a material per face from its texture); Steam Audio as an optional engine (docs/AUDIO.md) |
 | `src/formats/eares.c` | `Cpag` texture pages and the `Ctrk` centre line |
+| `src/render/edgefilter.h`, `film.c` | the texture filter with smooth outlines (software version; the shaders have the same), and the films without the marks of their compression |
 | `src/render/fxaa.c` | FXAA on the picture, in software and as shaders for every API (own implementation) |
 | `src/render/fsr1.c`, `cas.c`, `ffx.c` | AMD FSR 1.0 window scaling and AMD FidelityFX CAS: rules, AMD headers embedded at build time (`NR_FSR`, `NR_CAS`) and the choice of passes per frame; the passes themselves are in the GPU renderers; see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10-and-amd-fidelityfx-cas) |
 | `src/render/gpu_replay.c` | command-list replay shared by the OpenGL, Vulkan and Direct3D renderers (mask bit included: set and check, primitives and copies) |
@@ -94,7 +95,7 @@ replaced without touching the core.
 | `src/ui` | in-game overlay: pause/quit dialog, FPS counter, messages (public-domain 8×8 font) |
 | `src/launcher` | launcher: immediate-mode UI (`lui.c`), TrueType text with the embedded NREngine Sans font and system fonts as fallback (`ltext.c`, `lfont.c`, `stb_truetype.h`), translations (`l10n.c`, `l10n_tables.inc`), tabs and engine start (`launcher.c`) |
 | `src/tools/nrtool.c` | disc inspection tool and `export-text` |
-| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_play.c` with `play.c` (the modes of the game played to the end: menus, races, results, unlocks), `test_regressions.c` (fixed defects, CD audio, crash report), `test_scene.c`, `test_geometry.c` (scene effects), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
+| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_play.c` with `play.c` (the modes of the game played to the end: menus, races, results, unlocks; every button), `nr_gdb.c` (this engine behind the GDB remote protocol, for `scripts/ref_compare.py`, which runs it in step with another emulator; `scripts/picture_compare.py` takes the same pictures from both), `test_regressions.c` (fixed defects, CD audio, crash report), `test_scene.c`, `test_geometry.c` (scene effects), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
 | `packaging/` | `.desktop` entry, icon, udev rule, Debian `postinst` |
 
 ## Start-up

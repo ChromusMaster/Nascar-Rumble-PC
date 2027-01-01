@@ -25,3 +25,11 @@ hud_cas | race | 5600 | 8 | 8 | d3d11 d3d12 d3d10 opengl vulkan | --internal-res
 hud_cas9 | race | 5600 | 8 | 28 | d3d11 d3d9 | --internal-res 2 --cas 0.8
 hud_split | race2p | 5700 | 8 | 40 | all | --internal-res 2 --cas 0.8 --pad2
 hud_pause | race_pause | 5700 | 8 | 8 | d3d11 d3d12 opengl vulkan | --internal-res 1 --scaling fsr1
+# textures and 2D with smooth outlines (Direct3D 9 draws them bilinear)
+edges | race | 5600 | 8 | 8 | d3d11 d3d12 d3d10 opengl vulkan | --internal-res 4 --filter edges --sprite-filter edges --true-color --pgxp
+edges_scene | race | 5600 | 20 | 8 | d3d11 d3d12 d3d10 opengl vulkan | --internal-res 3 --filter edges --sprite-filter edges --true-color --pgxp --scene preset=ultra
+lanczos | race | 5600 | 8 | 8 | all | --internal-res 2 --filter bilinear --true-color --pgxp --scaling lanczos
+lanczos_small | race | 5600 | 8 | 12 | all | --internal-res 8 --filter bilinear --true-color --pgxp --scaling lanczos
+crt | race | 5600 | 8 | 12 | all | --internal-res 2 --filter bilinear --true-color --pgxp --postfx crt
+# the rear-view mirror: a second camera in a corner of the picture
+mirror | race_mirror | 5390 | 40 | 8 | all | --internal-res 3 --filter 1 --true-color --scene preset=ultra

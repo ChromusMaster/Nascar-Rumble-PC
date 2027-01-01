@@ -146,7 +146,11 @@ static void fill_common(nr_gvtx *o, const nr_rcmd *c, const nr_gfx_settings *s, 
     if (c->flags & RF_SEMI) fl |= GV_SEMI;
     if ((c->flags & RF_DITHER) && s->dithering && !s->true_color) fl |= GV_DITHER;
     if (sprite) fl |= GV_SPRITE;
-    if ((c->flags & RF_TEXTURED) && (s->texture_filter >= 2 || (s->texture_filter == 1 && !sprite))) fl |= GV_FILTER;
+    if (c->flags & RF_TEXTURED) {
+        const int filter = sprite ? s->sprite_filter : s->texture_filter;
+        if (filter != GFX_FILTER_NEAREST) fl |= GV_FILTER;
+        if (filter == GFX_FILTER_EDGES) fl |= GV_EDGES;
+    }
     if (c->flags & RF_SET_MASK) fl |= GV_SETMASK;
     if (c->flags & RF_CHECK_MASK) fl |= GV_CHECKMASK;
     o->tpx = c->tp_x; o->tpy = c->tp_y; o->clx = c->clut_x; o->cly = c->clut_y;

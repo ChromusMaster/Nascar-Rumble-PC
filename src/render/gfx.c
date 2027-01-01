@@ -10,7 +10,8 @@ void nr_gfx_defaults(nr_gfx_settings *s)
     s->antialias = 1;
     s->true_color = false;
     s->dithering = true;
-    s->texture_filter = 0;
+    s->texture_filter = s->sprite_filter = GFX_FILTER_NEAREST;
+    s->film_smoothing = false;
     s->scaling = GFX_SCALE_BILINEAR;
     s->aspect = GFX_AR_4_3;
     s->post_fx = GFX_FX_OFF;
@@ -89,6 +90,11 @@ const nr_gfx_settings *nr_gfx_fit(const nr_gfx_settings *s, int max_scale, nr_gf
     NR_WARN("video", "internal resolution %dx with AA %dx does not fit this renderer or the detected memory (limit %d per axis); using %dx with AA %dx",
             s->internal_scale, s->antialias, max_scale, tmp->internal_scale, tmp->antialias);
     return tmp;
+}
+
+const char *nr_gfx_filter_name(int filter)
+{
+    return filter == GFX_FILTER_EDGES ? "edges" : filter == GFX_FILTER_BILINEAR ? "bilinear" : "nearest";
 }
 
 const char *nr_gfx_fx_name(nr_gfx_fx fx)
@@ -239,7 +245,7 @@ bool nr_gfx_aniso_sanitize(nr_gfx_settings *s, const char *renderer, char *why, 
         if (why && n) snprintf(why, n, "anisotropic filtering needs a GPU renderer (OpenGL, Vulkan or Direct3D)");
         a = 1; changed = true;
     } else if (a > 1 && s->texture_filter < 1) {
-        if (why && n) snprintf(why, n, "anisotropic filtering needs bilinear texture filtering");
+        if (why && n) snprintf(why, n, "anisotropic filtering needs a texture filter");
         a = 1; changed = true;
     }
     s->anisotropy = a;

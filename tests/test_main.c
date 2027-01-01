@@ -14,9 +14,13 @@
 #include "../src/app/app.h"
 #include "../src/app/audio_sync.h"
 #include "../src/app/gamestate.h"
+#include "../src/app/trackmesh.h"
 #include "../src/render/swr.h"
 #include "../src/render/pgxp.h"
 #include "../src/render/gfx.h"
+#include "../src/render/edgefilter.h"
+#include "../src/render/film.h"
+#include "../src/render/postfx.h"
 #include "../src/disc/discsel.h"
 #include "../src/mods/mods.h"
 #include "../src/input/hidparse.h"
@@ -411,6 +415,194 @@ static void test_timers(void)
     psx_destroy(p);
 }
 
+/* ---------------------------------------------------------------- controllers */
+
+static struct { u16 buttons; bool shock; u8 stick[4], small, large; int told; } g_pad;
+static u16 pad_buttons(void *u, int port) { (void)u; (void)port; return g_pad.buttons; }
+static bool pad_there(void *u, int port) { (void)u; return port == 0; }
+static bool pad_sticks(void *u, int port, u8 s[4]) { (void)u; memcpy(s, g_pad.stick, 4); return port == 0 && g_pad.shock; }
+static void pad_rumble(void *u, int port, u8 small, u8 large) { (void)u; (void)port; g_pad.small = small; g_pad.large = large; g_pad.told++; }
+
+/* one exchange with the controller of a port as the game's library does it; gives
+ * the number of bytes the controller acknowledged and compares what it answered */
+static int pad_exchange(psx *p, int port, const u8 *tx, int n, const u8 *want)
+{
+    int i, ack = 0;
+    bool same = true;
+    sio_write(p, 0x1F80104A, 0x0040, 2);
+    sio_write(p, 0x1F80104A, port ? 0x3003 : 0x1003, 2);
+    for (i = 0; i < n; i++) {
+        u8 rx;
+        sio_write(p, 0x1F801040, tx[i], 1);
+        rx = (u8)sio_read(p, 0x1F801040, 1);
+        if (rx != want[i]) { fprintf(stderr, "  byte %d: %02X instead of %02X\n", i, rx, want[i]); same = false; }
+        p->cycles += 2000;
+        psx_dispatch(p);
+        if (sio_read(p, 0x1F801044, 2) & 0x200) ack++;
+        sio_write(p, 0x1F80104A, port ? 0x3013 : 0x1013, 2);
+    }
+    sio_write(p, 0x1F80104A, 0, 2);
+    CHECK(same);
+    return ack;
+}
+
+static void test_pads(void)
+{
+    /* digital: type 41h and the buttons, active low */
+    static const u8 poll[9] = { 1, 0x42 };
+    static const u8 digital[5] = { 0xFF, 0x41, 0x5A, 0xF7, 0xBF }, nobody[2] = { 0xFF, 0xFF };
+    static const u8 analog[9] = { 0xFF, 0x73, 0x5A, 0xF7, 0xBF, 0x80, 0x81, 0x00, 0xFF };
+    /* into configuration, which motor each byte drives, out again */
+    static const u8 enter[9] = { 1, 0x43, 0, 1 }, leave[9] = { 1, 0x43, 0, 0 };
+    static const u8 left[9] = { 0xFF, 0xF3, 0x5A };
+    static const u8 map[9] = { 1, 0x4D, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF }, mapped[9] = { 0xFF, 0xF3, 0x5A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    static const u8 remap[9] = { 0xFF, 0xF3, 0x5A, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF };
+    static const u8 status[9] = { 1, 0x45 }, state[9] = { 0xFF, 0xF3, 0x5A, 1, 2, 1, 2, 1, 0 };
+    static const u8 light_off[9] = { 1, 0x44, 0, 0, 2 }, shake[9] = { 1, 0x42, 0, 1, 0xC0 }, config[3] = { 1, 0x45, 0 }, refused[3] = { 0xFF, 0xFF, 0xFF };
+    psx *p = new_machine();
+    fprintf(stderr, "[controllers]\n");
+    memset(&g_pad, 0, sizeof(g_pad));
+    g_pad.buttons = (u16)~(0x0008u | 0x4000u);           /* start and cross held */
+    g_pad.stick[0] = 0x80; g_pad.stick[1] = 0x81; g_pad.stick[2] = 0; g_pad.stick[3] = 0xFF;
+    p->host.read_pad = pad_buttons; p->host.pad_connected = pad_there;
+    p->host.pad_sticks = pad_sticks; p->host.pad_rumble = pad_rumble;
+    CHECK_EQ(pad_exchange(p, 0, poll, 5, digital), 4);
+    CHECK_EQ(pad_exchange(p, 0, config, 3, refused), 1);          /* a digital pad knows nothing else */
+    CHECK_EQ(pad_exchange(p, 1, poll, 2, nobody), 0);
+    g_pad.shock = true;
+    CHECK_EQ(pad_exchange(p, 0, poll, 9, analog), 8);
+    CHECK_EQ(pad_exchange(p, 0, config, 3, refused), 1);          /* nor a DualShock outside its configuration */
+    CHECK_EQ(pad_exchange(p, 0, shake, 9, analog), 8);
+    CHECK_EQ(g_pad.told, 0);                                       /* its motors wait for 4Dh */
+    CHECK_EQ(pad_exchange(p, 0, enter, 9, analog), 8);
+    CHECK_EQ(pad_exchange(p, 0, status, 9, state), 8);
+    CHECK_EQ(pad_exchange(p, 0, map, 9, mapped), 8);
+    CHECK_EQ(pad_exchange(p, 0, map, 9, remap), 8);
+    CHECK_EQ(pad_exchange(p, 0, leave, 9, left), 8);
+    CHECK_EQ(pad_exchange(p, 0, shake, 9, analog), 8);
+    CHECK_EQ(g_pad.small, 0xFF); CHECK_EQ(g_pad.large, 0xC0);
+    CHECK_EQ(pad_exchange(p, 0, poll, 9, analog), 8);
+    CHECK_EQ(g_pad.small, 0); CHECK_EQ(g_pad.large, 0);
+    /* the red light off by the game: a digital pad to it, until the light is on again */
+    CHECK_EQ(pad_exchange(p, 0, enter, 9, analog), 8);
+    CHECK_EQ(pad_exchange(p, 0, light_off, 9, left), 8);
+    CHECK_EQ(pad_exchange(p, 0, leave, 9, left), 8);
+    CHECK_EQ(pad_exchange(p, 0, poll, 5, digital), 4);
+    /* pulled out while it shakes: the motors stop */
+    CHECK_EQ(pad_exchange(p, 0, shake, 5, digital), 4);
+    CHECK_EQ(g_pad.large, 0xC0);
+    g_pad.shock = false;
+    CHECK_EQ(pad_exchange(p, 0, poll, 5, digital), 4);
+    CHECK_EQ(g_pad.large, 0);
+    psx_destroy(p);
+}
+
+/* ---------------------------------------------------------------- picture filters */
+
+static nr_edge_texel grey(float v) { nr_edge_texel t; t.c[0] = t.c[1] = t.c[2] = v; t.solid = true; return t; }
+
+static float edge_sample(const nr_edge_texel s[16], float tx, float ty, float texels)
+{
+    float w[4];
+    nr_edge_weights(s, tx, ty, texels, w);
+    CHECK(fabsf(w[0] + w[1] + w[2] + w[3] - 1.0f) < 1e-4f);
+    return w[0] * s[5].c[0] + w[1] * s[6].c[0] + w[2] * s[9].c[0] + w[3] * s[10].c[0];
+}
+
+static void test_filters(void)
+{
+    nr_edge_texel s[16];
+    nr_gfx_settings g;
+    int i, x, y;
+    float worst = 0.0f;
+    fprintf(stderr, "[picture filters]\n");
+    /* a slope of a photograph stays what the bilinear filter makes of it */
+    for (i = 0; i < 16; i++) s[i] = grey(0.4f + 0.02f * (float)(i & 3) + 0.015f * (float)(i >> 2));
+    for (y = 0; y <= 8; y++) for (x = 0; x <= 8; x++) {
+        const float tx = (float)x / 8.0f, ty = (float)y / 8.0f, d = fabsf(edge_sample(s, tx, ty, 0.25f) - (0.435f + 0.02f * tx + 0.015f * ty));
+        if (d > worst) worst = d;
+    }
+    CHECK(worst < 0.006f);
+    /* black and white along a diagonal: the outline is straight, and a pixel wide */
+    for (i = 0; i < 16; i++) s[i] = grey((i & 3) + (i >> 2) >= 3 ? 1.0f : 0.0f);
+    CHECK(edge_sample(s, 0.1f, 0.1f, 0.25f) < 0.05f);
+    for (i = 1; i < 8; i++) {
+        const float t = (float)i / 16.0f;                           /* points of the line from below left to above right */
+        CHECK(fabsf(edge_sample(s, t, 0.5f - t, 0.25f) - 0.5f) < 0.12f);
+        CHECK(edge_sample(s, t + 0.2f, 0.7f - t, 0.25f) > 0.85f);
+    }
+    /* an upright edge stays upright, and where pixels are larger than texels nothing is sharpened */
+    for (i = 0; i < 16; i++) s[i] = grey((i & 3) >= 2 ? 1.0f : 0.0f);
+    for (i = 0; i <= 4; i++) {
+        CHECK(fabsf(edge_sample(s, 0.5f, (float)i / 4.0f, 0.25f) - 0.5f) < 0.01f);
+        CHECK(edge_sample(s, 0.2f, (float)i / 4.0f, 0.25f) < 0.05f);
+        CHECK(fabsf(edge_sample(s, 0.2f, (float)i / 4.0f, 2.0f) - 0.2f) < 0.01f);
+    }
+    /* the same value on both sides of the border between two squares */
+    {
+        static const u8 k_in[20] = { 0, 9, 9, 0, 0, 0, 0, 9, 9, 0, 9, 0, 0, 9, 9, 9, 9, 0, 0, 0 };     /* five texels wide */
+        nr_edge_texel t[16];
+        for (i = 0; i < 16; i++) { s[i] = grey((float)k_in[(i >> 2) * 5 + (i & 3)] / 9.0f); t[i] = grey((float)k_in[(i >> 2) * 5 + (i & 3) + 1] / 9.0f); }
+        for (i = 0; i <= 8; i++) CHECK(fabsf(edge_sample(s, 1.0f, (float)i / 8.0f, 0.2f) - edge_sample(t, 0.0f, (float)i / 8.0f, 0.2f)) < 0.002f);
+    }
+    /* settings */
+    nr_gfx_defaults(&g);
+    CHECK(g.texture_filter == GFX_FILTER_NEAREST && g.sprite_filter == GFX_FILTER_NEAREST && !g.film_smoothing);
+    CHECK(nr_gfx_parse(&g, "texture_filter", "edges") && g.texture_filter == GFX_FILTER_EDGES && g.sprite_filter == GFX_FILTER_NEAREST);
+    CHECK(nr_gfx_parse(&g, "sprite_filter", "edges") && g.sprite_filter == GFX_FILTER_EDGES);
+    CHECK(nr_gfx_parse(&g, "texture_filter", "1") && g.texture_filter == GFX_FILTER_BILINEAR && g.sprite_filter == GFX_FILTER_EDGES);
+    CHECK(nr_gfx_parse(&g, "texture_filter", "2") && g.texture_filter == GFX_FILTER_BILINEAR && g.sprite_filter == GFX_FILTER_BILINEAR);      /* as before 0.0.6 */
+    CHECK(nr_gfx_parse(&g, "scaling", "lanczos") && g.scaling == GFX_SCALE_LANCZOS);
+    /* Lanczos: even areas stay even, edges get no halo, larger and smaller */
+    {
+        static u32 in[64 * 48], out[150 * 120];
+        static const int k_size[3][2] = { { 150, 120 }, { 64, 48 }, { 25, 19 } };
+        int lo, hi, k;
+        for (i = 0; i < 64 * 48; i++) in[i] = (i % 64) < 30 ? 0xFF404040u : 0xFFC0C0C0u;
+        for (k = 0; k < 3; k++) {
+            const int w = k_size[k][0], h = k_size[k][1];
+            nr_postfx_render(&g, in, 64, 48, 48, out, w, h, 0, NULL);
+            lo = 255; hi = 0;
+            for (i = 0; i < w * h; i++) { int v = (int)(out[i] & 0xFF); if (v < lo) lo = v; if (v > hi) hi = v; }
+            CHECK(lo == 0x40 && hi == 0xC0);
+            CHECK((out[0] & 0xFF) == 0x40 && (out[w - 1] & 0xFF) == 0xC0);
+        }
+        /* the tube: as much light as the picture had (in the middle: the corners are darker) */
+        for (k = 1; k < 4; k++) {
+            const u32 v = (u32)k * 60;
+            double sum = 0.0;
+            for (i = 0; i < 64 * 48; i++) in[i] = 0xFF000000u | v * 0x010101u;
+            nr_gfx_parse(&g, "post_fx", "crt");
+            nr_postfx_render(&g, in, 64, 48, 24, out, 150, 120, 0, NULL);
+            for (y = 50; y < 70; y++) for (x = 60; x < 90; x++) for (i = 0; i < 3; i++) sum += nr_gfx_srgb_to_linear((float)((out[y * 150 + x] >> (8 * i)) & 0xFF) / 255.0f);
+            sum /= 20.0 * 30.0 * 3.0 * nr_gfx_srgb_to_linear((float)v / 255.0f);
+            CHECK(sum > 0.94 && sum < 1.06);
+        }
+    }
+    /* films */
+    {
+        static u32 f[64 * 48];
+        for (i = 0; i < 64 * 48; i++) f[i] = 0xFF336699u;
+        CHECK(nr_film_smooth(f, 64, 48));
+        for (i = 0, x = 0; i < 64 * 48; i++) for (y = 0; y < 3; y++) { int d = abs((int)((f[i] >> (8 * y)) & 0xFF) - (int)((0x336699u >> (8 * y)) & 0xFF)); if (d > x) x = d; }
+        CHECK(x <= 1);
+        /* a small step at the border of two blocks becomes a slope, a large one is a part of the picture, and so is a small one inside a block */
+        for (i = 0; i < 64 * 48; i++) f[i] = 0xFF000000u | ((i % 64) < 8 ? 100u : (i % 64) < 20 ? 108u : (i % 64) < 32 ? 112u : 200u) * 0x010101u;
+        CHECK(nr_film_smooth(f, 64, 48));
+        y = 20 * 64;
+        CHECK((f[y + 5] & 0xFF) == 100 && (f[y + 7] & 0xFF) > 100 && (f[y + 7] & 0xFF) < (f[y + 8] & 0xFF) && (f[y + 8] & 0xFF) < 108 && (f[y + 10] & 0xFF) == 108);
+        CHECK((f[y + 19] & 0xFF) == 108 && (f[y + 20] & 0xFF) == 112);
+        CHECK((f[y + 31] & 0xFF) == 112 && (f[y + 32] & 0xFF) == 200);
+        /* colour: two halves of the same brightness, no stairs of two pixels between them */
+        for (i = 0; i < 64 * 48; i++) f[i] = (i % 64) < 34 ? 0xFF6E6E6Eu : 0xFF5082B4u ^ 0x00000000u;
+        CHECK(nr_film_smooth(f, 64, 48));
+        {
+            const int a = (int)(f[y + 32] >> 16 & 0xFF), b = (int)(f[y + 33] >> 16 & 0xFF), c = (int)(f[y + 34] >> 16 & 0xFF);
+            CHECK(a != b && b != c);
+        }
+    }
+}
+
 /* ---------------------------------------------------------------- BS/MDEC */
 
 static void put_bits(u8 *buf, u32 *bitpos, u32 value, int n)
@@ -565,6 +757,61 @@ static void test_disc(void)
     d = nr_disc_open("nrtest2.cue", err, sizeof(err));
     CHECK(d == NULL && strstr(err, "not supported") != NULL);
     remove("nrtest.iso"); remove("nrtest.cue"); remove("nrtest2.cue"); remove("x.bin");
+}
+
+/* Which track the race is on. The drive reads on after the end of a file, and
+ * the music lies just before the tracks: in the middle of a race it passes over
+ * the files of other tracks, which are not the track of the race
+ * (2027-01-01: the light and the echoes of another track were loaded). */
+static void test_track_of_race(void)
+{
+    static const char *const k_name[3] = { "AA1.TRK;1", "AA2.TRK;1", "FE.TRK;1" };
+    u8 *img = (u8 *)calloc(40, 2048), raw[2352], *rec = img + 18 * 2048;
+    char err[256];
+    nr_disc *d;
+    nr_trackfiles *t;
+    psx *p = psx_create();
+    int i;
+    fprintf(stderr, "[track of the race]\n");
+    CHECK(img && p);
+    if (!img || !p) { free(img); if (p) psx_destroy(p); return; }
+    img[16 * 2048] = 1; memcpy(img + 16 * 2048 + 1, "CD001", 5); img[16 * 2048 + 6] = 1;
+    img[16 * 2048 + 156] = 34; nr_wr32(img + 16 * 2048 + 158, 18); nr_wr32(img + 16 * 2048 + 166, 2048); img[16 * 2048 + 181] = 2; img[16 * 2048 + 188] = 1;
+    for (i = 0; i < 2; i++) { rec[0] = 34; nr_wr32(rec + 2, 18); nr_wr32(rec + 10, 2048); rec[25] = 2; rec[32] = 1; rec[33] = (u8)i; rec += 34; }
+    for (i = 0; i < 3; i++) {
+        size_t l = strlen(k_name[i]);
+        rec[0] = (u8)((33 + l + 1) & ~1u); nr_wr32(rec + 2, 20 + 4 * (u32)i); nr_wr32(rec + 10, 4 * 2048); rec[32] = (u8)l; memcpy(rec + 33, k_name[i], l);
+        rec += rec[0];
+    }
+    CHECK(nr_write_file("nrtest_trk.iso", img, 40 * 2048));
+    free(img);
+    d = nr_disc_open("nrtest_trk.iso", err, sizeof(err));
+    CHECK(d && nr_iso_mount(d, err, sizeof(err)));
+    t = d ? nr_trackfiles_open(d) : NULL;
+    CHECK(t != NULL);
+    if (t) {
+        CHECK_EQ(nr_trackfiles_seen(t), -1);
+        /* no name in the memory: the file that is read */
+        CHECK(nr_disc_read_raw(d, 21, raw)); nr_trackfiles_look(t, p);
+        CHECK_EQ(nr_trackfiles_seen(t), 0);
+        memcpy(psx_ram_ptr(p, NR_GS_TRACK_FILE), "AA1.trk", 8);
+        nr_trackfiles_look(t, p);
+        CHECK(nr_disc_read_raw(d, 24, raw)); nr_trackfiles_look(t, p);          /* the drive reads on */
+        CHECK(nr_disc_read_raw(d, 28, raw)); nr_trackfiles_look(t, p);
+        CHECK_EQ(nr_trackfiles_seen(t), 0);
+        memcpy(psx_ram_ptr(p, NR_GS_TRACK_FILE), "AA2.trk", 8);                 /* the next race */
+        nr_trackfiles_look(t, p);
+        CHECK_EQ(nr_trackfiles_seen(t), 1);
+        memcpy(psx_ram_ptr(p, NR_GS_TRACK_FILE), "A2.trk\0", 8);                 /* the end of a name is not that name */
+        nr_trackfiles_look(t, p);
+        CHECK_EQ(nr_trackfiles_seen(t), 1);
+        CHECK(nr_disc_read_raw(d, 20, raw));
+        CHECK_EQ(nr_trackfiles_seen(t), 0);
+        nr_trackfiles_close(t);
+    }
+    if (d) nr_disc_close(d);
+    psx_destroy(p);
+    remove("nrtest_trk.iso");
 }
 
 /* ---------------------------------------------------------------- misc */
@@ -1589,17 +1836,17 @@ static u32 golden_get(const char *key)
     return v;
 }
 
-/* The checks with the game's data are fourteen runs of the game that do not
+/* The checks with the game's data are seventeen runs of the game that do not
  * depend on each other. Each one is a program of its own ("--data-part"), as
  * many at once as the processors this program may use (nr_cpu_limit); the
  * one that started them adds up what they report. "--serial" runs them one
  * after another in this program, for a debugger. */
-enum { PART_ENHANCED, PART_CUPS, PART_CLASSES, PART_MODES, PART_MODES2, PART_DRIVE, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_FINE, PART_EXTRAS, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
+enum { PART_ENHANCED, PART_CUPS, PART_CLASSES, PART_HIDDEN, PART_MODES, PART_MODES2, PART_DRIVE, PART_DRIVE2, PART_CONTROLS, PART_RACE, PART_2P_EARLY, PART_2P_LATE, PART_FINE, PART_EXTRAS, PART_CARD, PART_VERIFY, PART_BOOT, PART_COUNT };
 /* The longest ones first. "enhanced" draws in software and is most of the
  * work: it may use every processor (0 threads), and the others, one processor
  * each, run beside it. */
 static const struct { const char *name; int threads; } k_part[PART_COUNT] = {
-    { "enhanced", 0 }, { "cups", 1 }, { "classes", 1 }, { "modes", 1 }, { "modes2p", 1 }, { "drive", 1 },
+    { "enhanced", 0 }, { "cups", 1 }, { "classes", 1 }, { "hidden", 1 }, { "modes", 1 }, { "modes2p", 1 }, { "drive", 1 }, { "drive2p", 1 }, { "controls", 1 },
     { "race", 1 }, { "race2p_early", 1 }, { "race2p_late", 1 }, { "fine", 1 }, { "extras", 1 }, { "card", 1 }, { "verify", 1 }, { "boot", 1 }
 };
 static bool g_serial;
@@ -1629,6 +1876,16 @@ static u32 data_boot(const char *path)
     crc = run_to(path, NULL, 400, false, &a);
     CHECK_EQ(a.report.status, NR_GAME_OK);
     CHECK(a.p->cd.sectors_read > 0);
+    {
+        /* the kernel's card routines patch the kernel, not the game: its code has to be as on the disc */
+        const u32 from = 0x80010030u, to = 0x800AA590u;
+        u8 *exe; u32 size, base;
+        CHECK(nr_iso_read_file(a.disc, "SLUS_010.68", &exe, &size));
+        base = nr_rd32(exe + 0x18);
+        CHECK(from >= base && to - base + 0x800 <= size);
+        CHECK(memcmp(a.p->ram + (from & 0x1FFFFF), exe + 0x800 + (from - base), to - from) == 0);
+        free(exe);
+    }
     for (i = 0; i < nr_iso_count(a.disc); i++) {
         const nr_iso_entry *e = nr_iso_get(a.disc, i);
         size_t l = strlen(e->path);
@@ -1899,7 +2156,7 @@ static u32 data_enhanced(const char *path)
     nr_gfx_settings gs;
     u32 crc;
     nr_gfx_defaults(&gs);
-    gs.internal_scale = 2; gs.antialias = 16; gs.true_color = true; gs.texture_filter = 2; gs.pgxp = true;
+    gs.internal_scale = 2; gs.antialias = 16; gs.true_color = true; gs.texture_filter = gs.sprite_filter = GFX_FILTER_BILINEAR; gs.pgxp = true;
     gs.post_fx = GFX_FX_CRT; gs.tonemap = GFX_TM_ACES;
     g_test_gfx = &gs;
     crc = run_to(path, script_file("enhanced", k_race_script), 5600, false, NULL);
@@ -1970,6 +2227,9 @@ static u32 run_part(int k, const char *path)
     case PART_VERIFY: return data_verify(path);
     case PART_CUPS: return test_play_cups();
     case PART_CLASSES: return test_play_classes();
+    case PART_HIDDEN: return test_play_hidden();
+    case PART_DRIVE2: return test_play_drive2();
+    case PART_CONTROLS: return test_play_controls();
     case PART_MODES: return test_play_modes();
     case PART_MODES2: return test_play_modes2();
     case PART_DRIVE: return test_play_drive();
@@ -2061,7 +2321,7 @@ static void test_data(bool update_golden)
     const char *path = getenv("NR_DISC");
     static const struct { int part; const char *name; } k_golden[] = {
         { PART_BOOT, "boot400" }, { PART_RACE, "race5600" }, { PART_2P_EARLY, "race2p_early5600" }, { PART_2P_LATE, "race2p_late5600" },
-        { PART_DRIVE, "drive" }, { PART_MODES, "modes" }, { PART_MODES2, "modes2p" }, { PART_CUPS, "cups" }, { PART_CLASSES, "classes" }
+        { PART_DRIVE, "drive" }, { PART_MODES, "modes" }, { PART_MODES2, "modes2p" }, { PART_CUPS, "cups" }, { PART_CLASSES, "classes" }, { PART_HIDDEN, "hidden" }, { PART_DRIVE2, "drive2p" }
     };
     const int k_ngolden = (int)(sizeof(k_golden) / sizeof(k_golden[0]));
     u32 crc[PART_COUNT] = { 0 };
@@ -2574,9 +2834,12 @@ int main(int argc, char **argv)
     test_gpu();
     test_dma();
     test_timers();
+    test_pads();
+    test_filters();
     test_bs();
     test_adpcm();
     test_disc();
+    test_track_of_race();
     test_external_catalog();
     test_text_fill();
     test_misc();

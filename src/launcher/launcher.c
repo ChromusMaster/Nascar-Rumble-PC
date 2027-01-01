@@ -79,6 +79,7 @@ typedef struct {
     int ctl_player;
     nr_pad *pad;
     char pad_for[160];
+    bool no_motors;             /* the vibration test found none */
     int capture_mode;          /* 0 none, 1 keyboard, 2 controller */
     int capture_button;
     u32 capture_start;
@@ -116,7 +117,7 @@ static void settings_load(settings *s)
     nr_config_free(c);
 }
 
-static const char *const k_scal[] = { "integer", "nearest", "bilinear", "sharp" };
+static const char *const k_scal[] = { "integer", "nearest", "bilinear", "sharp", "lanczos" };
 static const char *const k_ar[] = { "4:3", "stretch", "16:9" };
 
 static bool g_put_ok;   /* false once one setting could not be written */
@@ -155,8 +156,10 @@ static bool settings_save(const settings *s)
     put(s, "video.antialiasing", "%d", g->antialias);
     put(s, "video.true_color", "%d", g->true_color ? 1 : 0);
     put(s, "video.dithering", "%d", g->dithering ? 1 : 0);
-    put(s, "video.texture_filter", "%d", g->texture_filter);
-    put(s, "video.scaling", "%s", g->fsr1 ? "fsr1" : k_scal[g->scaling & 3]);
+    put(s, "video.texture_filter", "%s", nr_gfx_filter_name(g->texture_filter));
+    put(s, "video.sprite_filter", "%s", nr_gfx_filter_name(g->sprite_filter));
+    put(s, "video.film_smoothing", "%d", g->film_smoothing ? 1 : 0);
+    put(s, "video.scaling", "%s", g->fsr1 ? "fsr1" : k_scal[g->scaling]);
     put(s, "video.fsr1_sharpness", "%.2f", (double)g->fsr1_sharpness);
     put(s, "video.aspect", "%s", k_ar[g->aspect % 3]);
     put(s, "video.post_fx", "%s", nr_gfx_fx_name(g->post_fx));
@@ -201,6 +204,11 @@ static bool settings_save(const settings *s)
         put(s, "audio.reverb", "%d", au->reverb);
     }
     put(s, "input.port2", "%d", o->pad2 ? 1 : 0);
+    {
+        static const char *const k_type[3] = { "auto", "digital", "dualshock" };
+        put(s, "pad1.type", "%s", k_type[o->pad_type[0]]);
+        put(s, "pad2.type", "%s", k_type[o->pad_type[1]]);
+    }
     nr_port_config_save(&s->port[0], s->ini, 0);
     nr_port_config_save(&s->port[1], s->ini, 1);
     put(s, "engine.native_overrides", "%d", o->natives ? 1 : 0);
@@ -374,6 +382,7 @@ static void ensure_pad(launcher *L)
     const char *want = L->st.port[L->ctl_player].device;
     if (L->pad && strcmp(L->pad_for, want) == 0) return;
     nr_pad_close(L->pad);
+    L->no_motors = false;
     L->pad = nr_pad_open(want, L->ctl_player);
     nr_strlcpy(L->pad_for, want, sizeof(L->pad_for));
 }
@@ -716,25 +725,26 @@ static void tab_graphics(launcher *L)
     next_row += 2;
     {
         const char *items[3];
-        items[0] = T(S_FILTER_NEAREST); items[1] = T(S_FILTER_3D); items[2] = T(S_FILTER_ALL);
-        g->texture_filter = combo_row(L, COL2, 0, T(S_TEXFILTER), T(S_H_TEXFILTER), T(S_C_TEXFILTER), NULL, items, 3, g->texture_filter);
+        items[0] = T(S_FILTER_NEAREST); items[1] = T(S_SCALE_BILINEAR); items[2] = T(S_FILTER_EDGES);      /* GFX_FILTER_* */
+        g->texture_filter = combo_row(L, COL2, 0, T(S_TEXFILTER), T(S_H_TEXFILTER), T(S_C_TEXFILTER), NULL, items, GFX_FILTER_COUNT, g->texture_filter);
+        g->sprite_filter = combo_row(L, COL2, 1, T(S_SPRITEFILTER), T(S_H_SPRITEFILTER), T(S_C_SPRITEFILTER), NULL, items, GFX_FILTER_COUNT, g->sprite_filter);
     }
     {
-        /* AMD FSR 1.0 is offered as a fifth scaling filter on the renderers
+        /* AMD FSR 1.0 is offered as the last scaling filter on the renderers
          * that can run it (any GPU); the bilinear filter is kept as its
          * fallback (FSR does not apply, or the build does not include it) */
         static char help[768];
-        const char *items[5];
+        const char *items[GFX_SCALE_COUNT + 1];
         bool fsr_ok = nr_fsr1_renderer_ok(o->renderer) && (nr_fsr1_backend_available() || show_prepared()) && g->upscaler == GFX_UPSCALER_OFF;
-        int n = 4, cur;
-        items[0] = T(S_SCALE_INTEGER); items[1] = T(S_SCALE_NEAREST); items[2] = T(S_SCALE_BILINEAR); items[3] = T(S_SCALE_SHARP);
+        int n = GFX_SCALE_COUNT, cur;
+        items[0] = T(S_SCALE_INTEGER); items[1] = T(S_SCALE_NEAREST); items[2] = T(S_SCALE_BILINEAR); items[3] = T(S_SCALE_SHARP); items[4] = "Lanczos";
         if (fsr_ok) items[n++] = "AMD FSR 1.0";
         if (!fsr_ok) g->fsr1 = false;
         snprintf(help, sizeof(help), "%s%s%s%s%s", T(S_H_SCALING), fsr_ok ? " " : "", fsr_ok ? T(S_H_FSR) : "",
                  g->fsr1 && !nr_fsr1_backend_available() ? " " : "", g->fsr1 && !nr_fsr1_backend_available() ? T(S_FSR_NOT_ACTIVE) : "");
-        cur = g->fsr1 ? 4 : (int)g->scaling;
-        cur = combo_row(L, COL2, 1, T(S_SCALING), help, T(S_C_SCALING), NULL, items, n, cur);
-        g->fsr1 = cur == 4;
+        cur = g->fsr1 ? GFX_SCALE_COUNT : (int)g->scaling;
+        cur = combo_row(L, COL2, 2, T(S_SCALING), help, T(S_C_SCALING), NULL, items, n, cur);
+        g->fsr1 = cur == GFX_SCALE_COUNT;
         g->scaling = g->fsr1 ? GFX_SCALE_BILINEAR : (nr_gfx_scaling)cur;
     }
     {
@@ -745,12 +755,12 @@ static void tab_graphics(launcher *L)
          * another proportion turns widescreen off */
         if (g->widescreen) g->aspect = GFX_AR_16_9;
         before = g->aspect;
-        g->aspect = (nr_gfx_aspect)combo_row(L, COL2, 2, T(S_ASPECT), T(S_H_ASPECT), T(S_C_ASPECT), NULL, items, 3, (int)g->aspect);
+        g->aspect = (nr_gfx_aspect)combo_row(L, COL2, 3, T(S_ASPECT), T(S_H_ASPECT), T(S_C_ASPECT), NULL, items, 3, (int)g->aspect);
         if (g->aspect != before && g->aspect != GFX_AR_16_9) g->widescreen = false;
     }
-    g->pgxp = toggle_row(L, COL2, 3, T(S_PGXP), T(S_H_PGXP), T(S_C_PGXP), g->pgxp);
+    g->pgxp = toggle_row(L, COL2, 4, T(S_PGXP), T(S_H_PGXP), T(S_C_PGXP), g->pgxp);
     {
-        bool w = toggle_row(L, COL2, 4, T(S_WIDESCREEN), T(S_H_WIDESCREEN), T(S_C_WIDESCREEN), g->widescreen);
+        bool w = toggle_row(L, COL2, 5, T(S_WIDESCREEN), T(S_H_WIDESCREEN), T(S_C_WIDESCREEN), g->widescreen);
         if (w && !g->widescreen) g->aspect = GFX_AR_16_9;
         g->widescreen = w;
     }
@@ -824,7 +834,7 @@ static void upscaler_rows(launcher *L)
     }
     for (i = 0; i < n; i++) { which[i] = (int)list[i]; if (list[i] == g->upscaler) c = i; }
     snprintf(help[0], sizeof(help[0]), "%s %s %s", T(S_H_UPSCALER), detected, active);
-    g->upscaler = list[combo_row(L, COL2, 5, T(S_UPSCALER), help[0], T(S_C_UPSCALER), which, items, n, c)];
+    g->upscaler = list[combo_row(L, COL2, 6, T(S_UPSCALER), help[0], T(S_C_UPSCALER), which, items, n, c)];
     if (g->upscaler == GFX_UPSCALER_OFF) { g->frame_gen = GFX_FG_OFF; return; }
     {
         nr_gfx_upscale_mode ml[GFX_UPSCALE_COUNT];
@@ -840,7 +850,7 @@ static void upscaler_rows(launcher *L)
         c = 0;
         for (i = 0; i < m; i++) { mode[i] = (int)ml[i]; if (ml[i] == g->upscale_mode) c = i; }
         snprintf(help[1], sizeof(help[1]), "%s %s", T(S_H_UPSCALE_MODE), active);
-        g->upscale_mode = ml[combo_row(L, COL2, 6, T(S_UPSCALE_MODE), help[1], T(S_C_UPSCALE_MODE), mode, mi, m, c)];
+        g->upscale_mode = ml[combo_row(L, COL2, 7, T(S_UPSCALE_MODE), help[1], T(S_C_UPSCALE_MODE), mode, mi, m, c)];
     }
     fmax = nr_frame_gen_max(&gc, g->upscaler, o->renderer);
     if (fmax > GFX_FG_OFF) {
@@ -850,7 +860,7 @@ static void upscaler_rows(launcher *L)
         for (i = GFX_FG_2X; i <= (int)fmax; i++) fi[f++] = nr_frame_gen_name((nr_gfx_frame_gen)i);
         c = (int)g->frame_gen < f ? (int)g->frame_gen : 0;
         snprintf(help[2], sizeof(help[2]), "%s %s", T(S_H_FG), active);
-        g->frame_gen = (nr_gfx_frame_gen)combo_row(L, COL2, 7, T(S_DLSS_FG), help[2], T(S_C_FG), NULL, fi, f, c);
+        g->frame_gen = (nr_gfx_frame_gen)combo_row(L, COL2, 8, T(S_DLSS_FG), help[2], T(S_C_FG), NULL, fi, f, c);
     } else {
         g->frame_gen = GFX_FG_OFF;
     }
@@ -858,7 +868,7 @@ static void upscaler_rows(launcher *L)
         const char *mi[GFX_DLSS_MODEL_COUNT];
         mi[0] = T(S_DLSS_MODEL_AUTO); mi[1] = "K"; mi[2] = "L"; mi[3] = "M";
         snprintf(help[3], sizeof(help[3]), "%s %s", T(S_H_DLSS_MODEL), active);
-        g->dlss_model = (nr_gfx_dlss_model)combo_row(L, COL2, fmax > GFX_FG_OFF ? 8 : 7, T(S_DLSS_MODEL), help[3], T(S_C_DLSS_MODEL), NULL, mi, GFX_DLSS_MODEL_COUNT, (int)g->dlss_model);
+        g->dlss_model = (nr_gfx_dlss_model)combo_row(L, COL2, fmax > GFX_FG_OFF ? 9 : 8, T(S_DLSS_MODEL), help[3], T(S_C_DLSS_MODEL), NULL, mi, GFX_DLSS_MODEL_COUNT, (int)g->dlss_model);
     }
 }
 
@@ -946,6 +956,7 @@ static void tab_effects(launcher *L)
             g->cas_sharpness = lui_slider(&L->u, ctrl(L, COL1, 8), g->cas_sharpness, 0, 1, 0.05f, t);
         }
     }
+    g->film_smoothing = toggle_row(L, COL1, g->cas ? 9 : 8, T(S_FILM), T(S_H_FILM), T(S_C_FILM), g->film_smoothing);
     /* preview: our own test picture through the same post-processing code */
     {
         lui *u = &L->u;
@@ -1224,10 +1235,20 @@ static void tab_controls(launcher *L)
         lui_text(u, 300, row_y(0) + 8, 15, LUI_DIM, T(S_DEVICE));
         for (i = 0; i < n; i++) part[i] = i < 2 ? i : 2;
         lui_help(u, T(S_DEVICE), T(S_H_DEVICE), T(S_C_DEVICE), part);
-        c = lui_combo(u, lui_r(u, 410, row_y(0), 518, 30), items, n, c);
+        c = lui_combo(u, lui_r(u, 410, row_y(0), 358, 30), items, n, c);
         if (c == 0) nr_strlcpy(pc->device, "keyboard", sizeof(pc->device));
         else if (c == 1) nr_strlcpy(pc->device, "auto", sizeof(pc->device));
         else nr_strlcpy(pc->device, L->dev[c - 2].id, sizeof(pc->device));
+    }
+    {
+        /* in the order of NR_PAD_* but for the digital one, the last choice */
+        static const int k_type[3] = { NR_PAD_AUTO, NR_PAD_DUALSHOCK, NR_PAD_DIGITAL };
+        const char *items[3];
+        int *t = &L->st.o.pad_type[L->ctl_player], c = 0;
+        items[0] = T(S_PAD_TYPE_AUTO); items[1] = "DualShock"; items[2] = T(S_PAD_TYPE_DIGITAL);
+        for (i = 0; i < 3; i++) if (k_type[i] == *t) c = i;
+        lui_help(u, T(S_PAD_TYPE), T(S_H_PAD_TYPE), T(S_C_PAD_TYPE), NULL);
+        *t = k_type[lui_combo(u, lui_r(u, 776, row_y(0), 152, 30), items, 3, c)];
     }
     if (L->ctl_player == 1) {
         label_box(L, COL1, row_y(1), 250, T(S_PORT2));
@@ -1283,6 +1304,19 @@ static void tab_controls(launcher *L)
             lui_text(u, COL1, y + 8, 15, LUI_ACCENT, t);
         } else {
             if (!L->pad) lui_text(u, COL1, y + 8, 14, LUI_DIM, T(S_NO_DEVICE_OPEN));
+            else {
+                if (L->no_motors) lui_text(u, COL1, y + 8, 14, LUI_DIM, T(S_NO_MOTORS));
+                else if (nr_pad_has_sticks(L->pad)) {
+                    char t[256], a[2][16];
+                    u8 s[4];
+                    nr_pad_sticks(L->pad, s);
+                    for (i = 0; i < 2; i++) snprintf(a[i], sizeof(a[i]), "%+d/%+d", s[2 - 2 * i] - 128, s[3 - 2 * i] - 128);
+                    l10n_fill(t, sizeof(t), S_STICKS, a[0], a[1]);
+                    lui_text(u, COL1, y + 8, 14, LUI_DIM, t);
+                }
+                lui_help(u, T(S_BTN_RUMBLE), T(S_H_RUMBLE), NULL, NULL);
+                if (lui_button(u, lui_r(u, 928 - 220 - 10 - 200, y, 200, 30), T(S_BTN_RUMBLE), false)) L->no_motors = !nr_pad_rumble(L->pad, 0xFF, 0xFF);
+            }
             lui_help(u, T(S_BTN_DEFAULTS), T(S_H_DEFAULTS), NULL, NULL);
             if (lui_button(u, lui_r(u, 928 - 220, y, 220, 30), T(S_BTN_DEFAULTS), false)) {
                 for (i = 0; i < NR_PS_BUTTONS; i++) {
@@ -1291,6 +1325,7 @@ static void tab_controls(launcher *L)
                     if (!nr_key_default(L->ctl_player, i)[0]) pc->keys[i] = 0;
                 }
                 pc->stick_as_dpad = true;
+                L->st.o.pad_type[L->ctl_player] = NR_PAD_AUTO;
             }
         }
     }
@@ -1607,6 +1642,17 @@ static void frame(launcher *L)
 }
 
 #ifdef NR_TEST_HOOKS
+static nr_sdl_rumbled SDLCALL test_motors(void *user, Uint16 low, Uint16 high)
+{
+    (void)user;
+    fprintf(stderr, "motors: slow %04X, fast %04X\n", low, high);
+#ifdef NR_SDL3
+    return true;
+#else
+    return 0;
+#endif
+}
+
 /* test hook NRLAUNCHER_TEST_AUDIT=1: every page with every renderer, and a
  * line for each control or choice without an explanation */
 static void audit(launcher *L)
@@ -1713,6 +1759,12 @@ int main(int argc, char **argv)
         return 1;
     }
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#ifdef NR_TEST_HOOKS
+    if (getenv("NRLAUNCHER_TEST_PAD")) {        /* a controller of software, for the Controls tab */
+        u32 id;
+        if (!nr_sdl_virtual_pad(test_motors, &id)) fprintf(stderr, "no virtual controller: %s\n", SDL_GetError());
+    }
+#endif
     lt_init();
     settings_load(&L->st);
     nr_sysinfo_query(&L->si);

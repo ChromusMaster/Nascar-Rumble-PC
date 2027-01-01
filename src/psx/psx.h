@@ -264,6 +264,16 @@ typedef struct {
     bool ack_pending;
     u16 buttons[2];         /* active-low digital button state per port */
     bool pad_connected[2];
+    /* DualShock (host.pad_sticks says which port has one): what the controller remembers */
+    struct {
+        bool on;            /* answered as one before: its state counts */
+        bool analog;        /* the red light: sticks are sent */
+        bool locked;        /* the game keeps the light as it is */
+        bool config;        /* between 43h 01h and 43h 00h */
+        u8 motor[6];        /* what byte k of a poll drives: 0 the small motor, 1 the large one, FFh nothing */
+        u8 small, large;    /* as set last */
+        u8 cmd, out[6];     /* of the exchange in progress */
+    } shock[2];
 } psx_sio;
 
 /* ------------------------------------------------------------- HLE BIOS --- */
@@ -275,6 +285,11 @@ typedef struct {
     /* returns active-low 16-bit button mask for port 0/1 (0xFFFF = none) */
     u16 (*read_pad)(void *user, int port);
     bool (*pad_connected)(void *user, int port);
+    /* DualShock: where its sticks are (right x, right y, left x, left y; 80h in the
+     * middle); false or NULL: the controller of this port is a digital one */
+    bool (*pad_sticks)(void *user, int port, u8 stick[4]);
+    /* its motors, told when they change: small is 0 or FFh, large 0 to FFh */
+    void (*pad_rumble)(void *user, int port, u8 small, u8 large);
     /* asset packs (optional): at key on, the SPU-ADPCM bytes of the sample
      * (up to its end block) and the pitch; returns mono PCM that replaces
      * what the voice plays, stretched over the original's length, or NULL.

@@ -995,7 +995,7 @@ static bool fx_program(void *ctx, int id, bool rays, u32 flags, int steps, char 
 static bool fx_texture(void *ctx, int id, int w, int h, int fmt, bool target)
 {
     vk *d = (vk *)ctx;
-    bool ok = t_make_as(d, &d->fxt[id], w, h, target, 1, fmt, id == NR_FXT_UPO0 || id == NR_FXT_UPO1);
+    bool ok = t_make_as(d, &d->fxt[id], w, h, target, 1, fmt, id >= NR_FXT_UPO0 && id <= NR_FXT_UPO3);
     begin(d);     /* replacing a texture sends the commands */
     return ok;
 }
@@ -1112,7 +1112,9 @@ static VkDeviceAddress scratch(const vk *d, const vbuf *b) { return (b->at + d->
 /* The tree of one mesh, as in vb_d3d12.c: its triangles go in twice with the
  * same numbers, first the solid ones, which the card accepts by itself, then
  * those with holes in their picture, which the shader looks at. The others
- * are not a number in each (the card skips them). */
+ * are not a number in each (the card skips them). Mesa's driver without a card
+ * loses the whole tree to such numbers (lavapipe of 25.0.7 and 26.2.4,
+ * 2027-01-01): there the others are triangles of no size. */
 static bool build_mesh(vk *d, const nr_rtgeo *g, int m, vbuf *tmp)
 {
     VkAccelerationStructureBuildGeometryInfoKHR bi = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
@@ -1120,6 +1122,7 @@ static bool build_mesh(vk *d, const nr_rtgeo *g, int m, vbuf *tmp)
     VkAccelerationStructureBuildRangeInfoKHR range[2];
     const VkAccelerationStructureBuildRangeInfoKHR *ranges = range;
     const u32 n = g->mesh[m].count, none = 0x7FC00000u;
+    const bool by_cpu = d->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
     const VkDeviceSize bytes = (VkDeviceSize)n * 36;
     const float (*t)[4] = (const float (*)[4])g->tri + (size_t)g->mesh[m].first * NR_RTG_TRI;
     VkDeviceSize at = ring_alloc(d, bytes * 2, 16);
@@ -1135,7 +1138,10 @@ static bool build_mesh(vk *d, const nr_rtgeo *g, int m, vbuf *tmp)
         float p[9];
         for (k = 0; k < 3; k++) { p[k] = t[0][k]; p[3 + k] = t[0][k] + t[1][k]; p[6 + k] = t[0][k] + t[2][k]; }
         memcpy(v + (size_t)(cut ? n + i : i) * 9, p, sizeof(p));
-        for (j = 0; j < 9; j++) memcpy(v + (size_t)(cut ? i : n + i) * 9 + j, &none, 4);
+        for (j = 0; j < 9; j++) {
+            float *out = v + (size_t)(cut ? i : n + i) * 9 + j;
+            if (by_cpu) *out = p[j % 3]; else memcpy(out, &none, 4);
+        }
     }
     memset(gd, 0, sizeof(gd));
     memset(range, 0, sizeof(range));

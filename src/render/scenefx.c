@@ -17,6 +17,7 @@
 #define WORLD_WRAP 5100.0         /* period of the noise coordinates, metres */
 #define PI_F 3.14159265f
 
+#define LANES 4
 static const float k_cascade_radius[CASCADES] = { 9.0f, 28.0f, 85.0f, 260.0f };
 
 typedef struct { float x[3], y[3], l[3]; double c[3]; float r; } cascade;   /* world axes, centre, radius */
@@ -49,20 +50,23 @@ struct nr_fx {
     slot sl[2];
     u64 count;
     u32 frame;                    /* frames drawn with a scene, for the jitter */
-    /* per player: the view of the frame before */
-    nr_scene_view last[2];
-    bool last_ok[2];
+    /* A lane is what one camera leaves for its next picture: 0 and 1 the
+     * players' own views, 2 and 3 their rear-view mirrors, which are drawn
+     * into a corner of the same picture. */
+    int lane[NR_SCENE_VIEWS];     /* of the views of this frame */
+    nr_scene_view last[LANES];    /* the view of the frame before */
+    bool last_ok[LANES];
     int last_w, last_h;
-    int hist[2];                  /* per player: history texture written last */
-    bool hist_ok[2];
-    int expo[2];
+    int hist[LANES];              /* history texture written last */
+    bool hist_ok[LANES];
+    int expo[2];                  /* per player: the mirror is seen with the same eye */
     bool expo_ok[2];
-    int rays[2];                  /* per player: rays around the sun drawn last, and where the sun was */
-    bool rays_ok[2];
-    float rays_at[2][2];
+    int rays[LANES];              /* rays around the sun drawn last, and where the sun was */
+    bool rays_ok[LANES];
+    float rays_at[LANES][2];
     float jx, jy;                 /* jitter of this frame, native pixels */
-    u32 seq[2];                   /* per player: where in the series of shifts */
-    u64 shown[2];                 /* per player: vblank of the picture before */
+    u32 seq[LANES];               /* where in the series of shifts */
+    u64 shown[LANES];             /* vblank of the picture before */
     bool layer;                   /* the HUD goes into NR_FXT_HUD0.. */
     int hud_s[2];                 /* pixels of the layer per console pixel */
     int out_w, out_h;             /* what the picture was enlarged to last */
@@ -92,7 +96,7 @@ struct nr_fx {
     int warned;
     cascade cs[CASCADES];         /* as drawn last in the shadow atlas */
     bool cs_ok[CASCADES];
-    int cs_player;                /* whose view they are for */
+    int cs_lane;                  /* whose view they are for */
     struct { int x, y; bool ok; } org[2];   /* where the display buffers start (the last two shown) */
     /* surroundings of the player's car, two faces of six redrawn per frame */
     double probe_at[6][3], probe_mid[3];
@@ -331,7 +335,7 @@ static void add_ifs(text *t, const char *src)
 
 static char *vk_source(int prog, bool rays)
 {
-    static const char k_light[] = "#define REFL_CAR (F_REFL ? 0.06 : 0.05)\n#define REFL_GLASS (F_REFL ? 0.09 : 0.0)\n#define REFL_RIM (F_REFL ? 0.42 : 0.55)\n";
+    static const char k_light[] = "#define REFL_CAR 0.045\n#define REFL_GLASS (F_REFL ? 0.07 : 0.0)\n#define REFL_RIM (F_REFL ? 0.42 : 0.55)\n";
     text t;
     char s[100];
     int i;
@@ -369,7 +373,7 @@ char *nr_fx_source(int language, int prog, const nr_scene_settings *s)
     if (language == NR_FXL_SM6) add(&t, "#define DXR 1\n");
     f = nr_fx_flags(prog, s);
     for (i = 0; i < NR_FX_FLAGS; i++) if (f >> i & 1u) { add(&t, "#define "); add(&t, k_option[i]); add(&t, " 1\n"); }
-    if (prog == NR_FXP_LIGHT) add(&t, f >> O_REFL & 1u ? "#define REFL_CAR 0.06\n#define REFL_GLASS 0.09\n#define REFL_RIM 0.42\n" : "#define REFL_CAR 0.05\n#define REFL_GLASS 0.0\n#define REFL_RIM 0.55\n");
+    if (prog == NR_FXP_LIGHT) add(&t, f >> O_REFL & 1u ? "#define REFL_CAR 0.045\n#define REFL_GLASS 0.07\n#define REFL_RIM 0.42\n" : "#define REFL_CAR 0.045\n#define REFL_GLASS 0.0\n#define REFL_RIM 0.55\n");
     if (traces(s, prog) && language != NR_FXL_SM6) { char d[40]; snprintf(d, sizeof(d), "#define RT_STEPS %d\n", rt_steps(s)); add(&t, d); }
     add(&t, k_fx_lib);
     if (prog == NR_FXP_LIGHT || prog == NR_FXP_SSR || prog == NR_FXP_FOG || prog == NR_FXP_AIR || prog == NR_FXP_FINAL) add(&t, k_fx_noise);
@@ -400,7 +404,7 @@ static void forget(nr_fx *fx)
     memset(fx->hist, 0, sizeof(fx->hist));
     memset(fx->expo, 0, sizeof(fx->expo));
     fx->expo_ok[0] = fx->expo_ok[1] = false;
-    fx->rays_ok[0] = fx->rays_ok[1] = false;
+    memset(fx->rays_ok, 0, sizeof(fx->rays_ok));
     fx->last_w = fx->last_h = 0;
     fx->jx = fx->jy = 0.0f;
     memset(fx->seq, 0, sizeof(fx->seq));
@@ -412,7 +416,7 @@ static void forget(nr_fx *fx)
     fx->shake_v = fx->shake_hit = fx->last_speed = 0.0f;
     fx->t = 0.0;
     memset(fx->cs, 0, sizeof(fx->cs));
-    fx->cs_player = 0;
+    fx->cs_lane = 0;
     memset(fx->org, 0, sizeof(fx->org));
     memset(fx->probe_at, 0, sizeof(fx->probe_at));
     memset(fx->probe_mid, 0, sizeof(fx->probe_mid));
@@ -614,7 +618,7 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
     char err[900];
     if (!fx) return;
     fx->s = *s;
-    fx->hist_ok[0] = fx->hist_ok[1] = false;
+    memset(fx->hist_ok, 0, sizeof(fx->hist_ok));
     fx->sl[0].valid = fx->sl[1].valid = false;
     memset(fx->cs_ok, 0, sizeof(fx->cs_ok));
     fx->probe_done = 0;
@@ -687,9 +691,9 @@ void nr_fx_reset(nr_fx *fx)
     if (!fx) return;
     if (fx->epoch != g_epoch) forget(fx);
     fx->sl[0].valid = fx->sl[1].valid = false;
-    fx->hist_ok[0] = fx->hist_ok[1] = false;
-    fx->rays_ok[0] = fx->rays_ok[1] = false;
-    fx->last_ok[0] = fx->last_ok[1] = false;
+    memset(fx->hist_ok, 0, sizeof(fx->hist_ok));
+    memset(fx->rays_ok, 0, sizeof(fx->rays_ok));
+    memset(fx->last_ok, 0, sizeof(fx->last_ok));
     fx->sky_seen = false;
     memset(fx->cs_ok, 0, sizeof(fx->cs_ok));
 }
@@ -783,14 +787,14 @@ static bool another_shot(const nr_scene_view *v, const nr_scene_view *p)
     return d > 12.0 * 12.0 || dot3(v->rot + 6, p->rot + 6) < 0.5f;
 }
 
-static void moves(const nr_fx *fx, const nr_scene_view *v, move *world, move *sky, move obj[NR_SCENE_OBJS])
+static void moves(const nr_fx *fx, const nr_scene_view *v, int lane, move *world, move *sky, move obj[NR_SCENE_OBJS])
 {
-    const nr_scene_view *p = &fx->last[v->player & 1];
+    const nr_scene_view *p = &fx->last[lane];
     int i, j;
     memset(world, 0, sizeof(*world));
     memset(sky, 0, sizeof(*sky));
     memset(obj, 0, sizeof(move) * NR_SCENE_OBJS);
-    if (!fx->last_ok[v->player & 1]) return;      /* also after a jump of the camera (another shot) */
+    if (!fx->last_ok[lane]) return;      /* also after a jump of the camera (another shot) */
     make_move(v, p, NULL, NULL, world);
     *sky = *world;
     sky->b[0] = sky->b[1] = sky->b[2] = 0.0f;
@@ -982,7 +986,7 @@ static void draw_scene_buffer(nr_fx *fx, const nr_rlist *l, int si)
     fx->o.clear(fx->o.ctx, NR_FXT_PREV0 + si, zero);
     if (!obj) return;
     for (m = 0; m < l->nview; m++) {
-        moves(fx, &l->view[m], &world[m], &sky[m], obj[m]);
+        moves(fx, &l->view[m], fx->lane[m], &world[m], &sky[m], obj[m]);
         if (bake) baked_objects(fx, &l->view[m], olight[m]);
     }
     /* smooth normals: the faces around each vertex */
@@ -1804,8 +1808,7 @@ static void proj(float *k, const nr_scene_view *v, const slot *sl, float jx, flo
  * it does not work: the next pass enlarges it then. */
 static int upscale_view(nr_fx *fx, const nr_rlist *l, int vi, int si, int cur)
 {
-    const nr_scene_view *v = &l->view[vi];
-    const int W = fx->gw, H = fx->gh, pl = v->player & 1;
+    const int W = fx->gw, H = fx->gh, ln = fx->lane[vi];
     float (*k)[4] = fx->k;
     float all[4] = { 0, 0, 1, 1 }, uv[4];
     int in[4], x0, y0, x1, y1;
@@ -1817,11 +1820,11 @@ static int upscale_view(nr_fx *fx, const nr_rlist *l, int vi, int si, int cur)
     x1 = (int)ceilf(uv[2] * (float)W - 0.01f); y1 = (int)ceilf(uv[3] * (float)H - 0.01f);
     whole = x0 <= 0 && y0 <= 0 && x1 >= W && y1 >= H;
     memset(&u, 0, sizeof(u));
-    u.view = pl;
+    u.view = ln;
     u.in_w = x1 - x0; u.in_h = y1 - y0;
     u.out_w = (int)((uv[2] - uv[0]) * (float)fx->tw + 0.5f); u.out_h = (int)((uv[3] - uv[1]) * (float)fx->th + 0.5f);
     if (u.in_w < 32 || u.in_h < 32) return cur;
-    u.color = whole ? cur : NR_FXT_UPC0 + pl; u.depth = NR_FXT_UPZ0 + pl; u.motion = NR_FXT_UPM0 + pl; u.out = NR_FXT_UPO0 + pl; u.mask = NR_FXT_UPB0 + pl;
+    u.color = whole ? cur : NR_FXT_UPC0 + ln; u.depth = NR_FXT_UPZ0 + ln; u.motion = NR_FXT_UPM0 + ln; u.out = NR_FXT_UPO0 + ln; u.mask = NR_FXT_UPB0 + ln;
     if ((!whole && !tex(fx, u.color, u.in_w, u.in_h, NR_FXF_RGBA16F)) || !tex(fx, u.depth, u.in_w, u.in_h, NR_FXF_R32F) ||
         !tex(fx, u.motion, u.in_w, u.in_h, NR_FXF_RGBA16F) || !tex(fx, u.mask, u.in_w, u.in_h, NR_FXF_RGBA16F) || !tex(fx, u.out, u.out_w, u.out_h, NR_FXF_RGBA16F) ||
         (!whole && !tex(fx, NR_FXT_HIST0, fx->tw, fx->th, NR_FXF_RGBA16F))) return cur;
@@ -1835,12 +1838,11 @@ static int upscale_view(nr_fx *fx, const nr_rlist *l, int vi, int si, int cur)
     else { static const float none[4] = { 0, 0, 0, 0 }; fx->o.clear(fx->o.ctx, u.mask, none); }
     u.jitter[0] = fx->jx * (float)fx->s.internal_scale; u.jitter[1] = fx->jy * (float)fx->s.internal_scale;
     u.fov_y = 2.0f * atanf(k[2][2] * (uv[3] - uv[1]) * 0.5f);
-    gone = l->display.frame - fx->shown[pl];
+    gone = l->display.frame - fx->shown[ln];
     u.ms = (float)(gone < 1 ? 1 : gone > 12 ? 12 : gone) * 16.683f;
-    u.reset = !fx->hist_ok[pl] || !fx->last_ok[pl] || gone > 12;
-    fx->shown[pl] = l->display.frame;
+    u.reset = !fx->hist_ok[ln] || !fx->last_ok[ln] || gone > 12;
     if (!fx->o.upscale(fx->o.ctx, &u)) { fx->up = false; return cur; }
-    fx->hist_ok[pl] = true;
+    fx->hist_ok[ln] = true;
     if (whole) return u.out;
     in[0] = u.out;
     run(fx, NR_FXP_UPO, NR_FXT_HIST0, fx->tw, fx->th, uv, 1, in);
@@ -1851,7 +1853,7 @@ static int upscale_view(nr_fx *fx, const nr_rlist *l, int vi, int si, int cur)
 static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int sy)
 {
     const nr_scene_settings *s = &fx->s.scene;
-    const nr_scene_view *v = &l->view[vi], *pv = &fx->last[v->player & 1];
+    const nr_scene_view *v = &l->view[vi], *pv = &fx->last[fx->lane[vi]];
     const slot *sl = &fx->sl[si];
     const int W = fx->gw, H = fx->gh, HW = (W + 1) / 2, HH = (H + 1) / 2, TW = fx->tw, TH = fx->th;
     const int color = NR_FXT_COLOR0 + si, gbuf = NR_FXT_GBUF0 + si, prev = NR_FXT_PREV0 + si, out = NR_FXT_OUT0 + si;
@@ -1859,6 +1861,8 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
     float uv[4], sun[3], sv[3], w[3], bright, day;
     float (*k)[4] = fx->k;
     int cur, ldr, i, pl = v->player & 1;
+    const int ln = fx->lane[vi];
+    const bool mirror = ln > 1;
     bool front, rays;
     /* how far from the drawn surface the game's own may be */
     const float lift = s->terrain == NR_SC_TERRAIN_RELIEF ? 0.35f : s->terrain ? 0.15f : 0.04f;
@@ -1920,7 +1924,7 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
     }
     {
         /* the frame before was drawn in the other display buffer */
-        nr_scene_view b = fx->last_ok[pl] ? *pv : *v;
+        nr_scene_view b = fx->last_ok[ln] ? *pv : *v;
         for (i = 0; i < 2; i++) b.centre[i] += (float)(v->clip[i] - b.clip[i]);
         proj(k[36], &b, sl, 0.0f, 0.0f);
     }
@@ -1972,8 +1976,8 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
             }
         } else { float one[4] = { 1, 1, 1, 1 }; fx->o.clear(fx->o.ctx, NR_FXT_RTSUN, one); }
     }
-    if (l->nview > 1 || fx->cs_player != v->player) memset(fx->cs_ok, 0, sizeof(fx->cs_ok));
-    fx->cs_player = v->player;
+    if (l->nview > 1 || fx->cs_lane != ln) memset(fx->cs_ok, 0, sizeof(fx->cs_ok));
+    fx->cs_lane = ln;
     if (has_shadows(s)) {
         u64 t0 = nr_time_ns();
         draw_shadows(fx, l, vi, sun);
@@ -1997,22 +2001,22 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
         cur = NR_FXT_HDR1;
     }
     if (fx->prog[NR_FXP_AIR]) {
-        int in[6] = { cur, gbuf, NR_FXT_FOG, fx->prog[NR_FXP_RAYS] ? NR_FXT_RAYS0 + pl * 2 + fx->rays[pl] : NR_FXT_NOISE, fx->env_ok ? NR_FXT_ENV : NR_FXT_NOISE, NR_FXT_NOISE }, o = cur == NR_FXT_HDR0 ? NR_FXT_HDR1 : NR_FXT_HDR0;
+        int in[6] = { cur, gbuf, NR_FXT_FOG, fx->prog[NR_FXP_RAYS] ? NR_FXT_RAYS0 + ln * 2 + fx->rays[ln] : NR_FXT_NOISE, fx->env_ok ? NR_FXT_ENV : NR_FXT_NOISE, NR_FXT_NOISE }, o = cur == NR_FXT_HDR0 ? NR_FXT_HDR1 : NR_FXT_HDR0;
         if (fx->prog[NR_FXP_FOG]) {
             int fi[6] = { NR_FXT_NOISE, gbuf, NR_FXT_NOISE, has_shadows(s) ? NR_FXT_SHADOW : NR_FXT_NOISE, NR_FXT_NOISE, NR_FXT_NOISE };
             set4(k[33], day, 0, 0, 0);
             run(fx, NR_FXP_FOG, NR_FXT_FOG, HW, HH, uv, 6, fi);
         }
         if (fx->prog[NR_FXP_RAYS]) {
-            int ri[2] = { NR_FXT_RAYS0 + pl * 2 + fx->rays[pl], gbuf };
+            int ri[2] = { NR_FXT_RAYS0 + ln * 2 + fx->rays[ln], gbuf };
             if (k[19][2] > 0.0f) {
-                set4(k[33], fx->rays_ok[pl] ? 1.0f : 0.0f, fx->rays_at[pl][0] - k[19][0], fx->rays_at[pl][1] - k[19][1], 0);
-                fx->rays[pl] ^= 1;
-                in[3] = NR_FXT_RAYS0 + pl * 2 + fx->rays[pl];
+                set4(k[33], fx->rays_ok[ln] ? 1.0f : 0.0f, fx->rays_at[ln][0] - k[19][0], fx->rays_at[ln][1] - k[19][1], 0);
+                fx->rays[ln] ^= 1;
+                in[3] = NR_FXT_RAYS0 + ln * 2 + fx->rays[ln];
                 run(fx, NR_FXP_RAYS, in[3], HW, HH, uv, 2, ri);
-                fx->rays_at[pl][0] = k[19][0]; fx->rays_at[pl][1] = k[19][1];
+                fx->rays_at[ln][0] = k[19][0]; fx->rays_at[ln][1] = k[19][1];
             }
-            fx->rays_ok[pl] = k[19][2] > 0.0f;
+            fx->rays_ok[ln] = k[19][2] > 0.0f;
         }
         set4(k[34], fx->env_ok ? 1.0f : 0.0f, 1.0f, 0, 0);
         run(fx, NR_FXP_AIR, o, W, H, uv, 6, in);
@@ -2029,16 +2033,18 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
     /* ---- time */
     if (fx->up) cur = upscale_view(fx, l, vi, si, cur);
     else if (fx->prog[NR_FXP_TAA]) {
-        int o = NR_FXT_HIST0 + (fx->hist[pl] ^ 1), in[5] = { cur, gbuf, NR_FXT_HIST0 + fx->hist[pl], prev, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE };
+        /* the mirror lies inside the player's view: it goes into the same pair of pictures, the same way round */
+        if (mirror) fx->hist[ln] = fx->hist[pl] ^ 1;
+        int o = NR_FXT_HIST0 + (fx->hist[ln] ^ 1), in[5] = { cur, gbuf, NR_FXT_HIST0 + fx->hist[ln], prev, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE };
         float up2 = (float)TW / (float)W;
-        set4(k[33], fx->hist_ok[pl] && fx->last_ok[pl] ? 1.0f : 0.0f, up2, up2 > 1.5f ? 0.8f : 1.0f, up2 > 1.5f ? 1.1f : 2.6f);
+        set4(k[33], fx->hist_ok[ln] && fx->last_ok[ln] ? 1.0f : 0.0f, up2, up2 > 1.5f ? 0.8f : 1.0f, up2 > 1.5f ? 1.1f : 2.6f);
         set4(k[34], fx->mask ? 1.0f : 0.0f, 0, 0, 0);
         run(fx, NR_FXP_TAA, o, TW, TH, uv, 5, in);
         cur = o;
-        fx->hist[pl] ^= 1;
-        fx->hist_ok[pl] = true;
+        fx->hist[ln] ^= 1;
+        fx->hist_ok[ln] = true;
     }
-    if (fx->prog[NR_FXP_MBLUR] && fx->last_ok[pl]) {
+    if (fx->prog[NR_FXP_MBLUR] && fx->last_ok[ln]) {
         int in[4] = { cur, gbuf, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE, prev };
         set4(k[33], fx->mask ? 1.0f : 0.0f, 0, 0, 0);
         run(fx, NR_FXP_MBLUR, NR_FXT_POST0, TW, TH, uv, 4, in);
@@ -2051,7 +2057,7 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
         cur = o;
     }
     /* ---- lens */
-    if (fx->prog[NR_FXP_EXPO]) {
+    if (fx->prog[NR_FXP_EXPO] && !mirror) {
         float all[4] = { 0, 0, 1, 1 };
         int in[4] = { cur, NR_FXT_EXPO0 + pl * 2 + fx->expo[pl], gbuf, fx->mask ? NR_FXT_MASK : NR_FXT_NOISE };
         set4(k[33], fx->expo_ok[pl] ? 1.0f : 0.0f, fx->mask ? 1.0f : 0.0f, 0, 0);
@@ -2115,7 +2121,7 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
 }
 
 /* all textures of the settings; false when one cannot be made */
-static bool make_textures(nr_fx *fx, int si, bool depth)
+static bool make_textures(nr_fx *fx, int si, bool depth, bool mirrors)
 {
     const nr_scene_settings *s = &fx->s.scene;
     const int W = fx->gw, H = fx->gh, HW = (W + 1) / 2, HH = (H + 1) / 2, TW = fx->tw, TH = fx->th;
@@ -2129,7 +2135,7 @@ static bool make_textures(nr_fx *fx, int si, bool depth)
     if (ok && (s->ao || s->rt_light)) ok = tex(fx, NR_FXT_AO, HW, HH, NR_FXF_RGBA16F) && tex(fx, NR_FXT_AO2, HW, HH, NR_FXF_RGBA16F);
     if (ok && has_shadows(s)) ok = tex(fx, NR_FXT_SHADOW, SHADOW_SIZE, SHADOW_SIZE, NR_FXF_RGBA16F);
     if (ok && has_air(s)) ok = tex(fx, NR_FXT_FOG, HW, HH, NR_FXF_RGBA16F);
-    if (ok && s->god_rays) for (i = 0; i < 4 && ok; i++) ok = tex(fx, NR_FXT_RAYS0 + i, HW, HH, NR_FXF_RGBA16F);
+    if (ok && s->god_rays) for (i = 0; i < (mirrors ? 2 * LANES : 4) && ok; i++) ok = tex(fx, NR_FXT_RAYS0 + i, HW, HH, NR_FXF_RGBA16F);
     if (ok && s->taa) ok = tex(fx, NR_FXT_HIST0, TW, TH, NR_FXF_RGBA16F) && tex(fx, NR_FXT_HIST1, TW, TH, NR_FXF_RGBA16F);
     if (ok && (s->motion_blur > 0.0f || s->depth_of_field > 0.0f)) ok = tex(fx, NR_FXT_POST0, TW, TH, NR_FXF_RGBA16F) && tex(fx, NR_FXT_POST1, TW, TH, NR_FXF_RGBA16F);
     if (ok && (s->smaa || fx->lut_ok || fx->debug)) ok = tex(fx, NR_FXT_LDR0, TW, TH, NR_FXF_RGBA8) && tex(fx, NR_FXT_LDR1, TW, TH, NR_FXF_RGBA8);
@@ -2284,6 +2290,15 @@ static int take_slot(nr_fx *fx, const nr_rlist *l, int x0, int y0, bool *whole)
     return si;
 }
 
+/* The lane of a view. The mirror is a small window in the player's picture (112
+ * of 320 pixels wide), in a frame of its own like the halves of two players,
+ * which are as wide as the screen. */
+static int lane_of(const nr_rlist *l, const nr_scene_view *v)
+{
+    const int w = l->display.width > 0 ? l->display.width : 320;
+    return (v->player & 1) + (2 * (v->clip[2] + 1 - v->clip[0]) < w ? 2 : 0);
+}
+
 /* A race without scene effects whose HUD has to stay apart: the picture of
  * the 3D is taken before the HUD is drawn over it. */
 static void split_frame(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx, int sy, const nr_gpu_ops *ops)
@@ -2312,7 +2327,7 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     const nr_scene_settings *s = &fx->s.scene;
     int S = fx->s.internal_scale < 1 ? 1 : fx->s.internal_scale, si, k, x0, y0, up;
     slot *sl;
-    bool ok = false, top;
+    bool ok = false, top, mirrors = false;
     u64 t0;
     if (!l->nview || !needs_3d(s)) {
         if (fx->layer && l->split) { split_frame(fx, l, st, sx, sy, ops); return; }
@@ -2324,34 +2339,42 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     for (k = 1; k < l->nview; k++) { if (l->view[k].clip[0] < x0) x0 = l->view[k].clip[0]; if (l->view[k].clip[1] < y0) y0 = l->view[k].clip[1]; }
     si = take_slot(fx, l, x0, y0, &top);
     sl = &fx->sl[si];
-    fx->frame++;
-    fx->t += 1.0 / 30.0;
-    if (l->view[0].player_obj >= 0) {
-        /* a sudden loss of speed is a hit */
-        float dv = fx->last_speed - l->view[0].speed;
-        if (dv > 2.5f) fx->shake_hit = clampf(fx->shake_hit + dv * 0.12f, 0.0f, 1.0f);
-        fx->last_speed = l->view[0].speed;
+    mirrors = lane_of(l, &l->view[0]) > 1;
+    if (!mirrors) {                       /* the mirror belongs to the picture that was counted */
+        fx->frame++;
+        fx->t += 1.0 / 30.0;
+        if (l->view[0].player_obj >= 0) {
+            /* a sudden loss of speed is a hit */
+            float dv = fx->last_speed - l->view[0].speed;
+            if (dv > 2.5f) fx->shake_hit = clampf(fx->shake_hit + dv * 0.12f, 0.0f, 1.0f);
+            fx->last_speed = l->view[0].speed;
+        }
+        fx->shake_hit *= 0.86f;
     }
-    fx->shake_hit *= 0.86f;
     fx->gw = sl->w * S; fx->gh = sl->h * S;
     up = s->taa == NR_SC_TAA_TSR && fx->gw <= 2048 ? 2 : 1;
     fx->tw = fx->gw * up; fx->th = fx->gh * up;
     if (fx->up) { fx->tw = (int)((float)sl->w * fx->s.upscale_out + 0.5f); fx->th = (int)((float)sl->h * fx->s.upscale_out + 0.5f); }
     sl->tw = fx->tw; sl->th = fx->th;
-    if (fx->tw != fx->last_w || fx->th != fx->last_h) { fx->hist_ok[0] = fx->hist_ok[1] = false; fx->last_w = fx->tw; fx->last_h = fx->th; }
+    if (fx->tw != fx->last_w || fx->th != fx->last_h) { memset(fx->hist_ok, 0, sizeof(fx->hist_ok)); fx->last_w = fx->tw; fx->last_h = fx->th; }
     /* nothing of the shot before is of use in another one: not the pictures
      * the upscaler and TAA add up, not the exposure the eye had there */
     for (k = 0; k < l->nview; k++) {
-        const int pl = l->view[k].player & 1;
-        if (fx->last_ok[pl] && another_shot(&l->view[k], &fx->last[pl])) fx->last_ok[pl] = fx->hist_ok[pl] = fx->expo_ok[pl] = fx->rays_ok[pl] = false;
+        const int ln = fx->lane[k] = lane_of(l, &l->view[k]);
+        mirrors |= ln > 1;
+        /* a mirror opened again shows nothing of the last time */
+        if (fx->last_ok[ln] && ((ln > 1 && l->display.frame - fx->shown[ln] > 12) || another_shot(&l->view[k], &fx->last[ln]))) {
+            fx->last_ok[ln] = fx->hist_ok[ln] = fx->rays_ok[ln] = false;
+            if (ln < 2) fx->expo_ok[ln] = false;
+        }
     }
     fx->jx = fx->jy = 0.0f;
     if (fx->prog[NR_FXP_TAA] || fx->up) {
-        /* each player goes through the whole series: with one list per half
-         * of the screen they would get every other shift each */
+        /* each camera goes through the whole series: with one list per half
+         * of the screen, or for the mirror, they would get every other shift each */
         const float r = fx->up ? fx->s.upscale_out / (float)S : (float)up;
         const u32 len = fx->up ? (u32)(8.0f * r * r + 0.99f) : up > 1 ? 16u : 8u;
-        u32 n = ++fx->seq[l->view[0].player & 1] % len + 1u;
+        u32 n = ++fx->seq[fx->lane[0]] % len + 1u;
         fx->jx = (halton(n, 2) - 0.5f) / (float)S;
         fx->jy = (halton(n, 3) - 0.5f) / (float)S;
     }
@@ -2359,7 +2382,7 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
     nr_gpu_replay_part(st, l, 0, l->scene_end, &fx->s, sx, sy, ops);
     st->jx = st->jy = 0.0f;
     t0 = nr_time_ns();
-    if (make_textures(fx, si, l->depth) && (!fx->layer || view_layer(fx, l, si, top))) {
+    if (make_textures(fx, si, l->depth, mirrors) && (!fx->layer || view_layer(fx, l, si, top))) {
         fx->o.grab(fx->o.ctx, NR_FXT_COLOR0 + si, sl->x, sl->y, sl->w, sl->h);
         fx->order_fx = 0;
         if (l->depth) {
@@ -2373,9 +2396,11 @@ void nr_fx_execute(nr_fx *fx, const nr_rlist *l, nr_gpu_replay_state *st, int sx
             int in[1] = { NR_FXT_COLOR0 + si };
             run(fx, NR_FXP_COPY, NR_FXT_OUT0 + si, fx->tw, fx->th, all, 1, in);
         }
-        for (k = 0; k < l->nview; k++) ok = run_view(fx, l, si, k, sx, sy) || ok;
+        /* the mirrors last: they lie over the picture of the player */
+        for (k = 0; k < l->nview; k++) if (fx->lane[k] < 2) ok = run_view(fx, l, si, k, sx, sy) || ok;
+        for (k = 0; k < l->nview; k++) if (fx->lane[k] > 1) ok = run_view(fx, l, si, k, sx, sy) || ok;
         if (ok) {
-            for (k = 0; k < l->nview; k++) { fx->last[l->view[k].player & 1] = l->view[k]; fx->last_ok[l->view[k].player & 1] = true; }
+            for (k = 0; k < l->nview; k++) { const int ln = fx->lane[k]; fx->last[ln] = l->view[k]; fx->last_ok[ln] = true; fx->shown[ln] = l->display.frame; }
             sl->valid = true;
             draw_over(fx, l, l->scene_end, l->n, si, st);
         }

@@ -11,8 +11,8 @@
 
 /* buttons of a controller, as in nr_app.pad_pressed */
 enum {
-    PLAY_START = 1 << 3, PLAY_UP = 1 << 4, PLAY_RIGHT = 1 << 5, PLAY_DOWN = 1 << 6, PLAY_LEFT = 1 << 7,
-    PLAY_L2 = 1 << 8, PLAY_R2 = 1 << 9, PLAY_TRIANGLE = 1 << 12, PLAY_CIRCLE = 1 << 13, PLAY_CROSS = 1 << 14, PLAY_SQUARE = 1 << 15
+    PLAY_SELECT = 1 << 0, PLAY_START = 1 << 3, PLAY_UP = 1 << 4, PLAY_RIGHT = 1 << 5, PLAY_DOWN = 1 << 6, PLAY_LEFT = 1 << 7,
+    PLAY_L2 = 1 << 8, PLAY_R2 = 1 << 9, PLAY_L1 = 1 << 10, PLAY_R1 = 1 << 11, PLAY_TRIANGLE = 1 << 12, PLAY_CIRCLE = 1 << 13, PLAY_CROSS = 1 << 14, PLAY_SQUARE = 1 << 15
 };
 
 /* screens of the menus (docs/TEXTS.md) */
@@ -71,7 +71,7 @@ bool play_boot(nr_app *a);                                   /* from the start o
 /* From the main menu to the start of a race, through every screen. false: the
  * game does not offer it (a locked cup), and the main menu is back. */
 bool play_choose(nr_app *a, const play_mode *m);
-/* Drives player 1 to the end of the race with the controller alone: throttle,
+/* Drives the players to the end of the race, each with its controller alone: throttle,
  * brake and steering towards the centre line of the track. Good enough for the
  * wide tracks (Copper Canyon is won with it); in narrow bends it gets stuck. */
 bool play_drive(nr_app *a, int fields);
@@ -81,6 +81,15 @@ bool play_drive(nr_app *a, int fields);
  * counters of the lap and the clock are written; crossing the line, places,
  * times and everything after are the game's. */
 bool play_finish(nr_app *a, int place, u32 seconds);
+/* The hidden vehicle of the track (docs/TRACKS.md), by the number of its actor
+ * in the .TRK: its record in the memory, 0 when it is not on the track. */
+u32 play_hidden(const nr_app *a, int number);
+/* Drives through it: the car is put a few metres before it, with some speed,
+ * and back on its place after. Touching it, and what comes of it, is the game's.
+ * cover: actor to drive through first, which hides it (0: none). */
+bool play_pick_up(nr_app *a, int number, int cover);
+#define PLAY_FOUND 0x4Cu                                     /* in the variables of the race (800AF744): one bit per vehicle found */
+u32 play_variable(const nr_app *a, u32 offset);
 bool play_leave(nr_app *a);                                  /* from the results on the track to the next screen of the menus */
 /* Confirms every screen until the next race runs (true) or the main menu is
  * back (false); saves the game when it asks and a memory card is in slot 1.

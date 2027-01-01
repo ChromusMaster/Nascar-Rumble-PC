@@ -78,7 +78,7 @@ Card Cup) and 8 (`EA`, text 5080, EA Cup). They are cups, not places
 | Address | Type | Meaning | |
 |---|---|---|---|
 | `800AF386` | `s16` | locale loaded or about to be | [V] |
-| `800AB7A0` | text | name of the `.TRK` file loaded | [V] |
+| `800AB7A0` | text | name of the `.TRK` file loaded; the engine takes the track from here. Which file the drive reads does not tell: after the music of a race it reads on into the `.TRK` files that follow on the disc | [V] |
 | `800B7194`, `800B7195` | `u8` | locale and track chosen in the menu (saved) | [V] |
 | `800B7169`, `800B716A` | `u8` | locale and track of the current race of a championship | [E] |
 | `800B716B`, `800B716C` | `u8` | races of the championship, and how many have started | [V] |
@@ -156,7 +156,8 @@ A pattern that comes back on most tracks: if timer 0 has run out, set it to
 
 ### The nine hidden vehicles
 
-An actor of type 6 on nine tracks is a bonus vehicle to pick up. Its
+One actor on nine tracks is a bonus vehicle to pick up. Its type is 6, but other
+things are of that type too: only its number (in the table) tells it. Its
 condition reads: not found yet, **and** the racing class is at least the one
 below. When the player drives through it, its script sets the bit and makes
 the narrator speak (event 5).
@@ -178,6 +179,14 @@ is in the list of actors; with a test save in which only the Loader was
 found, variable 19 read 1 and the actor was not there. A save with all ten
 bonus vehicles gave `3FFh` (bit 9 is the EA Sports Car, which no track hides).
 
+All nine were picked up on the running game on 2027-01-01 **[V]**, by driving
+through each of them in a race of its class: the bit is set at once, the vehicle
+comes after the results, the next race on that track has it no more, and a
+console switched on again finds all nine on the memory card. The Road Captain
+is not there when the race starts: it comes out when actor 79, which hides it,
+is broken. `nrtests` repeats this on every run with the disc
+([TESTS.md](TESTS.md#with-the-users-data-nr_disc), run `hidden`).
+
 The bits become vehicles of the player when the race is over and its results
 are worked out ([TROPHIES.md](TROPHIES.md#bonus-vehicles)).
 
@@ -185,6 +194,6 @@ are worked out ([TROPHIES.md](TROPHIES.md#bonus-vehicles)).
 
 The list of actors in RAM starts at `800AF87C` (each points to the next with
 its first word); `+0x1C` is the actor's number in the `.TRK`, `+0x22` its
-type: 1 and 17 the vehicles, 6 the hidden vehicle, 11, 14 and 22 others.
+type: 1 and 17 the vehicles, 6 the hidden vehicle and other things to run over, 11, 14 and 22 others.
 Racers are numbered from 1000. The race objects of
 [RAM_MAP.md](RAM_MAP.md#race-objects-cars-v) are the same records **[V]**.

@@ -12,9 +12,70 @@ history, not a release. `0.0.4-alpha01` is the commit that sets that version (f9
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (0.0.6-alpha; branch `claude-features-v8`)
+## Unreleased (0.0.6-alpha; branch `claude-features-v8`, merged into `main` on 2027-01-01)
 
 - Version 0.0.6-alpha (Debian `1:0.0.6~alpha`).
+- **Sharper picture**, after a comparison with DuckStation at the same moments of the same
+  races ([what was found](docs/GRAPHICS.md#compared-with-duckstation)); all of
+  it is this engine's own code:
+  - texture filter **`edges`** (launcher: Smooth outlines): clean curves instead of stairs in
+    lettering, logos, lines and outlines, while photographs stay as soft as with
+    the bilinear filter ([how](docs/GRAPHICS.md#texture-filters)). Every
+    renderer but Direct3D 9, which draws it as bilinear;
+  - the 2D has a filter of its own, `video.sprite_filter`: letters, HUD and menus
+    no longer depend on that of the 3D. `video.texture_filter` takes names now;
+    the old numbers still work;
+  - `video.film_smoothing`: the films without the grid of their blocks and the
+    stairs along coloured edges;
+  - `video.scaling = lanczos`: sharper than bilinear, without halos, and clean
+    when the picture is larger than the window;
+  - the television effect (`crt`) was written again: lines that grow with the light,
+    stripes of phosphor, and no loss of brightness;
+  - scene effects: dark paint no longer reflects the sky as if it were glass (a
+    blue patch on the bumper), and paint reflects a little less.
+- `scripts/picture_compare.py` takes the same pictures of the game from this
+  engine and from DuckStation ([TESTS.md](docs/TESTS.md#the-same-pictures-from-another-emulator-picture_comparepy)).
+- **DualShock.** The game finds a controller with two sticks and two motors when
+  the player's has them: the left stick steers as far as it is pushed, and the
+  controller shakes as the game wants it. New settings `pad1.type` and
+  `pad2.type` (`auto`, `dualshock`, `digital`; launcher: Controls), options
+  `--pad1-type` and `--pad2-type`, `stick=X,Y` in input scripts. The launcher
+  shows where the sticks are and has a button that tests the motors
+  ([CONTROLLERS.md](docs/CONTROLLERS.md#dualshock-or-digital)). Before, the
+  engine only offered a digital controller, and its documents said wrongly that the
+  game reads nothing else.
+- **Compared with another emulator, step by step.** `scripts/ref_compare.py`
+  runs the same race here and in DuckStation with the console's own BIOS and compares
+  every byte that decides how it goes on: 1,400 steps of a race with six cars,
+  Time Trial, split screen, a DualShock, 300 steps on each of the 21 tracks, a
+  whole championship with its points and unlocks, and the music. All the same
+  ([TESTS.md](docs/TESTS.md#against-another-emulator-ref_comparepy)).
+- Fixed, found by that comparison: the engine's own kernel destroyed five
+  instructions of the game while it started (`80080028`, in the code of the Controller
+  screen). The game patches the console's kernel for its memory card; two
+  words it reads there to find the place led into the game itself.
+- Fixed: the rear-view mirror (R1) with DLSS or FSR made the upscaler start again
+  twice per picture, and TAA and the exposure begin anew: up to four times the time
+  for a picture that flickered. The mirror has a memory of its own now
+  ([GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-28-1)).
+- Fixed: after the music of a race the drive reads on into the files of other
+  tracks, and the engine took the last one for the track of the race: baked
+  light, ray tracing and the 3D sound could use the wrong one. It goes by the
+  name of the file the game keeps now.
+- **Linux, run at last** (Debian 13 and Ubuntu 26.04 in containers): unit tests,
+  the whole suite with the disc, OpenGL against Vulkan, the package
+  installed on a clean system, started and removed
+  ([TESTS.md](docs/TESTS.md#linux)). Two faults fixed there: ray tracing by Vulkan's ray
+  queries saw nothing with Mesa's driver for computers without a graphics card;
+  and where the X server offers SDL no picture format for OpenGL over GLX, the
+  window is opened over EGL.
+- The nine hidden vehicles were picked up, one by one, on the running game, and found
+  again on the memory card ([TRACKS.md](docs/TRACKS.md#the-nine-hidden-vehicles)).
+- `nrtests` has three runs more: the hidden vehicles, every button of a race with
+  the sticks and the motors, and a race of two players driven whole on a split
+  screen. New unit tests: the protocol of both controllers, the mirror, the
+  track of the race; `nr_sdl_tests` goes through every button, the sticks and the
+  motors of a virtual controller.
 
 ## 0.0.5-alpha (branch `claude-features-v7`, merged into `main` on 2026-12-31)
 

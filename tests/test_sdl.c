@@ -2,7 +2,86 @@
 #include "../src/input/input.h"
 #include <stdio.h>
 #include <string.h>
+#ifdef NR_SDL3
+#define NR_SDL_JOY(d) (d)
+#define SET_BUTTON(j, b, v) SDL_SetJoystickVirtualButton(j, b, (v) != 0)
+#define SET_AXIS(j, a, v) SDL_SetJoystickVirtualAxis(j, a, v)
+#define UPDATE() SDL_UpdateJoysticks()
+#define RUMBLED true
+#else
+#define NR_SDL_JOY(d) ((int)(d))
+#define SET_BUTTON(j, b, v) (SDL_JoystickSetVirtualButton(j, b, (v) != 0) == 0)
+#define SET_AXIS(j, a, v) (SDL_JoystickSetVirtualAxis(j, a, v) == 0)
+#define UPDATE() SDL_JoystickUpdate()
+#define RUMBLED 0
+#endif
+static Uint16 g_low, g_high;
+static nr_sdl_rumbled SDLCALL on_rumble(void *user, Uint16 low, Uint16 high)
+{
+    (void)user;
+    g_low = low; g_high = high;
+    return RUMBLED;
+}
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr, "FAIL %d: %s (%s)\n", __LINE__, #x, SDL_GetError()); return 1; } } while (0)
+/* What the player can do in a race, each with the input of a controller SDL knows
+ * (numbers of its buttons; -1 the left, -2 the right trigger) and the button the
+ * game must get. nr_port_read is what the window sends to the game each frame. */
+static int test_actions(nr_pad *pad, SDL_Joystick *js)
+{
+    static const struct { const char *what; int input; u16 button; } act[] = {
+        { "steer left", SDL_GAMEPAD_BUTTON_DPAD_LEFT, 0x0080 }, { "steer right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 0x0020 },
+        { "camera", SDL_GAMEPAD_BUTTON_DPAD_UP, 0x0010 }, { "D-pad down", SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0x0040 },
+        { "accelerate (cross)", SDL_GAMEPAD_BUTTON_SOUTH, 0x4000 }, { "square", SDL_GAMEPAD_BUTTON_WEST, 0x8000 },
+        { "circle", SDL_GAMEPAD_BUTTON_EAST, 0x2000 }, { "triangle", SDL_GAMEPAD_BUTTON_NORTH, 0x1000 },
+        { "L1", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0x0400 }, { "R1", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0x0800 },
+        { "L2", -1, 0x0100 }, { "R2", -2, 0x0200 },
+        { "pause (start)", SDL_GAMEPAD_BUTTON_START, 0x0008 }, { "select", SDL_GAMEPAD_BUTTON_BACK, 0x0001 },
+    };
+    static const struct { s16 x, y; u16 dpad; u8 sx, sy; } stick[] = {
+        { 0, 0, 0, 0x80, 0x80 }, { -32768, 0, 0x0080, 0, 0x80 }, { 32767, 0, 0x0020, 0xFF, 0x80 },
+        { 0, -32768, 0x0010, 0x80, 0 }, { 0, 32767, 0x0040, 0x80, 0xFF }, { 8192, -8192, 0, 0xA0, 0x60 },
+    };
+    const u8 keys[512] = { 0 };
+    nr_port_config pc;
+    u8 s[4];
+    int i;
+    memset(&pc, 0, sizeof(pc));
+    pc.stick_as_dpad = true;
+    for (i = 4; i < 6; i++) REQUIRE(SET_AXIS(js, i, -32768));       /* triggers let go */
+    UPDATE();
+    REQUIRE(nr_port_read(&pc, pad, keys, false) == 0);
+    for (i = 0; i < (int)(sizeof(act) / sizeof(act[0])); i++) {
+        const int axis = act[i].input == -1 ? 4 : 5;
+        u16 got;
+        if (act[i].input < 0) REQUIRE(SET_AXIS(js, axis, 32767)); else REQUIRE(SET_BUTTON(js, act[i].input, 1));
+        UPDATE();
+        got = nr_port_read(&pc, pad, keys, true);
+        if (got != act[i].button) { fprintf(stderr, "FAIL %s: %04X instead of %04X\n", act[i].what, got, act[i].button); return 1; }
+        if (act[i].input < 0) REQUIRE(SET_AXIS(js, axis, -32768)); else REQUIRE(SET_BUTTON(js, act[i].input, 0));
+        UPDATE();
+        REQUIRE(nr_port_read(&pc, pad, keys, true) == 0);
+    }
+    /* a digital controller gets the stick as its D-pad, a DualShock as it is */
+    REQUIRE(nr_pad_has_sticks(pad));
+    for (i = 0; i < (int)(sizeof(stick) / sizeof(stick[0])); i++) {
+        REQUIRE(SET_AXIS(js, 0, stick[i].x) && SET_AXIS(js, 1, stick[i].y));
+        UPDATE();
+        REQUIRE(nr_port_read(&pc, pad, keys, false) == stick[i].dpad);
+        REQUIRE(nr_port_read(&pc, pad, keys, true) == 0);
+        nr_pad_sticks(pad, s);
+        REQUIRE(s[0] == 0x80 && s[1] == 0x80 && s[2] == stick[i].sx && s[3] == stick[i].sy);
+    }
+    REQUIRE(SET_AXIS(js, 0, 0) && SET_AXIS(js, 1, 0));
+    /* the large motor is the slow one ("low frequency"), the small one only on or off */
+    REQUIRE(nr_pad_rumble(pad, 0xFF, 0x80));
+    REQUIRE(g_low == 0x8080 && g_high == 0xFFFF);
+    REQUIRE(nr_pad_rumble(pad, 0, 0xFF));
+    REQUIRE(g_low == 0xFFFF && g_high == 0);
+    REQUIRE(nr_pad_rumble(pad, 0, 0));
+    REQUIRE(g_low == 0 && g_high == 0);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     SDL_Window *win;
@@ -17,12 +96,7 @@ int main(int argc, char **argv)
     nr_input_device devices[NR_MAX_INPUT_DEVICES];
     nr_pad *pad;
     SDL_Joystick *joystick;
-#ifdef NR_SDL3
-    SDL_JoystickID device;
-    SDL_VirtualJoystickDesc desc;
-#else
-    int device;
-#endif
+    u32 device;
     (void)argc; (void)argv;
     REQUIRE(nr_sdl_init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD));
     win = nr_sdl_window("NR SDL test", 64, 48, false, false);
@@ -54,31 +128,20 @@ int main(int argc, char **argv)
     nr_sdl_audio_pause(audio, false);
     nr_sdl_audio_pause(audio, true);
     nr_sdl_audio_close(audio);
-#ifdef NR_SDL3
-    SDL_INIT_INTERFACE(&desc);
-    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
-    desc.naxes = 6; desc.nbuttons = 15; desc.name = "NR virtual pad";
-    device = SDL_AttachVirtualJoystick(&desc);
-    REQUIRE(device != 0);
-#else
-    device = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
-    REQUIRE(device >= 0);
-#endif
+    REQUIRE(nr_sdl_virtual_pad(on_rumble, &device));
     count = nr_input_list(devices, NR_MAX_INPUT_DEVICES);
-    for (x = 0; x < count; x++) if (devices[x].kind == NR_DEV_SDL && devices[x].sdl_index == (u32)device) pick = x;
+    for (x = 0; x < count; x++) if (devices[x].kind == NR_DEV_SDL && devices[x].sdl_index == device) pick = x;
     REQUIRE(pick >= 0);
     pad = nr_pad_open(devices[pick].id, 0);
     REQUIRE(pad);
-    joystick = SDL_OpenJoystick(device);
+    joystick = SDL_OpenJoystick(NR_SDL_JOY(device));
     REQUIRE(joystick);
-#ifdef NR_SDL3
-    REQUIRE(SDL_SetJoystickVirtualButton(joystick, 0, true));
-    SDL_UpdateJoysticks();
-#else
-    REQUIRE(SDL_JoystickSetVirtualButton(joystick, 0, 1) == 0);
-    SDL_JoystickUpdate();
-#endif
+    REQUIRE(SET_BUTTON(joystick, 0, 1));
+    UPDATE();
     REQUIRE(nr_pad_binding_active(pad, "b0"));
+    REQUIRE(SET_BUTTON(joystick, 0, 0));
+    UPDATE();
+    if (test_actions(pad, joystick)) return 1;
     REQUIRE(nr_sdl_button_from_string("a") == SDL_GAMEPAD_BUTTON_SOUTH);
     REQUIRE(nr_sdl_button_from_string("b") == SDL_GAMEPAD_BUTTON_EAST);
     REQUIRE(strcmp(nr_sdl_button_name(SDL_GAMEPAD_BUTTON_SOUTH), "a") == 0);
@@ -87,10 +150,10 @@ int main(int argc, char **argv)
 #ifdef NR_SDL3
     REQUIRE(SDL_DetachVirtualJoystick(device));
 #else
-    REQUIRE(SDL_JoystickDetachVirtual(device) == 0);
+    REQUIRE(SDL_JoystickDetachVirtual((int)device) == 0);
 #endif
     SDL_DestroyTexture(tex); SDL_DestroyRenderer(ren); SDL_DestroyWindow(win);
     SDL_Quit();
-    puts("SDL adapter: video, pixels, events, audio and virtual joystick passed");
+    puts("SDL adapter: video, pixels, events, audio, virtual joystick, every button, sticks and motors passed");
     return 0;
 }

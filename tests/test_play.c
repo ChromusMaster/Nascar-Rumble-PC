@@ -3,6 +3,7 @@
 #include "test_play.h"
 #include "../src/common/common.h"
 #include "../src/common/paths.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -377,6 +378,63 @@ u32 test_play_classes(void)
     return crc;
 }
 
+/* Each of the nine is on its track from its class on, is picked up by driving
+ * through it, becomes the player's after the race, and is not there again. */
+u32 test_play_hidden(void)
+{
+    static const struct { int locale, track, racing_class, actor, cover; } k_where[9] = {       /* by bit: roster id 47 + bit */
+        { 0, 1, CLASS_ROOKIE, 29, 0 }, { 3, 2, CLASS_ROOKIE, 56, 0 }, { 4, 0, CLASS_PRO, 42, 0 }, { 1, 2, CLASS_ROOKIE, 48, 0 }, { 2, 0, CLASS_ROOKIE, 13, 0 },
+        { 3, 1, CLASS_ROOKIE, 14, 0 }, { 5, 1, CLASS_PRO, 13, 0 }, { 1, 0, CLASS_PRO, 74, 0 }, { 2, 2, CLASS_PRO, 57, 79 }       /* the last one comes out when actor 79 is broken */
+    };
+    static const char k_card[] = "nrtest_hidden.mcd";
+    u8 want[PLAY_PROGRESS_SIZE] = { 1, 2, 1, 1, 1 };
+    char card[1024];
+    nr_app a;
+    u32 crc = 0, seen;
+    int k;
+    nr_data_path(card, sizeof(card), k_card);
+    remove(card);
+    if (!begin(&a, k_card, false)) { nr_app_shutdown(&a); return 0; }
+    for (k = 0; k < 5; k++) psx_ram_w8(a.p, PLAY_PROGRESS + (u32)k, want[k]);       /* Pro open, all locales and tracks */
+    for (k = -1; k < 9; k++) {
+        play_mode m = { KIND_SINGLE, CLASS_ROOKIE, 1, 0 };                        /* first Night Flight in Rookie: nothing there */
+        u32 found;
+        if (k >= 0) { m.racing_class = k_where[k].racing_class; m.locale = k_where[k].locale; m.track = k_where[k].track; }
+        if (!play_choose(&a, &m)) { CHECK(!"no race"); break; }
+        play_run(&a, 60);
+        found = play_variable(&a, PLAY_FOUND);
+        if (k < 0) CHECK(play_hidden(&a, 74) == 0);
+        else {
+            CHECK((play_hidden(&a, k_where[k].actor) != 0) == !k_where[k].cover);
+            play_run(&a, 300);
+            CHECK(play_pick_up(&a, k_where[k].actor, k_where[k].cover));
+            CHECK_EQ(play_variable(&a, PLAY_FOUND), found | 1u << k);
+            want[P_VEHICLES + 1 + k] = 1;
+            fprintf(stderr, "  vehicle %d: found at field %u, bits %X\n", 47 + k, (unsigned)a.frame, (unsigned)play_variable(&a, PLAY_FOUND));
+        }
+        CHECK(play_finish(&a, 1, LONG_RACE));
+        CHECK(play_leave(&a));
+        seen = 0;
+        CHECK(!play_continue(&a, &seen));
+        CHECK_EQ((seen >> (SCREEN_UNLOCKED / 100)) & 1, k >= 0);
+        check_progress(&a, want, "hidden vehicle");
+    }
+    crc = crc_kept(&a, crc);
+    /* found already: not on the track any more */
+    {
+        static const play_mode k_again = { KIND_SINGLE, CLASS_ROOKIE, 0, 1 };
+        CHECK(play_choose(&a, &k_again));
+        play_run(&a, 60);
+        CHECK(play_hidden(&a, 29) == 0);
+    }
+    end(&a);
+    /* and they are on the card */
+    if (begin(&a, k_card, false)) check_progress(&a, want, "vehicles on the card");
+    end(&a);
+    remove(card);
+    return crc;
+}
+
 u32 test_play_modes(void)
 {
     static const struct { play_mode m; int racers, place; } k_races[] = {
@@ -404,6 +462,42 @@ u32 test_play_modes(void)
     CHECK_EQ(psx_ram_r8(a.p, TEAM_RECORDS + 0xD), 0);
     want[P_CUPS] = want[P_BONUS] = 1;
     check_progress(&a, want, "team");
+    end(&a);
+    return crc;
+}
+
+/* two people on a split screen, four laps, each with a controller of its own */
+u32 test_play_drive2(void)
+{
+    static const play_mode k_mode = { KIND2_SINGLE, CLASS_ROOKIE, 0, 0 };
+    play_result r[NR_GS_RACERS_MAX];
+    nr_app a;
+    u32 crc = 0, seen = 0, from, last = 0;
+    int n, i, k, humans = 0;
+    if (begin(&a, NULL, true) && play_choose(&a, &k_mode)) {
+        CHECK_EQ(psx_ram_r8(a.p, PLAY_PLAYERS), 2);
+        from = (u32)a.frame;
+        CHECK(play_drive(&a, 40000));
+        from = (u32)a.frame - from;
+        CHECK(play_leave(&a));
+        n = play_results(&a, r);
+        CHECK_EQ(n, 6);
+        for (k = 1; k <= n; k++) {                           /* in the order of the places */
+            for (i = 0; i < n && r[i].place != k; i++) { }
+            CHECK(i < n);
+            if (i == n) continue;
+            CHECK(r[i].time >= last && r[i].best_lap > 0 && r[i].time / 4 >= r[i].best_lap);
+            last = r[i].time;
+            if (r[i].driver == 255) continue;
+            humans |= 1 << r[i].driver;
+            fprintf(stderr, "  player %d: 4 laps in %u.%02u s, best %u.%02u s, place %d of %d\n", r[i].driver + 1, r[i].time / 100, r[i].time % 100, r[i].best_lap / 100, r[i].best_lap % 100, k, n);
+            CHECK(r[i].time * 6 / 10 < from);
+        }
+        CHECK_EQ(humans, 3);
+        crc = crc_results(&a, crc);
+        CHECK(!play_continue(&a, &seen));
+        crc = crc_kept(&a, crc);
+    } else CHECK(!"no race");
     end(&a);
     return crc;
 }
@@ -439,4 +533,183 @@ u32 test_play_modes2(void)
     CHECK_EQ(psx_ram_r8(a.p, CUP_RECORD(0, CLASS_ROOKIE) + 28 + TROPHY), 1);        /* the silver of player 2 */
     end(&a);
     return crc;
+}
+
+/* ------------------------------------------------------------ the controls */
+
+#define RACER_PRIZE 0x338u                                   /* s8: the power-up held, -1 none */
+#define RACER_FLAGS 0x198u                                   /* u16: 10h back on the road */
+#define DRIVER_GAUGE 0x58u                                   /* of the record the car has at +E0h: the speedometer, 1 or 2 */
+#define RACE_CLOCK  0x800AF748u
+#define CAMERA      0x800AF8C0u
+
+typedef struct {
+    float turned, ahead;                                     /* degrees to the right, metres along the way it looked */
+    int speed, prize, camera, gauge;
+    u32 flags, clock, car, picture, voices;                  /* car: CRC of where it is; flags: every one seen */
+} what_happened;
+
+static u32 sounding(const psx *p, u32 start[24])
+{
+    u32 n = 0;
+    int i;
+    for (i = 0; i < 24; i++) if (p->spu.v[i].adsr_vol > 0) start[n++] = p->spu.v[i].start_addr;
+    return n;
+}
+
+/* the same moment of the race again, with these buttons held for so long */
+static what_happened hold_buttons(nr_app *a, const char *state, u16 buttons, int stick, int fields, int prize, const u32 *usual, u32 usual_n)
+{
+    what_happened w;
+    nr_gamestate gs;
+    u32 me, now[24], n, i, k, driver;
+    s32 m[9], at[3];
+    float way, was;
+    memset(&w, 0, sizeof(w));
+    a->pad_shock[0] = stick >= 0;
+    a->pad_stick[0][0] = a->pad_stick[0][1] = a->pad_stick[0][3] = 0x80;
+    a->pad_stick[0][2] = (u8)(stick >= 0 ? stick : 0x80);
+    a->pad_pressed[0] = 0;
+    CHECK(nr_app_load_state(a, state));
+    if (!nr_gamestate_read(a->p, 0, &gs)) { CHECK(!"no race"); return w; }
+    me = nr_gamestate_racer(a->p, gs.car);
+    if (prize >= 0) psx_ram_w8(a->p, me + RACER_PRIZE, (u8)prize);
+    for (i = 0; i < 9; i++) m[i] = (s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_MATRIX + 4 * i);
+    for (i = 0; i < 3; i++) at[i] = (s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_POS + 4 * i);
+    was = atan2f((float)m[6], (float)m[8]);
+    a->pad_pressed[0] = buttons;
+    while (fields-- > 0) {
+        nr_app_frame(a);
+        w.flags |= psx_ram_r16(a->p, me + RACER_FLAGS);
+        if (!usual) continue;
+        n = sounding(a->p, now);
+        for (i = 0; i < n; i++) {
+            for (k = 0; k < usual_n && usual[k] != now[i]; k++) { }
+            w.voices += k == usual_n;
+        }
+    }
+    for (i = 0; i < 3; i++) w.ahead += (float)((s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_POS + 4 * i) - at[i]) * (float)m[6 + i] / 65536.0f / NR_GS_UNITS_PER_M;
+    for (i = 6; i < 9; i++) m[i] = (s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_MATRIX + 4 * i);
+    way = (atan2f((float)m[6], (float)m[8]) - was) * 57.29578f;
+    w.turned = way > 180.0f ? way - 360.0f : way < -180.0f ? way + 360.0f : way;
+    driver = psx_ram_r32(a->p, gs.car + 0xE0);
+    w.speed = psx_ram_r16(a->p, gs.car + NR_GS_CAR_SPEED);
+    w.prize = (s8)psx_ram_r8(a->p, me + RACER_PRIZE);
+    w.camera = (int)psx_ram_r32(a->p, CAMERA);
+    w.gauge = (int)psx_ram_r32(a->p, driver + DRIVER_GAUGE);
+    w.clock = psx_ram_r32(a->p, RACE_CLOCK);
+    w.car = nr_crc32(nr_crc32(0, psx_ram_ptr(a->p, gs.car + NR_GS_OBJ_MATRIX), 48), psx_ram_ptr(a->p, gs.car + NR_GS_CAR_SPEED), 2);
+    w.picture = nr_crc32(0, a->p->gpu.vram, PSX_VRAM_W * PSX_VRAM_H * 2);
+    return w;
+}
+
+/* how far the car comes in ten fields */
+static float car_runs(nr_app *a)
+{
+    s32 at[3];
+    float d = 0.0f;
+    nr_gamestate gs;
+    int i;
+    if (!nr_gamestate_read(a->p, 0, &gs)) return -1.0f;
+    for (i = 0; i < 3; i++) at[i] = (s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_POS + 4u * (u32)i);
+    play_run(a, 10);
+    for (i = 0; i < 3; i++) d += fabsf((float)((s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_POS + 4u * (u32)i) - at[i]));
+    return d;
+}
+
+/* The twelve things a player can do in a race, each on its button, through the
+ * registers of the controller port as on the console: the same moment of a race
+ * again and again, against the one where only the accelerator is held. */
+u32 test_play_controls(void)
+{
+    static const play_mode k_race = { KIND_SINGLE, CLASS_ROOKIE, 0, 0 };
+    static const char k_state[] = "nrtest_controls.nrs", k_start[] = "nrtest_controls2.nrs";
+    enum { N = 40 };
+    what_happened go, close_by, w, half;
+    u32 usual[24 * 8], usual_n = 0;
+    nr_app a;
+    int k, seen = 0;
+    if (!begin(&a, NULL, false)) { nr_app_shutdown(&a); return 0; }
+    CHECK(play_choose(&a, &k_race));
+    play_drive(&a, 330);                                                         /* the others are near */
+    CHECK(nr_app_save_state(&a, k_start));
+    play_drive(&a, 170);
+    CHECK(nr_app_save_state(&a, k_state));
+    /* what sounds without any button but the accelerator */
+    a.pad_pressed[0] = PLAY_CROSS;
+    for (k = 0; k < N; k++) {
+        u32 now[24], n, i, j;
+        nr_app_frame(&a);
+        n = sounding(a.p, now);
+        for (i = 0; i < n; i++) {
+            for (j = 0; j < usual_n && usual[j] != now[i]; j++) { }
+            if (j == usual_n && usual_n < NR_ARRAY_COUNT(usual)) usual[usual_n++] = now[i];
+        }
+    }
+    go = hold_buttons(&a, k_state, PLAY_CROSS, -1, N, -1, usual, usual_n);
+    CHECK_EQ(go.voices, 0);
+    CHECK(go.ahead > 10.0f);
+    w = hold_buttons(&a, k_state, PLAY_CROSS, -1, N, -1, usual, usual_n);
+    CHECK(w.car == go.car && w.picture == go.picture);                           /* the same again */
+/* the same way, but for what another picture takes of the console's time */
+#define SAME_WAY(x, y) (fabsf((x).turned - (y).turned) < 1.5f && fabsf((x).ahead - (y).ahead) < 4.0f)
+#define SAY(what) fprintf(stderr, "  %-12s %3d mph, %5.1f m, %6.1f degrees, prize %d, camera %d, gauge %d, flags %X, other voices %u\n", what, w.speed, (double)w.ahead, (double)w.turned, w.prize, w.camera, w.gauge, (unsigned)w.flags, (unsigned)w.voices)
+    SAY("accelerate");
+    w = hold_buttons(&a, k_state, 0, -1, N, -1, NULL, 0); SAY("nothing");
+    CHECK(w.speed < go.speed);                                                   /*  1 accelerate */
+    half = w;
+    w = hold_buttons(&a, k_state, PLAY_SQUARE, -1, N, -1, NULL, 0); SAY("brake");
+    CHECK(w.speed + 10 < half.speed);                                            /*  2 brake, and backwards: below */
+    w = hold_buttons(&a, k_state, PLAY_CROSS | PLAY_LEFT, -1, N, -1, NULL, 0); SAY("left");
+    CHECK(w.turned < go.turned - 5.0f);                                          /*  3 left */
+    w = hold_buttons(&a, k_state, PLAY_CROSS | PLAY_RIGHT, -1, N, -1, NULL, 0); SAY("right");
+    CHECK(w.turned > go.turned + 5.0f);                                          /*  4 right */
+    w = hold_buttons(&a, k_state, PLAY_CROSS, -1, N, 3, NULL, 0); SAY("prize kept");
+    k = w.prize;
+    w = hold_buttons(&a, k_state, PLAY_CROSS | PLAY_R2, -1, N, 3, NULL, 0); SAY("power-up");
+    CHECK(k == 3 && w.prize == -1 && w.speed >= go.speed && w.ahead > go.ahead); /*  5 the power-up: used, and this kind pushes */
+    w = hold_buttons(&a, k_state, PLAY_CROSS | PLAY_TRIANGLE, -1, N, -1, NULL, 0); SAY("reset");
+    CHECK(w.speed < 60 && w.ahead < go.ahead / 2);                               /*  6 back on the road, from a stop */
+    w = hold_buttons(&a, k_state, PLAY_CROSS | PLAY_L1, -1, N, -1, NULL, 0); SAY("gauge");
+    CHECK(w.gauge != go.gauge && SAME_WAY(w, go) && w.picture != go.picture);    /*  7 the speedometer */
+    w = hold_buttons(&a, k_state, PLAY_CROSS | PLAY_L2, -1, N, -1, NULL, 0); SAY("camera");
+    CHECK(w.camera == go.camera + 1 && SAME_WAY(w, go) && w.picture != go.picture); /* 8 */
+    hold_buttons(&a, k_state, PLAY_CROSS | PLAY_SELECT, -1, 10, -1, NULL, 0);
+    a.pad_pressed[0] = PLAY_CROSS;
+    play_run(&a, 20);
+    CHECK_EQ(psx_ram_r32(a.p, CAMERA), go.camera + 1);                           /*  ... and with Select, when it is let go */
+    close_by = hold_buttons(&a, k_start, PLAY_CROSS, -1, N, -1, NULL, 0);
+    w = hold_buttons(&a, k_start, PLAY_CROSS | PLAY_R1, -1, N, -1, NULL, 0); SAY("mirror");
+    CHECK(SAME_WAY(w, close_by) && w.picture != close_by.picture);                     /*  9 the mirror, while it is held */
+    w = hold_buttons(&a, k_state, PLAY_CIRCLE, -1, 320, -1, NULL, 0); SAY("brake only");
+    CHECK(w.speed < 5 && w.ahead > go.ahead);                                    /* 10 the other brake: to a stop, never backwards */
+    w = hold_buttons(&a, k_state, PLAY_CROSS | PLAY_UP, -1, N, -1, usual, usual_n); SAY("horn");
+    CHECK(SAME_WAY(w, go) && w.voices > 0);                                      /* 11 the horn */
+    w = hold_buttons(&a, k_state, PLAY_START, -1, 8, -1, NULL, 0);                 /* 12 pause ... */
+    play_run(&a, 20);
+    CHECK(car_runs(&a) == 0);
+    play_press(&a, PLAY_CROSS, 1);                                               /* the first line of its menu */
+    play_run(&a, 20);
+    CHECK(car_runs(&a) > 0);                                                     /* ... and on */
+    /* the brake held from a stop on: backwards */
+    half = hold_buttons(&a, k_state, PLAY_SQUARE, -1, 200, -1, NULL, 0);
+    w = hold_buttons(&a, k_state, PLAY_SQUARE, -1, 320, -1, NULL, 0); SAY("reverse");
+    CHECK(half.speed < 5 && w.ahead < half.ahead - 10.0f);
+    /* a DualShock: the further the stick, the more it turns; the motors with a crash */
+    a.pad_motor_set = 0;
+    half = hold_buttons(&a, k_state, PLAY_CROSS, 0x80 - 50, N, -1, NULL, 0);
+    w = half; SAY("stick half");
+    w = hold_buttons(&a, k_state, PLAY_CROSS, 0, N, -1, NULL, 0); SAY("stick left");
+    CHECK(w.turned < half.turned - 2.0f && half.turned < go.turned - 2.0f);
+    w = hold_buttons(&a, k_state, PLAY_CROSS, 0xFF, N, -1, NULL, 0); SAY("stick right");
+    CHECK(w.turned > go.turned + 5.0f);
+    for (k = 0; k < 300; k++) { nr_app_frame(&a); seen |= (a.pad_motor[0][0] ? 1 : 0) | (a.pad_motor[0][1] ? 2 : 0); }
+    fprintf(stderr, "  motors set %u times, seen %d\n", (unsigned)a.pad_motor_set, seen);
+    CHECK(a.pad_motor_set > 0 && seen);
+#undef SAY
+#undef SAME_WAY
+    a.pad_pressed[0] = 0;
+    remove(k_state); remove(k_start);
+    end(&a);
+    return 0;
 }

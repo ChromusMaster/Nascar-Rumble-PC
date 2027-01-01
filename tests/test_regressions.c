@@ -528,11 +528,11 @@ static void test_cas_aniso(void)
     CHECK(!nr_ffx_source(NR_FFX_CAS_A) && !nr_ffx_source(NR_FFX_CAS_H));
 #endif
     CHECK(nr_gfx_parse(&s, "cas", "1") && s.cas && nr_gfx_parse(&s, "cas_sharpness", "0.8") && s.cas_sharpness > 0.79f && s.cas_sharpness < 0.81f);
-    /* anisotropic filtering: 2..16x, GPU renderers, bilinear only */
+    /* anisotropic filtering: 2..16x, GPU renderers, with a texture filter */
     CHECK(nr_gfx_aniso_max("software") == 1 && nr_gfx_aniso_max("d3d9") == 16 && nr_gfx_aniso_max("opengl") == 16);
     CHECK(nr_gfx_parse(&s, "anisotropy", "16") && s.anisotropy == 16 && nr_gfx_parse(&s, "anisotropy", "3") && s.anisotropy == 1);
     s.anisotropy = 16; s.texture_filter = 0;
-    CHECK(nr_gfx_aniso_sanitize(&s, "d3d11", why, sizeof(why)) && s.anisotropy == 1 && strstr(why, "bilinear"));
+    CHECK(nr_gfx_aniso_sanitize(&s, "d3d11", why, sizeof(why)) && s.anisotropy == 1 && strstr(why, "texture filter"));
     s.anisotropy = 16; s.texture_filter = 1;
     CHECK(nr_gfx_aniso_sanitize(&s, "software", why, sizeof(why)) && s.anisotropy == 1 && strstr(why, "GPU renderer"));
     s.anisotropy = 8;

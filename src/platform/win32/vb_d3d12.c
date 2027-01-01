@@ -722,7 +722,7 @@ static bool fx_texture(void *ctx, int id, int w, int h, int fmt, bool target)
     float zero[4] = { 0, 0, 0, 0 };
     bool ok;
     if (t->res && t->w == w && t->h == h && t->fmt == fmt) return true;
-    ok = t_make_as(d, t, w, h, target ? RTV_FX + id : -1, SRV_FX + id, 1, fmt, id == NR_FXT_UPO0 || id == NR_FXT_UPO1);
+    ok = t_make_as(d, t, w, h, target ? RTV_FX + id : -1, SRV_FX + id, 1, fmt, id >= NR_FXT_UPO0 && id <= NR_FXT_UPO3);
     begin(d);     /* replacing a texture submits the list */
     if (ok && target) ID3D12GraphicsCommandList_ClearRenderTargetView(d->cl, cpu_handle(d->rtv_heap, d->rtv_inc, RTV_FX + id), zero, 0, NULL);
     return ok;

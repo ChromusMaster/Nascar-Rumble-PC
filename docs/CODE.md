@@ -421,6 +421,30 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   FSR 1.0 (RCAS already sharpens) and in builds without the AMD code
   (`nr_cas_backend_available()` is true only with `-DNR_CAS=ON`).
 
+## render/edgefilter.h — texture filter `edges`
+
+### `void nr_edge_weights(const nr_edge_texel s[16], float tx, float ty, float texels, float w[4])`
+
+- Purpose: how much each of the four texels around a sample counts, so that outlines are
+  smooth and gradients stay as with the bilinear filter.
+- Input: sixteen texels, rows from above, the sample between the middle four at
+  (`tx`, `ty`) from 0 to 1; `texels`: size of a pixel in texels (the smaller, the
+  sharper the step between unlike colours; from 0.9 on nothing is sharpened).
+- Output: weights of left and right above, left and right below; their sum is 1.
+- Kept identical to `edges()` in `src/platform/gl_shaders.h` and
+  `src/platform/win32/d3d_shaders.h` (SM 4.0+). Method: GRAPHICS.md "Texture filters".
+- Tests: `picture filters` group in `nrtests`, scenes `edges` and `edges_scene`.
+
+`nr_gfx_filter_name(int filter)` gives the name of a `GFX_FILTER_*` in the settings.
+
+## render/film.h — films
+
+### `bool nr_film_smooth(u32 *px, int w, int h)`
+
+- Purpose: takes the marks of the compression out of a picture of a film, in place.
+- Input: red in the low byte, blocks from its corner on. `false`: no memory, unchanged.
+- Called by `nr_app_picture` for 24-bit pictures with `video.film_smoothing`.
+
 ## render/fxaa.h — FXAA
 
 ### `void nr_fxaa(const u32 *src, u32 *dst, int w, int h, struct nr_pool *pool)`
@@ -726,7 +750,8 @@ full-screen passes, triangles) and calls `nr_fx_execute` instead of
 show, or -1 for the plain picture. The effects of the game (smoke, fire,
 shields) are drawn by `draw_effects` over the lit picture of each view
 (programs `show` and `effect`), by distance or in the console's order
-(`own_place`, `draw_order`).
+(`own_place`, `draw_order`). Each view adds up its own history: two players and
+a rear-view mirror of each (`LANES`, `lane_of`).
 
 ### `bool nr_scene_parse(nr_scene_settings *s, const char *key, const char *value)`, `bool nr_scene_format(...)`, `void nr_scene_preset(nr_scene_settings *s, int preset)`
 
@@ -737,8 +762,8 @@ Settings of `[scene]` by name, back to text, and the quality levels
 
 `nr_scene_track_attach` classifies each perspective transform (camera,
 object, scale; the puffs of an emitter, by the routine that projects them)
-while it is on; `nr_trackfiles_mesh` decodes the mesh of the
-track loaded last; `nr_scene_light_at` returns the baked light of a point, or
+while it is on; `nr_trackfiles_look` reads which track the race was loaded from in the
+game's memory, every frame, and `nr_trackfiles_mesh` decodes its mesh; `nr_scene_light_at` returns the baked light of a point, or
 -1 until its thread has traced it.
 
 ## render/dynres.h, audio/ambience.h
@@ -779,6 +804,15 @@ shadows, probe and rays.
 textures for the rays and `nr_rtgeo_trace` walks them like the shader;
 `nr_user_model_parse` reads an OBJ, `nr_user_model_find` gives the one that
 replaces a model.
+
+## input/input.h, psx/psx.h, platform/nr_sdl.h — DualShock
+
+`nr_pad_has_sticks` tells whether a controller has two sticks, `nr_pad_sticks`
+where they are as a DualShock sends them (right x, right y, left x, left y; 80h in the
+middle), `nr_pad_rumble` runs its motors for at most a second (`false`: it has
+none that answer). The machine asks through `host.pad_sticks` (`false`: a digital
+controller is in that port) and tells through `host.pad_rumble`; `src/psx/sio.c` holds
+the protocol. `nr_sdl_virtual_pad` adds a controller made of software, for tests.
 
 ## common/thread.h, platform/present.h, app/scene_light.h (tests)
 

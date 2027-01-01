@@ -1,9 +1,51 @@
 # Controllers
 
-NR Engine gives the game a digital PlayStation controller on port 1 and,
-optionally, on port 2. Each port can be driven by the keyboard and by one
-game controller at the same time. Everything is configured in the launcher's
-**Controls** tab; the engine window has no controller menu.
+NR Engine gives the game a PlayStation controller on port 1 and, optionally,
+on port 2: a **DualShock**, with two sticks and two motors, or a **digital**
+one, with buttons only ([below](#dualshock-or-digital)). Each port can be driven
+by the keyboard and by one game controller at the same time. Everything is
+configured in the launcher's **Controls** tab; the engine window has no
+controller menu.
+
+## What each button does in a race
+
+With the game's first layout (its Controller screen has six; the last three
+change gears by hand). Checked one by one by `nrtests`
+([section 7](#7-validation-status)):
+
+| PlayStation | Player 1 key | In a race |
+|---|---|---|
+| D-pad left, right; left stick of a DualShock | arrow keys | steer; the stick as far as it is pushed |
+| ✕ | Z | accelerate |
+| ▢ | A | brake; held from a stop on, backwards |
+| ◯ | X | the other brake: to a stop, never backwards |
+| R2 | R | use the power-up |
+| △ | S | back on the road, from a stop |
+| L2 or Select | E or Space | camera |
+| L1 | Q | speedometer |
+| R1 | W | rear-view mirror, while it is held |
+| D-pad up | arrow up | horn |
+| Start | Enter | pause |
+
+The sticks' own buttons (L3, R3) do nothing in this game.
+
+## DualShock or digital
+
+`pad1.type` and `pad2.type` (launcher: the list beside the controller):
+
+| Type | What the game finds |
+|---|---|
+| `auto` (default) | a DualShock when the controller has two sticks, a digital one otherwise (and with the keyboard alone) |
+| `dualshock` | always a DualShock; with the keyboard its sticks rest in the middle |
+| `digital` | always a digital controller, as in every version before 0.0.6 |
+
+The game does the rest, as on the console: it leaves the middle quarter of the
+stick alone, steers in proportion beyond it, and sets the two motors when the car hits
+something or is hit. The D-pad steers with a DualShock too. Vibration is
+switched off on the game's own Controller screen, and saved with the profile.
+The motors need a controller read through the system driver; through direct USB
+the sticks work, but nothing is sent to the controller. They stop while the
+engine's own pause dialog is open.
 
 ## 1. Two ways to read a controller
 
@@ -57,10 +99,15 @@ Clones differ, so every button can be re-bound.
 2. Pick the device (or "Keyboard only" / "Automatic (first controller found)").
 3. Click the *Controller* column of a PlayStation button and press the button
    (or move the stick/D-pad) you want. Click the *Keyboard* column to bind a key.
-4. "Left stick also moves the D-pad" lets the analog stick steer (the game only reads
-   digital buttons).
-5. **Restore defaults** restores the standard bindings; **Save** writes
-   `nrengine.ini`.
+   A button lights up while its key or its controller button is held, so this page
+   is also the quickest check of a controller.
+4. "Left stick also moves the D-pad" lets the stick steer with a digital
+   controller. A DualShock steers with it anyway.
+5. The line under the table shows where the two sticks are (0/0 in the middle, up
+   to ±127). **Test vibration** runs both motors for a second, or says that none
+   answers.
+6. **Restore defaults** restores the standard bindings and the automatic type;
+   **Save** writes `nrengine.ini`.
 
 Binding names stored in `nrengine.ini` (`[pad1]`, `[pad2]`):
 
@@ -129,20 +176,50 @@ Player 2 has no keys by default. Engine keys: **Esc** pause and quit dialog,
 
 ## 7. Validation status
 
-Two [scripted tests](STATUS.md#two-player-observations) reached split
-screen. Connecting port 2 alone left the game in single-player mode, even
-when both ports sent input. Select two players in the menu and confirm
-that both vehicles respond. These tests bypass physical USB input.
+What a program can check, checked on 2027-01-01 (`claude-features-v8`):
 
-The HID descriptor parser and the report decoding are covered by unit tests
-with synthetic descriptors (a "PC Twin Shock"-style pad with 5 axes, a hat,
-12 buttons and vendor padding; a game pad using report IDs), last run on
-2026-12-30 without a failure, as the two scripted tests. The system-driver path is SDL2's own code. **No physical
-controller was connected during development of this release**, so direct USB
-reading has not been exercised with real hardware; please report the
-controller's name and VID:PID with the engine log if something does not work.
+| Part of the way from the hand to the game | How |
+|---|---|
+| Controller to SDL to the engine: the 14 buttons, both triggers, the left stick in six positions, both motors | a virtual controller made by SDL itself (`nr_sdl_tests`, in CTest; Windows, Debian 13, Ubuntu 26.04) |
+| Direct USB: report descriptors and reports | synthetic ones: a "PC Twin Shock"-style pad with 5 axes, a hat, 12 buttons and vendor padding; a game pad with report IDs (`nrtests`) |
+| Engine to the controller port: the protocol of the digital controller and of the DualShock, with its configuration mode | byte by byte (`nrtests`, group `controllers`) |
+| Port to the game: the twelve actions of the table above, the brake backwards, the stick at two distances, the motors after a crash | the same moment of a race again and again, one button each time (`nrtests`, run `controls`) |
+| The game against the reference emulator with a DualShock: what it finds, 700 steps steered with the stick and the D-pad, what it sends to the motors | the same bytes ([TESTS.md](TESTS.md#against-another-emulator-ref_comparepy)) |
+| Two players, each with a controller, four laps on a split screen to the finish | `nrtests`, run `drive2p` |
+
+**Still open: a real controller in a real hand.** None was connected to the
+computers this was developed on. Direct USB reading has not met real
+hardware either.
+
+### The test by hand
+
+About ten minutes per controller; no tools are needed. Note the name and the VID:PID the
+launcher shows, and whether it was read by "system driver" or "direct USB".
+
+1. Launcher, **Controls**: plug the controller in. It appears in the list
+   without a restart.
+2. Press each button, the D-pad and the triggers: the right row lights up, and
+   only that one. Rebind what does not.
+3. Move both sticks: the numbers go to about ±127 on each side and back to
+   almost 0.
+4. **Test vibration**: a strong and a weak motor, for one second.
+5. Play a Single Race with the type on automatic and do the eleven lines of the
+   table at the top once each. Push the stick half and then whole: the car turns more.
+6. Hit a wall: the controller shakes, and stops. Open the engine's pause dialog (Esc)
+   while it shakes: it stops.
+7. Pull the cable out during the race and plug it in again: the race goes on and
+   the controller works.
+8. The same race with the type on digital: the stick steers all or nothing, no
+   vibration.
+9. With two controllers: port 2 on, "2 Players" in the menu, a whole race. Each
+   controller moves its own car and only that one shakes.
+
+Please report what differs with the controller's name, VID:PID and the engine
+log.
+
 Descriptors with report sizes or counts that cannot fit a report (over 64 K
-bits) are refused, so a faulty device cannot stall the parser.
+bits) are refused, so a faulty device cannot stall the parser. Connecting port 2
+alone leaves the game in single-player mode: two players are chosen in the menu.
 
 Sources: [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)
 (community mappings used by SDL), [SDL forum report on DragonRise layouts](https://discourse.libsdl.org/t/duplicated-conflicting-guids-for-the-dragonrise-pc-twin-shock-controllers/24112),

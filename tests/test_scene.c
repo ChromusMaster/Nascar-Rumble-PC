@@ -325,6 +325,91 @@ static void test_shots(void)
     free(ro.ctx);
 }
 
+/* The rear-view mirror: a second camera in a corner of the same picture. Each
+ * of the two goes on from its own picture before, and the upscaler keeps one
+ * size per camera: it was made again twice per frame while the mirror was open
+ * (2027-01-01). */
+static struct { int n, w[4], h[4], made, resets; bool seen[4]; } g_up;
+static bool fop_upscale(void *c, const nr_fx_up *u)
+{
+    (void)c;
+    CHECK(u->view >= 0 && u->view < 4);
+    if (u->view < 0 || u->view > 3) return false;
+    g_up.n++;
+    if (g_up.w[u->view] != u->out_w || g_up.h[u->view] != u->out_h) { g_up.made++; g_up.w[u->view] = u->out_w; g_up.h[u->view] = u->out_h; }
+    g_up.resets += u->reset;
+    g_up.seen[u->view] = true;
+    return true;
+}
+
+/* the game draws the picture, then the mirror in a list of its own */
+static void mirror_list(nr_rlist *l, double z, int y, bool mirror, u64 frame)
+{
+    scene_list(l, z, y);
+    l->display.frame = frame;
+    if (!mirror) return;
+    l->view[0].serial = 2;
+    l->view[0].rot[0] = l->view[0].rot[8] = -1;
+    l->view[0].clip[0] = 104; l->view[0].clip[1] = y + 10; l->view[0].clip[2] = 215; l->view[0].clip[3] = y + 51;
+}
+
+static void test_mirror(void)
+{
+    static notes o;
+    nr_fx_ops ops;
+    nr_gpu_ops ro;
+    nr_gpu_replay_state st;
+    nr_gfx_settings g;
+    nr_rlist *l = nr_rlist_new();
+    int with, i;
+    memset(&ops, 0, sizeof(ops)); memset(&ro, 0, sizeof(ro));
+    ops.ctx = &o; ops.language = NR_FXL_GLSL; ops.program = fop_program; ops.texture = fop_texture; ops.upload = fop_upload; ops.clear = fop_clear;
+    ops.pass = fop_pass; ops.grab = fop_grab; ops.resume = fop_resume; ops.depth = fop_depth; ops.prims = fop_prims;
+    ro.ctx = calloc(1, sizeof(canvas)); ro.draw = rop_draw; ro.upload = rop_upload; ro.fill = rop_fill; ro.copy = rop_copy; ro.refresh = rop_refresh;
+    CHECK(ro.ctx != NULL);
+    l->scene = true;
+    g_owner = NR_SOBJ_WORLD;
+    for (with = 0; with < 2; with++) {          /* TAA, then an upscaler */
+        nr_fx *fx;
+        memset(&o, 0, sizeof(o)); memset(&g_up, 0, sizeof(g_up));
+        nr_gpu_replay_init(&st);
+        ops.upscale = with ? fop_upscale : NULL;
+        fx = nr_fx_new(&ops);
+        nr_gfx_defaults(&g);
+        g.true_color = true; g.internal_scale = 2;
+        g.scene.taa = NR_SC_TAA_ON; g.scene.auto_exposure = true; g.scene.god_rays = true;
+        if (with) { g.upscaler = GFX_UPSCALER_DLSS; g.upscale_out = 4.0f; }
+        nr_fx_configure(fx, &g);
+        for (i = 0; i < 12; i++) {
+            const int y = i & 1 ? 256 : 0;
+            int eye = o.ran[NR_FXP_EXPO];
+            mirror_list(l, 100.0 + i, y, false, (u64)(100 + i * 2));
+            nr_fx_execute(fx, l, &st, 1, 1, &ro);
+            CHECK(o.k33[NR_FXP_EXPO][0] == (i ? 1.0f : 0.0f));
+            if (!with) CHECK(o.k33[NR_FXP_TAA][0] == (i ? 1.0f : 0.0f));       /* the picture goes on, mirror or not */
+            if (i >= 4 && i < 10) {
+                mirror_list(l, 100.0 + i, y, true, (u64)(100 + i * 2));
+                nr_fx_execute(fx, l, &st, 1, 1, &ro);
+                if (!with) CHECK(o.k33[NR_FXP_TAA][0] == (i == 4 ? 0.0f : 1.0f));          /* new when it opens, then not */
+            }
+            CHECK(o.ran[NR_FXP_EXPO] == eye + 1);          /* one eye for both */
+        }
+        if (with) {
+            CHECK(nr_fx_active(fx) && g_up.n == 18 && g_up.made == 2 && g_up.resets == 2);
+            CHECK(g_up.seen[0] && g_up.seen[2] && !g_up.seen[1] && !g_up.seen[3]);
+            CHECK(g_up.w[0] == 1280 && g_up.h[0] == 960 && g_up.w[2] == 448 && g_up.h[2] == 168);
+            /* long closed: what it showed then is of no use */
+            mirror_list(l, 120.0, 0, true, 400);
+            nr_fx_execute(fx, l, &st, 1, 1, &ro);
+            CHECK(g_up.made == 2 && g_up.resets == 3);
+        }
+        nr_fx_free(fx);
+        nr_gpu_replay_free(&st);
+    }
+    nr_rlist_free(l);
+    free(ro.ctx);
+}
+
 /* ------------------------------------------------ scenery and backdrop */
 
 static void test_places(void)
@@ -555,6 +640,7 @@ int main(int argc, char **argv)
     test_spirv(NULL);
     test_batching();
     test_shots();
+    test_mirror();
     test_places();
     test_light();
     test_ambience();

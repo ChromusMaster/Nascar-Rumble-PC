@@ -195,7 +195,7 @@ set(NR_CORE_SOURCES
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/eares.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
   src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/platform/vulkan/vk_glsl.c src/native/native.c src/native/pace.c src/native/parts.c src/native/extras.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
-  src/render/rlist.c src/render/gfx.c src/render/scene_settings.c src/render/scenefx.c src/render/tess.c src/render/wear.c src/render/rtgeo.c src/render/scene_files.c src/render/dynres.c src/render/gpulimit.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/fxaa.c src/render/gpu_replay.c
+  src/render/rlist.c src/render/gfx.c src/render/scene_settings.c src/render/scenefx.c src/render/tess.c src/render/wear.c src/render/rtgeo.c src/render/scene_files.c src/render/dynres.c src/render/gpulimit.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/film.c src/render/fxaa.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c src/mods/assets.c src/mods/models.c
   src/audio/rtscene.c src/audio/spatial.c src/audio/steamaudio.c src/audio/ambience.c
   src/common/paths.c src/common/proc.c src/common/crash.c src/input/hidparse.c)
@@ -509,7 +509,7 @@ if(NR_BUILD_TESTS)
     endif()
     add_test(NAME sdl_adapter COMMAND nr_sdl_tests)
     # not run by CTest: it needs the user's disc and a graphics card
-    add_executable(nr_render_check tests/render_check.c)
+    add_executable(nr_render_check tests/render_check.c tests/play.c)
     target_link_libraries(nr_render_check nrvideo nrcore ${NR_SDL_TARGET})
     set_tests_properties(sdl_adapter PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_VIDEO_DRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_AUDIO_DRIVER=dummy")
   endif()
@@ -559,12 +559,19 @@ if(NR_BUILD_TESTS)
   endif()
   target_compile_definitions(nrtests PRIVATE NR_GOLDEN_FILE="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden_slus01068.txt")
   add_test(NAME unit COMMAND nrtests)
+  # The engine behind the GDB remote protocol, for the comparison with another
+  # emulator (scripts/ref_compare.py; not run by CTest: it needs the disc).
+  add_executable(nr_gdb tests/nr_gdb.c)
+  target_link_libraries(nr_gdb nrcore)
+  if(WIN32)
+    target_link_libraries(nr_gdb ws2_32)
+  endif()
   # Compares each instruction-level model with the interpreter on a RAM
   # image of the user's own game (not run by CTest: it needs that image).
   add_executable(nr_step_check tests/test_steps.c tests/step_check.c)
   target_link_libraries(nr_step_check nrcore)
   if(DEFINED ENV{NR_DISC})
-    set_tests_properties(unit PROPERTIES ENVIRONMENT "NR_DISC=$ENV{NR_DISC}" TIMEOUT 900)
+    set_tests_properties(unit PROPERTIES ENVIRONMENT "NR_DISC=$ENV{NR_DISC}" TIMEOUT 1800)
   endif()
 endif()
 
@@ -623,7 +630,7 @@ if(UNIX AND NOT APPLE AND NOT NR_RACE_AOT_MAP)
   set(CPACK_PACKAGE_CONTACT "${NR_DEB_MAINTAINER}")
   set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Reimplementation engine for NASCAR Rumble (requires your own disc)")
   set(CPACK_PACKAGE_DESCRIPTION "NR Engine runs the PlayStation game NASCAR Rumble from the user's own disc
-image, with enhanced rendering (OpenGL or software), a launcher and generic USB
+image, with enhanced rendering (Vulkan, OpenGL or software), a launcher and generic USB
 controller support. No game data is included.")
   set(CPACK_STRIP_FILES ON)
   set(CPACK_DEBIAN_PACKAGE_SECTION "games")
@@ -652,7 +659,7 @@ controller support. No game data is included.")
     endif()
   endif()
   set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "fontconfig, fonts-noto-cjk")
-  set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libgl1, libvulkan1, mesa-vulkan-drivers")
+  set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libgl1, libegl1, libvulkan1, mesa-vulkan-drivers")
   set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION TRUE)
   set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_SOURCE_DIR}/packaging/debian/postinst")
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")

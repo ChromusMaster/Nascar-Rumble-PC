@@ -1,3 +1,5 @@
 *.sh text eol=lf
 *.bat text eol=crlf
 packaging/debian/* text eol=lf
+# GitHub takes .inc for C++; ours are C99 (only its statistics and colours read this)
+*.inc linguist-language=C

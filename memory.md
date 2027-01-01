@@ -156,7 +156,7 @@ seems to need one, stop and ask the user.
   state, `ARCHITECTURE.md`, `BUILD.md`, `CONFIG.md`, `AUDIO.md`, `RAM_MAP.md`,
   `FORMATS.md`, …) and `CHANGELOG.md`. How the game works inside, identifier by
   identifier: `VEHICLES.md`, `TRACKS.md`, `SPEECH.md`, `TROPHIES.md`,
-  `SAVES.md`, `TEXTS.md`.
+  `SAVES.md`, `TEXTS.md`, `TEXTURES.md`.
 - **No recompilation of the executable in the repository:** translating,
   decompiling or recompiling `SLUS_010.68` makes a derived work; never
   propose committing one. Native code is written from behaviour and checked
@@ -237,6 +237,17 @@ seems to need one, stop and ask the user.
   Where an improvement on the console is wanted (the solid body of the tornado,
   nothing seen through walls) the user calls it quality of life of the new
   engine: say so in CHANGELOG.md.
+
+- **Save states (2027-01-01, `claude-features-v9`):** `src/app/savestate.c` (files),
+  `src/ui/ui.c` (dialogs, with the launcher's `l10n.c`, `ltext.c`, `lfont.c`),
+  `main_sdl.c`. They never hold or replace a memory card (the user's rule).
+  A change to what a snapshot holds that sizes and places do not show, or to the
+  kernel stubs in RAM, raises `ST_VERSION` in `src/psx/psx.c`. New dialog texts go
+  into `l10n.h` and every language table.
+- **Translations of the game (the user, 2027-01-01):** a mod that would infringe a
+  law does not go into the repository. Publishing a full translation would infringe
+  (docs/LEGAL.md, "Translations of the game"), so the user's own one into Brazilian
+  Portuguese stays outside; never commit or package it or what builds it.
 
 ## Native progress reports
 
@@ -349,3 +360,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2027-01-01 — Claude (claude-features-v8) — Linux test phase done in containers (docs/TESTS.md, "Linux"): `scripts/test_linux_docker.sh`, `scripts/build_deb_docker.sh`, `scripts/test_deb_docker.sh`. Open: a real card on Linux, real controllers, Windows 11, a real console.
 - 2027-01-01 — Claude (claude-features-v8) — picture compared with DuckStation at the user's request (docs/GRAPHICS.md, "Compared with DuckStation"; `scripts/picture_compare.py`). Texture filter `edges` (src/render/edgefilter.h, gl_shaders.h, d3d_shaders.h: keep the three alike), `sprite_filter`, `film_smoothing`, `scaling = lanczos`, `crt` written again. DuckStation's sources are CC-BY-NC-ND and PolyForm Strict: look at its pictures and name its features, never take or rewrite its code.
 - 2027-01-01 — Claude (claude-features-v8) — merged into main at the user's request; Claude's next branch is claude-features-v9.
+- 2027-01-01 — Claude (claude-features-v9) — save states with slots, automatic one and the question at the start; docs/TEXTURES.md (every texture, Ghidra 12.2); full translations of the game ruled out of the repository (docs/LEGAL.md), refused by check_package.py.

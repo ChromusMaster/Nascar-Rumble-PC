@@ -28,6 +28,8 @@ your own copy, with these numbers.
   are used ([below](#messages-in-the-executable-e)), some of them with the same
   words: a translation needs both.
 
+The fonts are listed in [TEXTURES.md](TEXTURES.md#fonts-cfnt).
+
 ### Codes inside a text **[E]**
 
 | Code | Meaning |
@@ -38,7 +40,9 @@ your own copy, with these numbers.
 | `^` `$` | the arrows up/down and left/right, there too |
 
 With a neGcon the bar at the bottom writes the names of its buttons instead: I,
-B, II and A. The font has no accents.
+B, II and A. The fonts have no accents, but for the one of the help texts, which has
+those of French and German ([TEXTURES.md](TEXTURES.md#fonts-cfnt)); what Portuguese
+and Spanish need besides is missing.
 
 ### How numbers are given out
 

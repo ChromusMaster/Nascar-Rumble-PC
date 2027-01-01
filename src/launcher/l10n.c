@@ -9,6 +9,20 @@
 
 /* ===================================================================== en-US */
 static const char *const k_en_US[S_COUNT] = {
+    [S_QUIT_ASK] = "Do you want to close the Engine?",
+    [S_STATE_SAVE_ASK] = "Save the state of the game before closing?",
+    [S_STATE_SAVE_CLOSE] = "Save state and close",
+    [S_STATE_SAVE_STAY] = "Save state and keep playing",
+    [S_STATE_DISCARD] = "Close without saving",
+    [S_STATE_BACK] = "Back to the game",
+    [S_STATE_OPEN_ASK] = "Open the last save state?",
+    [S_STATE_SLOT] = "Slot %d",
+    [S_STATE_AUTO] = "Automatic",
+    [S_STATE_EMPTY] = "empty",
+    [S_STATE_SAVED] = "State saved",
+    [S_STATE_FAILED] = "The state could not be saved (see nrengine.log)",
+    [S_STATE_NOT_OPENED] = "The state could not be opened: the game starts from the beginning",
+    [S_STATE_NOTE] = "A save state does not replace the memory card.",
     [S_TAB_SCENE] = "Scene",
     [S_SC_PRESET] = "Quality level",
     [S_SC_CUSTOM] = "Custom",
@@ -933,6 +947,20 @@ static const char *const catalog_keys[S_COUNT] = {
     [S_H_QUIT] = "S_H_QUIT",
     [S_H_BTN_UP] = "S_H_BTN_UP",
     [S_H_BTN_CANCEL] = "S_H_BTN_CANCEL",
+    [S_QUIT_ASK] = "S_QUIT_ASK",
+    [S_STATE_SAVE_ASK] = "S_STATE_SAVE_ASK",
+    [S_STATE_SAVE_CLOSE] = "S_STATE_SAVE_CLOSE",
+    [S_STATE_SAVE_STAY] = "S_STATE_SAVE_STAY",
+    [S_STATE_DISCARD] = "S_STATE_DISCARD",
+    [S_STATE_BACK] = "S_STATE_BACK",
+    [S_STATE_OPEN_ASK] = "S_STATE_OPEN_ASK",
+    [S_STATE_SLOT] = "S_STATE_SLOT",
+    [S_STATE_AUTO] = "S_STATE_AUTO",
+    [S_STATE_EMPTY] = "S_STATE_EMPTY",
+    [S_STATE_SAVED] = "S_STATE_SAVED",
+    [S_STATE_FAILED] = "S_STATE_FAILED",
+    [S_STATE_NOT_OPENED] = "S_STATE_NOT_OPENED",
+    [S_STATE_NOTE] = "S_STATE_NOTE",
 };
 
 #define CATALOG_LANGS (sizeof(k_langs) / sizeof(k_langs[0]))

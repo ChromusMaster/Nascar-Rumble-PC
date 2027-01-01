@@ -266,6 +266,16 @@ void hle_restore_host_fields(psx *p, const void *old_blob)
     }
 }
 
+void hle_state_scrub(void *blob)
+{
+    psx_hle *h = (psx_hle *)blob;
+    int i;
+    for (i = 0; i < 2; i++) {
+        h->memcard[i] = NULL;
+        memset(h->memcard_path[i], 0, sizeof(h->memcard_path[i]));
+    }
+}
+
 static u32 evcb_addr(u32 ev) { return K_EVCB + (ev & 0xFFFF) * 0x1C; }
 
 static void deliver_event(psx *p, u32 cls, u32 spec)

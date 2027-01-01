@@ -12,7 +12,33 @@ history, not a release. `0.0.4-alpha01` is the commit that sets that version (f9
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (0.0.6-alpha; branch `claude-features-v8`, merged into `main` on 2027-01-01)
+## Unreleased (0.0.6-alpha; branch `claude-features-v9`)
+
+- **Save states**, like those of an emulator ([CONFIG.md](docs/CONFIG.md#save-states)).
+  After Esc and Yes the engine asks whether to save the state of the game: eight
+  slots with picture and date; save and close, save and keep playing, close
+  without saving, or back to the game. Closing the window saves the state by itself
+  when none was saved since the start, and the next start asks whether to open the
+  last one. A save state holds no memory card and does not replace it.
+- The dialogs of the engine's window speak the language of the launcher (all 17),
+  with its fonts, and take the mouse too. Before, the question after Esc was in English
+  only.
+- **Every texture of the game listed** in [docs/TEXTURES.md](docs/TEXTURES.md): page, region,
+  place in video memory, what it shows, and its name for asset packs; found with Ghidra
+  and compared with a race. No picture and no code is in it.
+- Fixed: `nrtool cpag`, and the materials of the 3D audio, read the corners of a
+  texture region the wrong way round, so many regions came out in the colours of
+  another one.
+- Fixed: `nrtool export-text` left out the messages that follow a table of pointers
+  (a vehicle's name and a warning on the road), and a translation could not replace them.
+- Fixed: a snapshot taken with another translation, or with an older version of the
+  same one, could show cut or empty menu texts until the next menu.
+- Translations of the whole game cannot be in the repository: checked against the
+  law of Brazil and of the United States ([LEGAL.md](docs/LEGAL.md#translations-of-the-game)).
+  `check_package.py` refuses them.
+- Snapshots no longer hold the contents and the file names of the memory cards.
+
+## 0.0.6-alpha, before that (branch `claude-features-v8`, merged into `main` on 2027-01-01)
 
 - Version 0.0.6-alpha (Debian `1:0.0.6~alpha`).
 - **Sharper picture**, after a comparison with DuckStation at the same moments of the same

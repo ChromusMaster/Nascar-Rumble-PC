@@ -4,17 +4,22 @@
  * The engine window is started by the launcher (nrlauncher), where every
  * setting is chosen; it reads them from nrengine.ini. Started directly, it
  * opens the launcher instead. While the game runs only these keys are
- * handled: Esc (pause + "Do you want to close the Engine?"), F11 (switch
- * window/full screen) and F12 (screenshot). The engine core has no SDL
- * dependency; all platform code lives under src/platform. */
+ * handled: Esc (pause + "Do you want to close the Engine?", then whether to
+ * save the state of the game), F11 (switch window/full screen) and F12
+ * (screenshot). Closing the window saves the state by itself when none was
+ * saved since the start; the next start asks whether to open the last one.
+ * The engine core has no SDL dependency; all platform code lives under
+ * src/platform. */
 #include "../../app/app.h"
 #include "../../app/audio_sync.h"
 #include "../../app/gamestate.h"
+#include "../../app/savestate.h"
 #include "../../common/paths.h"
 #include "../../common/proc.h"
 #include "../../common/crash.h"
 #include "../../common/thread.h"
 #include "../../input/input.h"
+#include "../../launcher/l10n.h"
 #include "../../ui/ui.h"
 #include "../gpuload.h"
 #include "../present.h"
@@ -370,6 +375,142 @@ static bool recover_backend(nr_app *a, nr_vbackend *vb, SDL_Window **win, const 
     return true;
 }
 
+/* ------------------------------------------------------------ save states */
+
+typedef struct {
+    nr_state_slot *s;              /* NR_STATE_ALL of them */
+    int order[NR_STATE_ALL], n;    /* those that can be opened, the newest first */
+    int at;                        /* the one the dialog shows: place in order (OPEN) or slot (SAVE) */
+    int last;                      /* slot of the last one saved by this run, 0 = none */
+    bool saved;                    /* this run saved one */
+    bool played;                   /* the game has run: there is something to save */
+} states;
+
+static void state_name(const states *st, int slot, char *out, size_t n)
+{
+    char num[16], name[64];
+    if (slot == NR_STATE_AUTO || slot == NR_STATE_BEFORE) nr_strlcpy(name, T(S_STATE_AUTO), sizeof(name));
+    else {
+        snprintf(num, sizeof(num), "%d", slot);
+        l10n_fill(name, sizeof(name), S_STATE_SLOT, num, NULL);
+    }
+    snprintf(out, n, "%s - %s", name, st->s[slot].used && st->s[slot].date[0] ? st->s[slot].date : T(S_STATE_EMPTY));
+}
+
+/* the state the open dialog is about */
+static void state_show(states *st, nr_ui *ui)
+{
+    const int slot = ui->dialog == UI_DIALOG_OPEN ? st->order[st->at] : st->at;
+    const nr_state_slot *s = &st->s[slot];
+    state_name(st, slot, ui->state, sizeof(ui->state));
+    ui->pic = s->date[0] ? s->pic : NULL;
+    ui->pic_w = NR_STATE_PIC_W; ui->pic_h = NR_STATE_PIC_H;
+    ui->pic_wide = s->wide;
+    ui->more = ui->dialog == UI_DIALOG_SAVE || st->n > 1;
+}
+
+/* asks whether to open the last state; false: there is none */
+static bool state_ask_open(states *st, nr_app *a, nr_ui *ui)
+{
+    if (!st->s) return false;
+    nr_state_scan(a, st->s);
+    st->n = nr_state_order(st->s, st->order);
+    if (!st->n) return false;
+    st->at = 0;
+    nr_ui_open(ui, UI_DIALOG_OPEN);
+    state_show(st, ui);
+    return true;
+}
+
+/* asks whether to save: into the slot this run used last, else the first empty
+ * one, else the one with the oldest state */
+static void state_ask_save(states *st, nr_app *a, nr_ui *ui)
+{
+    int i, best = 1;
+    nr_state_scan(a, st->s);
+    for (i = 1; i <= NR_STATE_SLOTS; i++) {
+        if (!st->s[i].used) { best = i; break; }
+        if (st->s[i].time < st->s[best].time) best = i;
+    }
+    st->at = st->last ? st->last : best;
+    nr_ui_open(ui, UI_DIALOG_SAVE);
+    state_show(st, ui);
+}
+
+static void state_step(states *st, nr_ui *ui, int by)
+{
+    if (ui->dialog == UI_DIALOG_OPEN) st->at = (st->at + by + st->n) % st->n;
+    else st->at = (st->at - 1 + by + NR_STATE_SLOTS) % NR_STATE_SLOTS + 1;
+    state_show(st, ui);
+}
+
+/* into the slot the dialog showed */
+static bool state_save(states *st, nr_app *a, nr_ui *ui)
+{
+    char num[16], name[64];
+    if (!nr_state_save(a, st->at)) { nr_ui_message(ui, nr_sdl_ticks() + 3000u, "%s", T(S_STATE_FAILED)); return false; }
+    st->saved = true;
+    st->last = st->at;
+    snprintf(num, sizeof(num), "%d", st->at);
+    l10n_fill(name, sizeof(name), S_STATE_SLOT, num, NULL);
+    nr_ui_message(ui, nr_sdl_ticks(), "%s: %s", T(S_STATE_SAVED), name);
+    return true;
+}
+
+#ifdef NR_TEST_HOOKS
+/* test hook: NRENGINE_TEST_UI="N:what,N:what,...": at turn N of the main loop
+ * presses a key (esc, enter, up, down, left, right), clicks (click=X/Y, in
+ * thousandths of the window), closes the window (close) or writes what it
+ * shows (shot=FILE) */
+static void test_ui(nr_vbackend *vb, SDL_Window *win)
+{
+    static const struct { const char *name; SDL_Keycode k; SDL_Scancode s; } keys[] = {
+        { "esc", SDLK_ESCAPE, SDL_SCANCODE_ESCAPE }, { "enter", SDLK_RETURN, SDL_SCANCODE_RETURN }, { "up", SDLK_UP, SDL_SCANCODE_UP },
+        { "down", SDLK_DOWN, SDL_SCANCODE_DOWN }, { "left", SDLK_LEFT, SDL_SCANCODE_LEFT }, { "right", SDLK_RIGHT, SDL_SCANCODE_RIGHT }
+    };
+    static int turn;
+    static char shot[256];
+    const char *e = getenv("NRENGINE_TEST_UI");
+    if (!e) return;
+    turn++;
+    if (shot[0] && vb->cap_w > 0) { nr_write_png(shot, vb->cap_px, vb->cap_w, vb->cap_h); vb->cap_w = 0; shot[0] = 0; }
+    while (*e) {
+        char what[256];
+        size_t n = strcspn(e, ","), i;
+        int at = atoi(e), x, y;
+        const char *c = strchr(e, ':');
+        nr_strlcpy(what, c ? c + 1 : "", c && (size_t)(c - e) < n && n - (size_t)(c - e) < sizeof(what) ? n - (size_t)(c - e) : 1);
+        e += n + (e[n] == ',');
+        if (at != turn) continue;
+        for (i = 0; i < SDL_arraysize(keys); i++)
+            if (strcmp(what, keys[i].name) == 0) {
+                SDL_Event k;
+                memset(&k, 0, sizeof(k));
+                k.type = SDL_EVENT_KEY_DOWN; NR_SDL_KEY(k) = keys[i].k; NR_SDL_SCAN(k) = keys[i].s;
+                SDL_PushEvent(&k);
+            }
+        if (strncmp(what, "shot=", 5) == 0) { nr_strlcpy(shot, what + 5, sizeof(shot)); vb->capture_next = true; }
+        if (strcmp(what, "close") == 0) { SDL_Event k; memset(&k, 0, sizeof(k)); k.type = SDL_EVENT_QUIT; SDL_PushEvent(&k); }
+        if (sscanf(what, "click=%d/%d", &x, &y) == 2) {
+            SDL_Event k;
+            int w, h;
+            SDL_GetWindowSize(win, &w, &h);
+            memset(&k, 0, sizeof(k));
+            k.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            k.button.button = SDL_BUTTON_LEFT;
+            /* whole pixels; the members are integers in SDL2, floats in SDL3 */
+            x = x * w / 1000; y = y * h / 1000;
+#ifdef NR_SDL3
+            k.button.x = (float)x; k.button.y = (float)y;
+#else
+            k.button.x = x; k.button.y = y;
+#endif
+            SDL_PushEvent(&k);
+        }
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     nr_app a;
@@ -381,6 +522,7 @@ int main(int argc, char **argv)
     ports pt;
     nr_config *cfg;
     nr_ui ui;
+    states st;
     nr_audio_sync as;
     int aout_rate = 44100, aout_ch = 2;
     s16 *abuf = NULL, *rbuf = NULL;
@@ -400,6 +542,7 @@ int main(int argc, char **argv)
     nr_crash_init("nrengine", nr_user_dir());
     memset(&a, 0, sizeof(a));
     memset(&pt, 0, sizeof(pt));
+    memset(&st, 0, sizeof(st));
     nr_options_default(&a.opt);
     if (!nr_options_parse(&a.opt, argc, argv)) {
         /* nrengine has no console on Windows: say why it stops */
@@ -437,6 +580,7 @@ int main(int argc, char **argv)
     cfg = nr_config_load(a.opt.config_path);
     nr_port_config_load(&pt.cfg[0], cfg, 0);
     nr_port_config_load(&pt.cfg[1], cfg, 1);
+    l10n_set(l10n_find(nr_config_get(cfg, "launcher.language", "")));
     nr_config_free(cfg);
     pt.port2 = a.opt.pad2;
 
@@ -478,6 +622,7 @@ int main(int argc, char **argv)
     }
     a.gpu_backend = vb.gpu_hires;
     nr_app_set_gfx(&a, &a.opt.gfx);
+    nr_app_watch_tracks(&a);      /* a state says which track it is on */
     ports_open(&pt);
 
     nr_ui_init(&ui);
@@ -531,39 +676,31 @@ int main(int argc, char **argv)
     pace_frames = 0;
     fps_t0 = next_tick;
 
+    /* not for runs that a script or an option drives */
+    st.s = (nr_state_slot *)calloc(NR_STATE_ALL, sizeof(*st.s));
+    if (!a.opt.state_load_path[0] && !a.nscript && !a.opt.frames && state_ask_open(&st, &a, &ui)) {
+        paused = true;
+        if (audio) nr_sdl_audio_pause(audio, 1);
+    }
+
     while (running && !a.p->halted) {
         SDL_Event ev;
         int i;
         u32 now = nr_sdl_ticks();
 #ifdef NR_TEST_HOOKS
-        /* test hook (builds with -DNR_TEST_HOOKS=ON only):
-         * NRENGINE_TEST_ESC_AT=N presses Esc at frame N, saves the dialog to
-         * quit_dialog.png and then confirms the default answer */
-        {
-            static int esc_at = -2, step;
-            if (esc_at == -2) { const char *e = getenv("NRENGINE_TEST_ESC_AT"); esc_at = e ? atoi(e) : -1; }
-            if (esc_at >= 0 && (int)a.frame == esc_at && step == 0) {
-                SDL_Event k;
-                memset(&k, 0, sizeof(k));
-                k.type = SDL_EVENT_KEY_DOWN; NR_SDL_KEY(k) = SDLK_ESCAPE; NR_SDL_SCAN(k) = SDL_SCANCODE_ESCAPE;
-                SDL_PushEvent(&k);
-                step = 1;
-            } else if (step >= 1 && step < 30 && paused) {
-                if (++step == 10) vb.capture_next = true;
-                if (vb.cap_w > 0) { nr_write_png("quit_dialog.png", vb.cap_px, vb.cap_w, vb.cap_h); vb.cap_w = 0; }
-                if (step == 29) {
-                    SDL_Event k;
-                    memset(&k, 0, sizeof(k));
-                    k.type = SDL_EVENT_KEY_DOWN; NR_SDL_KEY(k) = SDLK_RETURN; NR_SDL_SCAN(k) = SDL_SCANCODE_RETURN;
-                    SDL_PushEvent(&k);
-                }
-            }
-        }
+        test_ui(&vb, win);
 #endif
         while (SDL_PollEvent(&ev)) {
             nr_ui_key uk = UI_KEY_NONE;
+            nr_ui_answer r = UI_ANSWER_NONE;
+            const nr_ui_dialog asked = ui.dialog;
             switch (ev.type) {
-            case SDL_EVENT_QUIT: running = false; break;
+            case SDL_EVENT_QUIT:
+                /* the window was closed: nobody was asked, so the state is kept,
+                 * unless this run has saved one or the game has not run yet */
+                if (st.played && !st.saved && !a.opt.frames) (void)nr_state_save(&a, NR_STATE_AUTO);
+                running = false;
+                break;
             case SDL_EVENT_KEY_DOWN: {
                 SDL_Keycode k = NR_SDL_KEY(ev);
                 if (ev.key.repeat) break;
@@ -589,7 +726,7 @@ int main(int argc, char **argv)
                     uk = map_key(k);
                 } else if (k == SDLK_ESCAPE) {
                     /* pause the simulation and ask */
-                    nr_ui_open_quit(&ui);
+                    nr_ui_open(&ui, UI_DIALOG_QUIT);
                     paused = true;
                     if (audio) { nr_sdl_audio_pause(audio, 1); nr_sdl_audio_clear(audio); }
                 }
@@ -598,23 +735,44 @@ int main(int argc, char **argv)
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 if (paused) uk = map_button(NR_SDL_PAD_BUTTON(ev));
                 break;
+            case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (paused) {
+                    const bool click = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                    int w, h;
+                    SDL_GetWindowSize(win, &w, &h);
+                    if (w > 0 && h > 0 && (!click || ev.button.button == SDL_BUTTON_LEFT))
+                        r = nr_ui_dialog_mouse(&ui, (click ? (float)ev.button.x : (float)ev.motion.x) / (float)w, (click ? (float)ev.button.y : (float)ev.motion.y) / (float)h, click);
+                }
+                break;
             case SDL_EVENT_JOYSTICK_ADDED:
             case SDL_EVENT_JOYSTICK_REMOVED:
                 ports_open(&pt);
                 break;
             default: break;
             }
-            if (paused && uk != UI_KEY_NONE) {
-                nr_ui_quit_result r = nr_ui_quit_key(&ui, uk);
-                if (r == UI_QUIT_YES) running = false;
-                else if (r == UI_QUIT_NO) {
-                    /* resume: restart pacing and audio from now */
-                    paused = false;
-                    pace_origin = SDL_GetPerformanceCounter();
-                    pace_frames = 0;
-                    if (audio) nr_sdl_audio_pause(audio, 0);
-                }
+            if (paused && uk != UI_KEY_NONE) r = nr_ui_dialog_key(&ui, uk);
+            if (r == UI_ANSWER_NONE || !running) continue;
+            if (r == UI_ANSWER_PREV || r == UI_ANSWER_NEXT) { state_step(&st, &ui, r == UI_ANSWER_PREV ? -1 : 1); continue; }
+            if (asked == UI_DIALOG_QUIT && r == UI_ANSWER_YES) {
+                if (st.s) state_ask_save(&st, &a, &ui);
+                else running = false;
+                continue;
             }
+            if (r == UI_ANSWER_DISCARD) { running = false; continue; }
+            if (r == UI_ANSWER_SAVE_CLOSE && state_save(&st, &a, &ui)) { running = false; continue; }
+            if (r == UI_ANSWER_SAVE_STAY) (void)state_save(&st, &a, &ui);
+            if (asked == UI_DIALOG_OPEN && r == UI_ANSWER_YES) {
+                if (nr_state_load(&a, st.order[st.at])) {
+                    nr_app_set_gfx(&a, &a.opt.gfx);
+                    hires_synced = false;      /* the renderer takes the console's picture */
+                } else nr_ui_message(&ui, now + 3000u, "%s", T(S_STATE_NOT_OPENED));
+            }
+            /* the game goes on: pacing and audio start from now */
+            paused = false;
+            pace_origin = SDL_GetPerformanceCounter();
+            pace_frames = 0;
+            if (audio) nr_sdl_audio_pause(audio, 0);
         }
         if (!running) break;
 
@@ -651,6 +809,7 @@ int main(int argc, char **argv)
 
         t_emu = SDL_GetPerformanceCounter();
         nr_app_frame(&a);
+        st.played = true;
         motors(&a, &pt, false);
         t_draw = SDL_GetPerformanceCounter();
         t_emu = t_draw - t_emu;
@@ -791,6 +950,7 @@ int main(int argc, char **argv)
     if (audio) nr_sdl_audio_close(audio);
     if (vb_ok) vb.shutdown(&vb);
     nr_ui_free(&ui);
+    free(st.s);
     if (win) SDL_DestroyWindow(win);
     SDL_Quit();
     nr_app_shutdown(&a);

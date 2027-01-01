@@ -63,7 +63,9 @@ Card Cup) and 8 (`EA`, text 5080, EA Cup). They are cups, not places
 - **Preview**: resource `TkFE` of `CW/FEND/FE.TRK`, the small model that turns
   on the screen of a new track: `1000 + 3 × locale + track`.
 - **Pictures** of the selection screen, also in `FE.TRK`: `Lmdc`
-  `4 × locale` for the locale, `Tmdc` `4 × locale + track + 1` for the track.
+  `4 × locale` for the locale, `Tmdc` `4 × locale + track + 1` for the track,
+  counted in the order of the file: the ids are others
+  ([TEXTURES.md](TEXTURES.md#places-lmdc-and-tmdc)).
 - **Records**: address of the track's six records in RAM
   ([SAVES.md](SAVES.md#track-records)).
 - **Centre line**: points of `TCRV` ([FORMATS.md](FORMATS.md)); the game counts

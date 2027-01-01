@@ -136,6 +136,11 @@ void nr_app_frame(nr_app *a);
  * console RAM, i.e. game data - never distribute it). */
 bool nr_app_save_state(nr_app *a, const char *path);
 bool nr_app_load_state(nr_app *a, const char *path);
+/* The same in memory: get allocates *out with `room` free bytes in front; put
+ * leaves the machine as it was when the data is not a snapshot of this build.
+ * The save states of the player are made of them (app/savestate.h). */
+bool nr_app_state_get(nr_app *a, size_t room, u8 **out, size_t *len);
+bool nr_app_state_put(nr_app *a, const u8 *d, size_t n);
 void nr_app_shutdown(nr_app *a);
 /* from now on knows which track the game loads (a->tracks) */
 void nr_app_watch_tracks(nr_app *a);

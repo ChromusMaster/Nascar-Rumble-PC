@@ -74,3 +74,10 @@ gamedata/
 nrengine.ini
 nrengine.log
 screenshots/
+savestates/
+
+# Translations of the game stay with who made them (docs/LEGAL.md): only the samples are in the repository
+/mods/Language/*
+!/mods/Language/example-pt-BR/
+!/mods/Language/pt-BR/
+/mods/Language/*/files/

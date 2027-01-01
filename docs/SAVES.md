@@ -190,6 +190,31 @@ and the unknown time. Records of tracks stay; cup records are erased first.
 Eleven fixed passwords, compared first, open bonus vehicles without touching
 the rest ([TROPHIES.md](TROPHIES.md#passwords-that-open-vehicles)).
 
+## Save states are something else
+
+The engine can also keep the whole console at one moment
+([CONFIG.md](CONFIG.md#save-states)). Such a file is neither a memory card nor a
+part of one: it is written by the engine (`src/app/savestate.c`), the game knows
+nothing of it, and it holds no card. Opening one leaves the cards in the slots as
+they are; the profile in RAM is the one of the state.
+
+| Offset | Content (little-endian) |
+|---|---|
+| `000`, `004` | `NRSS`, version 1 of this header |
+| `008` | fingerprint of the layout of this build (`psx_state_layout`); another one is not opened |
+| `010` | time of saving, seconds since 1970 |
+| `018`, `01C` | length and CRC32 of the snapshot |
+| `020` | CRC32 of the header, this field counted as 0, and the picture |
+| `024` | bit 0 saved by itself, bit 1 the picture is 16:9 |
+| `028` | SHA-1 of the game's executable, 40 digits |
+| `050`, `070` | version of the engine; translation and mods |
+| `100` | picture, 160×120, 3 bytes a pixel |
+| `E200` | the snapshot, as `--save-state-at` writes it |
+
+Whoever changes the structures a snapshot is made of, or the kernel stubs in the
+console's RAM, in a way their sizes do not show raises `ST_VERSION` in
+`src/psx/psx.c`.
+
 ## Changing a save
 
 The engine's card images (`memcard1.mcd`, 128 KB) are raw cards: the directory

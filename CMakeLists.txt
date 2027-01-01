@@ -194,7 +194,7 @@ set(NR_CORE_SOURCES
   src/psx/gpu.c src/psx/cdrom.c src/psx/spu.c src/psx/mdec.c src/psx/sio.c
   src/psx/hle_bios.c src/psx/overrides.c
   src/formats/ctrl.c src/formats/eares.c src/formats/bs.c src/formats/lsc.c src/formats/swvr.c src/formats/adpcm.c
-  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/platform/vulkan/vk_glsl.c src/native/native.c src/native/pace.c src/native/parts.c src/native/extras.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
+  src/app/app.c src/app/audio_sync.c src/app/audio_out.c src/app/gamestate.c src/app/scene_track.c src/app/scene_geom.c src/app/gamescene.c src/app/scene_light.c src/app/trackmesh.c src/app/savestate.c src/platform/vulkan/vk_glsl.c src/native/native.c src/native/pace.c src/native/parts.c src/native/extras.c src/native/widescreen.c src/native/geometry.c src/native/game_geometry.c src/native/step.c src/native/step_ranges.c
   src/render/rlist.c src/render/gfx.c src/render/scene_settings.c src/render/scenefx.c src/render/tess.c src/render/wear.c src/render/rtgeo.c src/render/scene_files.c src/render/dynres.c src/render/gpulimit.c src/render/gpucaps.c src/render/upscale.c src/render/fsr1.c src/render/cas.c src/render/ffx.c src/render/texrep.c src/render/swr.c src/render/postfx.c src/render/film.c src/render/fxaa.c src/render/gpu_replay.c
   src/disc/discsel.c src/common/thread.c src/mods/mods.c src/mods/assets.c src/mods/models.c
   src/audio/rtscene.c src/audio/spatial.c src/audio/steamaudio.c src/audio/ambience.c
@@ -367,7 +367,8 @@ if(NR_BUILD_SDL)
     endif()
   endif()
   set(NR_INPUT_SOURCES src/input/input.c src/input/hidraw.c)
-  set(NR_FRONTEND_SOURCES src/platform/sdl2/main_sdl.c src/ui/font8x8.c src/ui/canvas.c src/ui/ui.c src/platform/sysinfo.c ${NR_INPUT_SOURCES})
+  set(NR_FRONTEND_SOURCES src/platform/sdl2/main_sdl.c src/ui/font8x8.c src/ui/canvas.c src/ui/ui.c src/platform/sysinfo.c ${NR_INPUT_SOURCES}
+      src/launcher/l10n.c src/launcher/ltext.c src/launcher/lfont.c)   # the dialogs speak the language of the launcher
   # the renderers: a library, compiled once for the engine and for the check of the renderers
   set(NR_VIDEO_SOURCES src/platform/present.c src/platform/gpuload.c src/platform/video.c src/platform/sdl2/vb_software.c src/platform/sdl2/vb_opengl.c)
   if(NR_VULKAN_INCLUDE)
@@ -544,6 +545,13 @@ if(NR_BUILD_TESTS)
   add_executable(nr_regressions tests/test_regressions.c)
   target_link_libraries(nr_regressions nrcore)
   add_test(NAME regressions COMMAND nr_regressions)
+  # save states and the dialogs that ask about them
+  add_executable(nr_savestate_tests tests/test_savestate.c src/ui/ui.c src/ui/canvas.c src/ui/font8x8.c src/launcher/l10n.c src/launcher/ltext.c src/launcher/lfont.c)
+  target_link_libraries(nr_savestate_tests nrcore)
+  if(NOT WIN32)
+    target_link_libraries(nr_savestate_tests ${CMAKE_DL_LIBS})
+  endif()
+  add_test(NAME savestate COMMAND nr_savestate_tests)
   add_executable(nr_config_security tests/test_config_security.c)
   target_link_libraries(nr_config_security nrcore)
   add_test(NAME config_security COMMAND nr_config_security)

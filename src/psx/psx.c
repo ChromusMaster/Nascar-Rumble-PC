@@ -213,7 +213,23 @@ void psx_run_frame(psx *p)
 /* ------------------------------------------------------------ snapshots */
 
 #define ST_MAGIC 0x5453524Eu   /* "NRST" */
+/* To be raised when a snapshot of the version before would be read wrongly
+ * although the sizes and places below are the same: a field with another
+ * meaning, or other kernel stubs in the console's RAM (hle_bios.c). */
 #define ST_VERSION 1u
+
+u32 psx_state_layout(void)
+{
+#define AT(f) (u32)offsetof(psx, f), (u32)sizeof(((psx *)0)->f)
+    const u32 v[] = {
+        ST_VERSION, (u32)sizeof(psx), AT(cpu), AT(gte), AT(scratch), AT(i_stat), AT(mem_ctrl), AT(dma), AT(timers), AT(gpu), AT(cd), AT(spu),
+        AT(mdec), AT(sio), AT(cycles), AT(ev_time), AT(ev_due), AT(halt_reason), AT(host), AT(ovr_resume), AT(instr_count), AT(stall), AT(oc_count),
+        (u32)offsetof(psx_gpu, disp_mode), (u32)offsetof(psx_cdrom, data), (u32)offsetof(psx_cdrom, data_len), (u32)offsetof(psx_spu, v),
+        (u32)sizeof(psx_spu_voice), (u32)offsetof(psx_mdec, state), (u32)offsetof(psx_sio, step)
+    };
+#undef AT
+    return nr_crc32(0, v, sizeof(v));
+}
 
 typedef struct { u8 *p; size_t n, cap; bool ok; } wbuf;
 
@@ -251,6 +267,18 @@ bool psx_state_save(const psx *p, u8 **out, size_t *len)
     wput(&b, p->spu.ram, PSX_SPU_RAM_SIZE);
     wput(&b, ext, ext_n);
     wput(&b, hle, hle_n);
+    if (b.ok) {
+        /* the cards stay those of whoever loads it: neither their contents nor
+         * the names of the player's folders belong into a snapshot */
+        u8 *copy = (u8 *)malloc(hle_n);
+        if (!copy) b.ok = false;
+        else {
+            memcpy(copy, hle, hle_n);
+            hle_state_scrub(copy);
+            memcpy(b.p + b.n - hle_n, copy, hle_n);
+            free(copy);
+        }
+    }
     wput(&b, p->mdec.in, (size_t)p->mdec.in_len * 2);
     wput(&b, p->mdec.out, (size_t)p->mdec.out_len * 4);
     if (!b.ok) { free(b.p); return false; }

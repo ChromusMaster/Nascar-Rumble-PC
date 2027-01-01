@@ -1150,7 +1150,7 @@ FMV player (pace by the stream's own frame time, never by the decoding cost).
 
 | Key | Function |
 |---|---|
-| Esc | pauses the game and asks "Do you want to close the Engine?" (Yes/No) |
+| Esc | pauses the game and asks "Do you want to close the Engine?" (Yes/No), then whether to save its state ([CONFIG.md](CONFIG.md#save-states)) |
 | F10 | telemetry: speed, lap and race position of each player, read from the game ([RAM_MAP.md](RAM_MAP.md)) |
 | F11 | toggle full screen |
 | F12 | save a PNG screenshot (in the user data folder) |

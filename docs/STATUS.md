@@ -5,7 +5,7 @@ known differences from the original hardware/game and what is missing.
 **Full compatibility with the original game is not claimed.**
 
 Current version: **0.0.6-alpha** (alpha, in development, branch
-`claude-features-v8`). Versions 0.1.0 to 0.3.2 were internal development builds;
+`claude-features-v9`). Versions 0.1.0 to 0.3.2 were internal development builds;
 the numbering restarted at 0.0.4-alpha01 to make the project's stage clear.
 **0.0.5-alpha** (tag on `main`, 2026-12-31, not released as packages) goes from
 the exact event dispatch and the native race work of 2026-12-21 to every game
@@ -212,6 +212,15 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Determinism | two identical runs produce the same VRAM (automated test) |
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
+
+### Validated on the branch `claude-features-v9` (2027-01-01)
+
+| Item | How it was validated |
+|---|---|
+| Save states | `nr_savestate_tests`: what comes back and what does not (the cards), the order, the automatic one and the one before, damaged files, another build, another disc. In a race with the disc (`nrtests`, part `controls`): 90 fields after opening a state RAM and video memory are, byte for byte, those of the race that went on |
+| Dialogs | every answer by keys and by the mouse, and the layout in 17 languages and five window sizes (`nr_savestate_tests`); the real window program (Direct3D 11, hidden) through six sessions with `NRENGINE_TEST_UI`: save and stay, closing the window with and without a state saved, closing it while the question is open, open, close without saving, back to the game. Not tried: a hand on a real mouse or controller |
+| Textures | each page of `MC1` and the six vehicles compared with the video memory of a race: all texels and all palettes of the track found where [TEXTURES.md](TEXTURES.md) says; names compared with `--dump-assets`. The descriptions are by eye |
+| Texts of another translation in a snapshot | `nr_mod_security`, and menu snapshots: one made with an older version of the translation shows the new texts on the next screens; one made without a translation stays readable, in English, until the game loads its menus again |
 
 ### Validated on the branch `claude-features-v8` (2027-01-01)
 
@@ -747,7 +756,8 @@ exit). None of these was triggered by the game in the tests.
    type, the scripts of the tracks, and every identifier of vehicles, tracks,
    narrator, cups, saves and texts ([VEHICLES.md](VEHICLES.md),
    [TRACKS.md](TRACKS.md), [SPEECH.md](SPEECH.md), [TROPHIES.md](TROPHIES.md),
-   [SAVES.md](SAVES.md), [TEXTS.md](TEXTS.md)). Still open: `TTXA`, `THOR`,
+   [SAVES.md](SAVES.md), [TEXTS.md](TEXTS.md)). On 2027-01-01
+   every texture ([TEXTURES.md](TEXTURES.md)), `TTXA` included. Still open: `THOR`,
    `TIGR`, `TSUN`, the inside of `Cobj` (so the rays of the 3D audio do not
    see scenery objects yet) and of the sound effect banks.
 9. RAM: laps, places, times and prizes of all six racers were found on

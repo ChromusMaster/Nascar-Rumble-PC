@@ -21,7 +21,9 @@ contain no game content; captures of the running game are never committed.
   high level from public documentation). No BIOS is downloaded, requested or
   loaded by any program or script, and `check_package.py` refuses `SCPH*`
   files;
-- saves / memory cards, machine snapshots;
+- saves / memory cards, machine snapshots and the save states of the player
+  (`savestates/`): they hold the game's memory;
+- translations of the game's texts, beyond a sample ([below](#translations-of-the-game));
 - textures, sounds, music or models dumped from the disc (`--dump-assets`) or
   packs made from them: asset packs shared with others must hold only your own
   work; CHD images of the disc are disc images too (`.chd` is in
@@ -59,6 +61,33 @@ timing, or on data the user supplies (mods), in memory only. Tools such as
 `--ram-at`/`--save-state-at` only write files where the user asks, for
 personal use — those files must not be redistributed.
 
+## Translations of the game
+
+Checked on 2027-01-01, when a complete translation into Brazilian Portuguese was
+made for the user. May it be part of the repository? **No.** What was looked at:
+
+| Source | What it says |
+|---|---|
+| [Lei 9.610/98](https://www.planalto.gov.br/ccivil_03/leis/l9610.htm) (Brazil), art. 29, III and IV | adapting a work and translating it into any language need the prior, express permission of the author |
+| the same, art. 5, VIII, g and art. 7, XI | a translation is a derived work; it is protected itself, which takes nothing from the rights in the original |
+| the same, art. 8, VI | names and titles by themselves are not protected |
+| the same, arts. 46 to 48 | the exceptions (quotations, small excerpts, parody, private use of them) do not cover publishing a whole translation |
+| [Lei 9.609/98](https://www.planalto.gov.br/ccivil_03/leis/l9609.htm), arts. 2 and 6 | a program is protected like a literary work; none of the exceptions is a translation for others |
+| [Berne Convention, art. 8](https://www.law.cornell.edu/treaties/berne/8.html) | the exclusive right to translate and to allow translations is the author's |
+| [17 U.S.C. §§ 101, 106(2)](https://www.copyright.gov/title17/92chap1.html) (United States, where the game and this repository's host are) | a translation is a derivative work, and making them is reserved to the owner; fair use (§ 107) is decided case by case and is nothing to build a repository on |
+
+A translation of everything follows the original sentence by sentence, its help
+texts and hints included, and its `[exe]` part must quote the original messages
+to find them. Without the permission of the owners of the game it cannot be
+published, free of charge or not. Its pictures (loading screens, hints,
+headings) would in addition be altered copies of the game's own.
+
+So the repository holds the **tool** (the format of `mods/Language`, `nrtool
+export-text`) and a **sample** of eight isolated labels such as "1 Jogador", and
+nothing more; `scripts/check_package.py` refuses a `text.txt` with more than 20
+entries and `.gitignore` leaves other languages out. Whoever makes a translation
+makes it from their own disc and keeps it to themselves.
+
 ## Identification data included
 
 To recognise the right image and protect the native routines, the code holds
@@ -78,7 +107,7 @@ only **non-expressive metadata**:
 The documents add identifiers: numbers, addresses, names of vehicles, tracks,
 files and streams, sizes, and what each thing does, in our own words
 ([VEHICLES.md](VEHICLES.md), [TRACKS.md](TRACKS.md), [SPEECH.md](SPEECH.md),
-[TROPHIES.md](TROPHIES.md), [SAVES.md](SAVES.md), [TEXTS.md](TEXTS.md)). They
+[TROPHIES.md](TROPHIES.md), [SAVES.md](SAVES.md), [TEXTS.md](TEXTS.md), [TEXTURES.md](TEXTURES.md)). They
 never quote the game's texts, passwords or spoken lines, and give no pictures,
 sounds or code.
 

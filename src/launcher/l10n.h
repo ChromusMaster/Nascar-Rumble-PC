@@ -1,4 +1,4 @@
-/* Launcher interface languages. Only the launcher's own texts change; the
+/* Languages of the launcher and of the engine's dialogs. Only our own texts change; the
  * game's texts come from mods/Language (see docs/MODS.md).
  *
  * Every string has an English (United States) original. Regional variants
@@ -88,6 +88,9 @@ enum {
     S_C_AUD_INTERP, S_H_PLAYER, S_C_PLAYER, S_C_DEVICE, S_C_PORT2, S_C_STICK_DPAD, S_H_DEFAULTS, S_C_NATIVE, S_C_GPU_TIMING,
     S_C_OVERCLOCK, S_C_THREADS, S_C_LOG_LEVEL, S_C_VERIFY, S_C_PHYS_STEP, S_H_OPEN_USER, S_C_MODS, S_H_QUIT, S_H_BTN_UP,
     S_H_BTN_CANCEL,
+    /* the dialogs of the engine's window (src/ui) */
+    S_QUIT_ASK, S_STATE_SAVE_ASK, S_STATE_SAVE_CLOSE, S_STATE_SAVE_STAY, S_STATE_DISCARD, S_STATE_BACK, S_STATE_OPEN_ASK, S_STATE_SLOT,
+    S_STATE_AUTO, S_STATE_EMPTY, S_STATE_SAVED, S_STATE_FAILED, S_STATE_NOT_OPENED, S_STATE_NOTE,
     S_COUNT
 };
 

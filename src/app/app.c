@@ -1124,21 +1124,32 @@ void nr_app_shutdown(nr_app *a)
 
 /* ------------------------------------------------------------ snapshots */
 
-bool nr_app_save_state(nr_app *a, const char *path)
+bool nr_app_state_get(nr_app *a, size_t room, u8 **out, size_t *len)
 {
-    u8 *blob, *file;
+    u8 *blob, *all, *file;
     size_t n;
-    bool ok;
     if (!psx_state_save(a->p, &blob, &n)) return false;
-    file = (u8 *)malloc(n + 16);
-    if (!file) { free(blob); NR_ERR("app", "cannot save the snapshot: out of memory"); return false; }
+    all = (u8 *)malloc(room + 16 + n);
+    if (!all) { free(blob); return false; }
+    file = all + room;
     /* 16-byte header, little-endian: frame number, pad state, track file */
     nr_wr32(file, (u32)a->frame); nr_wr32(file + 4, (u32)(a->frame >> 32));
     nr_wr32(file + 8, ((u32)a->pad_pressed[1] << 16) | a->pad_pressed[0]); nr_wr32(file + 12, (u32)(nr_trackfiles_seen(a->tracks) + 1));   /* the track loaded, + 1 */
     memcpy(file + 16, blob, n);
     free(blob);
+    *out = all;
+    *len = room + 16 + n;
+    return true;
+}
+
+bool nr_app_save_state(nr_app *a, const char *path)
+{
+    u8 *file;
+    size_t n;
+    bool ok;
+    if (!nr_app_state_get(a, 0, &file, &n)) { NR_ERR("app", "cannot save the snapshot: out of memory"); return false; }
     /* atomic: a full disk or an error never leaves a truncated snapshot */
-    ok = nr_write_file_atomic(path, file, n + 16);
+    ok = nr_write_file_atomic(path, file, n);
     free(file);
     if (!ok) NR_ERR("app", "cannot write the snapshot %s", path);
     return ok;
@@ -1146,19 +1157,23 @@ bool nr_app_save_state(nr_app *a, const char *path)
 
 bool nr_app_load_state(nr_app *a, const char *path)
 {
-    u8 *d;
+    u8 *d = NULL;
     long n = nr_read_file_limited(path, &d, 256u * 1024u * 1024u);
+    bool ok = n >= 16 && nr_app_state_put(a, d, (size_t)n);
+    free(d);
+    if (ok) NR_INFO("app", "snapshot loaded: %s (frame %llu)", path, (unsigned long long)a->frame);
+    return ok;
+}
+
+bool nr_app_state_put(nr_app *a, const u8 *d, size_t n)
+{
     u64 frame;
     u32 pads;
-    bool ok;
-    if (n < 16) { free(d); return false; }
+    if (n < 16 || !psx_state_load(a->p, d + 16, n - 16)) return false;
     frame = nr_rd32(d) | ((u64)nr_rd32(d + 4) << 32);
     pads = nr_rd32(d + 8);
     a->track_hint = (int)nr_rd32(d + 12);
     nr_trackfiles_set(a->tracks, a->track_hint - 1);
-    ok = psx_state_load(a->p, d + 16, (size_t)n - 16);
-    free(d);
-    if (!ok) return false;
     a->frame = frame;
     a->pad_pressed[0] = (u16)pads;
     a->pad_pressed[1] = (u16)(pads >> 16);
@@ -1175,6 +1190,5 @@ bool nr_app_load_state(nr_app *a, const char *path)
     nr_pace_state_loaded();
     if (a->mods) nr_mods_state_loaded(a->mods, a->p);
     if (a->report.exe_sha1_match) nr_extras_state_loaded(a->p);
-    NR_INFO("app", "snapshot loaded: %s (frame %llu)", path, (unsigned long long)a->frame);
     return true;
 }

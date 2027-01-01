@@ -36,6 +36,9 @@ PROJECT_IMAGES = {
     "tests/data/chd_synth.chd": "9cef2e3342c70b23a332eec1e533ab1aa0fa8776370ab00a209359c8b2615311",
 }
 MAX_TEXT = 512 * 1024
+# a translation of the game's texts needs the permission of who owns them
+# (docs/LEGAL.md, "Translations of the game"): only samples of a few lines
+MAX_TRANSLATED = 20
 
 
 def is_text(data):
@@ -70,6 +73,11 @@ def check(name, data, problems):
         problems.append(f"{name}: ISO9660 image")
     if data[:12] == bytes([0] + [0xFF] * 10 + [0]):
         problems.append(f"{name}: raw CD sector")
+    if "/language/" in "/" + low and base == "text.txt" and is_text(data):
+        lines = [s.strip() for s in data.decode("utf-8").splitlines()]
+        n = sum(1 for s in lines if "=" in s and (s[0].isdigit() or s[0] == '"'))
+        if n > MAX_TRANSLATED:
+            problems.append(f"{name}: translation of the game's texts ({n} entries; a sample has at most {MAX_TRANSLATED})")
     if not is_text(data) and base not in ALLOWED_BINARY:
         problems.append(f"{name}: binary file ({len(data)} bytes)")
     elif len(data) > MAX_TEXT:

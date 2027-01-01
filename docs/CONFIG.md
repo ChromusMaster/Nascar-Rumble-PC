@@ -25,14 +25,43 @@ instead. While the game runs there are no settings menus; the only keys are:
 
 | Key | Action |
 |---|---|
-| **Esc** | pauses the game and shows *"Do you want to close the Engine?"*. **Yes** (selected by default, marked with an arrow) closes the engine; **No** resumes. Arrow keys / D-pad choose, Enter / ✕ confirm, Esc again = No |
+| **Esc** | pauses the game and shows *"Do you want to close the Engine?"*. **No** resumes; **Yes** (selected by default, marked with an arrow) asks whether to save the state of the game: save and close, save and keep playing, close without saving, back to the game ([below](#save-states)). Arrow keys / D-pad choose, Enter / ✕ confirm, Esc again = back to the game; the mouse works too |
 | **F11** | toggle full screen |
 | **F12** | PNG screenshot (in `screenshots/` in the data folder, `screenshot_NNN.png`; an existing file is never replaced) |
+
+### Save states
+
+A save state keeps the whole console at one moment, like the save states of an
+emulator: the next start goes on at the same place of the same race.
+
+- **Saving.** Esc, then Yes, then *Save state and close* or *Save state and keep
+  playing*. Left and right choose one of eight slots; the dialog shows the picture
+  and the date of what is in it.
+- **Closing the window** (the X, Alt+F4) saves the state by itself, when none was
+  saved since the program started. *Close without saving* saves none. The automatic
+  state before the last one is kept too.
+- **Opening.** When there is a state, the engine asks at the start whether to open
+  the last one; left and right go to the others. With *No* the game starts as always
+  and every state stays.
+
+The files are in `savestates/` of the data folder (`SLUS-01068_1.nrs` to `_8.nrs`,
+`_auto.nrs`, `_auto_before.nrs`), 3.8 MB each; delete them there. They hold the
+game's memory: never share them.
+
+**A save state does not replace the memory card.** It holds no card: what the game
+wrote to the card stays there, whatever state is opened, and only the game's own
+save survives a new version of the engine that keeps its states in another way
+(such states are not offered any more, and the log says so). Two things to know: a
+state brings back the profile the game had in memory at that moment, so saving
+inside the game afterwards writes that older profile to the card; and a state
+belongs to the disc, and best to the translation and mods, it was made with: opened
+with another translation, its menus keep their old language until the game loads
+them again.
 
 The launcher language (English US by default; English UK/Canada, Portuguese
 Brazil/Portugal, Spanish Spain/Mexico/Latin America/Argentina/US, Chinese
 Simplified China/Singapore, Chinese Traditional Taiwan/Hong Kong/Macau,
-Japanese, Korean) changes only the launcher's own texts. The game's texts
+Japanese, Korean) changes the launcher's own texts and the dialogs of the engine's window. The game's texts
 change only through a translation in `mods/Language` ([MODS.md](MODS.md)).
 Chinese, Japanese and Korean need a system font with those characters
 (Windows has them; on Linux install `fonts-noto-cjk`).

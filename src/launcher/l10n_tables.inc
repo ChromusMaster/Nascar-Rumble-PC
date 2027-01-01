@@ -3,6 +3,20 @@
 
 /* ===================================================================== pt-BR */
 static const char *const k_pt_BR[S_COUNT] = {
+    [S_QUIT_ASK] = "Deseja fechar a Engine?",
+    [S_STATE_SAVE_ASK] = "Salvar o estado do jogo antes de fechar?",
+    [S_STATE_SAVE_CLOSE] = "Salvar estado e fechar",
+    [S_STATE_SAVE_STAY] = "Salvar estado e continuar jogando",
+    [S_STATE_DISCARD] = "Fechar sem salvar",
+    [S_STATE_BACK] = "Voltar ao jogo",
+    [S_STATE_OPEN_ASK] = "Abrir o último estado salvo?",
+    [S_STATE_SLOT] = "Espaço %d",
+    [S_STATE_AUTO] = "Automático",
+    [S_STATE_EMPTY] = "vazio",
+    [S_STATE_SAVED] = "Estado salvo",
+    [S_STATE_FAILED] = "Não foi possível salvar o estado (veja nrengine.log)",
+    [S_STATE_NOT_OPENED] = "Não foi possível abrir o estado: o jogo começa do início",
+    [S_STATE_NOTE] = "O estado salvo não substitui o cartão de memória.",
     [S_TAB_SCENE] = "Cena",
     [S_SC_PRESET] = "Nível de qualidade",
     [S_SC_CUSTOM] = "Personalizado",
@@ -394,6 +408,15 @@ static const char *const k_pt_BR[S_COUNT] = {
 
 /* ===================================================================== pt-PT */
 static const char *const k_pt_PT[S_COUNT] = {
+    [S_QUIT_ASK] = "Deseja fechar o Engine?",
+    [S_STATE_SAVE_ASK] = "Guardar o estado do jogo antes de fechar?",
+    [S_STATE_SAVE_CLOSE] = "Guardar estado e fechar",
+    [S_STATE_SAVE_STAY] = "Guardar estado e continuar a jogar",
+    [S_STATE_DISCARD] = "Fechar sem guardar",
+    [S_STATE_OPEN_ASK] = "Abrir o último estado guardado?",
+    [S_STATE_SAVED] = "Estado guardado",
+    [S_STATE_FAILED] = "Não foi possível guardar o estado (ver nrengine.log)",
+    [S_STATE_NOTE] = "O estado guardado não substitui o cartão de memória.",
     [S_PHYS_STEP] = "Passo da física", [S_PHYS_ORIGINAL] = "Original (variável)", [S_PHYS_30] = "Fixo 30 Hz", [S_PHYS_60] = "Fixo 60 Hz",
     [S_H_PHYS_STEP] = "Dá a cada fotograma do jogo o mesmo passo de tempo, para que a condução e as colisões não mudem quando a taxa de fotogramas desce. Automático: 30 Hz, ou 60 Hz no modo 60 fps. Original: comportamento da consola.",
     [S_WINDOW_TITLE] = "NR Engine - Lançador",
@@ -451,6 +474,20 @@ static const char *const k_pt_PT[S_COUNT] = {
 
 /* ===================================================================== es-ES */
 static const char *const k_es_ES[S_COUNT] = {
+    [S_QUIT_ASK] = "¿Quieres cerrar el motor?",
+    [S_STATE_SAVE_ASK] = "¿Guardar el estado del juego antes de cerrar?",
+    [S_STATE_SAVE_CLOSE] = "Guardar estado y cerrar",
+    [S_STATE_SAVE_STAY] = "Guardar estado y seguir jugando",
+    [S_STATE_DISCARD] = "Cerrar sin guardar",
+    [S_STATE_BACK] = "Volver al juego",
+    [S_STATE_OPEN_ASK] = "¿Abrir el último estado guardado?",
+    [S_STATE_SLOT] = "Ranura %d",
+    [S_STATE_AUTO] = "Automático",
+    [S_STATE_EMPTY] = "vacía",
+    [S_STATE_SAVED] = "Estado guardado",
+    [S_STATE_FAILED] = "No se pudo guardar el estado (consulta nrengine.log)",
+    [S_STATE_NOT_OPENED] = "No se pudo abrir el estado: el juego empieza desde el principio",
+    [S_STATE_NOTE] = "El estado guardado no sustituye a la tarjeta de memoria.",
     [S_PHYS_STEP] = "Paso de la física", [S_PHYS_ORIGINAL] = "Original (variable)", [S_PHYS_30] = "Fijo 30 Hz", [S_PHYS_60] = "Fijo 60 Hz",
     [S_H_PHYS_STEP] = "Da a cada fotograma del juego el mismo paso de tiempo, para que el manejo y las colisiones no cambien cuando bajan los fotogramas. Automático: 30 Hz, o 60 Hz en el modo 60 fps. Original: comportamiento de la consola.",
     [S_WINDOW_TITLE] = "NR Engine - Lanzador",
@@ -569,6 +606,8 @@ static const char *const k_es_419[S_COUNT] = {
 
 /* ===================================================================== es-AR (voseo) */
 static const char *const k_es_AR[S_COUNT] = {
+    [S_QUIT_ASK] = "¿Querés cerrar el motor?",
+    [S_STATE_FAILED] = "No se pudo guardar el estado (fijate en nrengine.log)",
     [S_STATUS_NODISC] = "No se encontró ninguna imagen. Poné tu copia de NASCAR Rumble (EE. UU.) en la carpeta gamedata o usá Examinar.",
     [S_PRESS_KEY] = "Presioná una tecla para %s (Esc cancela, Retroceso borra)",
     [S_PRESS_BUTTON] = "Presioná un botón del control para %s (Esc cancela, Retroceso borra)",
@@ -588,6 +627,20 @@ static const char *const k_es_US[S_COUNT] = {
 
 /* ===================================================================== zh-Hans */
 static const char *const k_zh_Hans[S_COUNT] = {
+    [S_QUIT_ASK] = "要关闭引擎吗？",
+    [S_STATE_SAVE_ASK] = "关闭前保存游戏状态吗？",
+    [S_STATE_SAVE_CLOSE] = "保存状态并关闭",
+    [S_STATE_SAVE_STAY] = "保存状态并继续游戏",
+    [S_STATE_DISCARD] = "不保存直接关闭",
+    [S_STATE_BACK] = "返回游戏",
+    [S_STATE_OPEN_ASK] = "要打开上次的即时存档吗？",
+    [S_STATE_SLOT] = "栏位 %d",
+    [S_STATE_AUTO] = "自动",
+    [S_STATE_EMPTY] = "空",
+    [S_STATE_SAVED] = "状态已保存",
+    [S_STATE_FAILED] = "无法保存状态（请查看 nrengine.log）",
+    [S_STATE_NOT_OPENED] = "无法打开状态：游戏将从头开始",
+    [S_STATE_NOTE] = "即时存档不能代替记忆卡。",
     [S_PHYS_STEP] = "物理步长", [S_PHYS_ORIGINAL] = "原始（可变）", [S_PHYS_30] = "固定 30 Hz", [S_PHYS_60] = "固定 60 Hz",
     [S_H_PHYS_STEP] = "让每个游戏帧使用相同的时间步长，帧率下降时操控和碰撞不再变化。自动：30 Hz，在 60 fps 模式下为 60 Hz。原始：主机的行为。",
     [S_WINDOW_TITLE] = "NR Engine 启动器",
@@ -689,6 +742,20 @@ static const char *const k_zh_SG[S_COUNT] = {
 
 /* ===================================================================== zh-Hant (Taiwan) */
 static const char *const k_zh_Hant[S_COUNT] = {
+    [S_QUIT_ASK] = "要關閉引擎嗎？",
+    [S_STATE_SAVE_ASK] = "關閉前儲存遊戲狀態嗎？",
+    [S_STATE_SAVE_CLOSE] = "儲存狀態並關閉",
+    [S_STATE_SAVE_STAY] = "儲存狀態並繼續遊戲",
+    [S_STATE_DISCARD] = "不儲存直接關閉",
+    [S_STATE_BACK] = "返回遊戲",
+    [S_STATE_OPEN_ASK] = "要開啟上次的即時存檔嗎？",
+    [S_STATE_SLOT] = "欄位 %d",
+    [S_STATE_AUTO] = "自動",
+    [S_STATE_EMPTY] = "空",
+    [S_STATE_SAVED] = "狀態已儲存",
+    [S_STATE_FAILED] = "無法儲存狀態（請查看 nrengine.log）",
+    [S_STATE_NOT_OPENED] = "無法開啟狀態：遊戲將從頭開始",
+    [S_STATE_NOTE] = "即時存檔不能取代記憶卡。",
     [S_PHYS_STEP] = "物理步長", [S_PHYS_ORIGINAL] = "原始（可變）", [S_PHYS_30] = "固定 30 Hz", [S_PHYS_60] = "固定 60 Hz",
     [S_H_PHYS_STEP] = "讓每個遊戲畫格使用相同的時間步長，畫格率下降時操控與碰撞不再改變。自動：30 Hz，在 60 fps 模式下為 60 Hz。原始：主機的行為。",
     [S_WINDOW_TITLE] = "NR Engine 啟動器",
@@ -798,6 +865,20 @@ static const char *const k_zh_HK[S_COUNT] = {
 
 /* ===================================================================== ja */
 static const char *const k_ja[S_COUNT] = {
+    [S_QUIT_ASK] = "エンジンを終了しますか？",
+    [S_STATE_SAVE_ASK] = "終了する前にゲームの状態を保存しますか？",
+    [S_STATE_SAVE_CLOSE] = "ステートを保存して終了",
+    [S_STATE_SAVE_STAY] = "ステートを保存して続ける",
+    [S_STATE_DISCARD] = "保存せずに終了",
+    [S_STATE_BACK] = "ゲームに戻る",
+    [S_STATE_OPEN_ASK] = "前回のステートセーブを開きますか？",
+    [S_STATE_SLOT] = "スロット %d",
+    [S_STATE_AUTO] = "自動",
+    [S_STATE_EMPTY] = "空き",
+    [S_STATE_SAVED] = "ステートを保存しました",
+    [S_STATE_FAILED] = "ステートを保存できませんでした（nrengine.log を参照）",
+    [S_STATE_NOT_OPENED] = "ステートを開けませんでした。ゲームを最初から始めます",
+    [S_STATE_NOTE] = "ステートセーブはメモリーカードの代わりにはなりません。",
     [S_PHYS_STEP] = "物理ステップ", [S_PHYS_ORIGINAL] = "オリジナル（可変）", [S_PHYS_30] = "固定 30 Hz", [S_PHYS_60] = "固定 60 Hz",
     [S_H_PHYS_STEP] = "すべてのゲームフレームに同じ時間ステップを与え、フレームレートが下がっても操作感と当たり判定が変わらないようにします。自動：30 Hz（60 fps モードでは 60 Hz）。オリジナル：実機どおりの動作。",
     [S_WINDOW_TITLE] = "NR Engine ランチャー",
@@ -891,6 +972,20 @@ static const char *const k_ja[S_COUNT] = {
 
 /* ===================================================================== ko */
 static const char *const k_ko[S_COUNT] = {
+    [S_QUIT_ASK] = "엔진을 종료할까요?",
+    [S_STATE_SAVE_ASK] = "종료하기 전에 게임 상태를 저장할까요?",
+    [S_STATE_SAVE_CLOSE] = "상태를 저장하고 종료",
+    [S_STATE_SAVE_STAY] = "상태를 저장하고 계속하기",
+    [S_STATE_DISCARD] = "저장하지 않고 종료",
+    [S_STATE_BACK] = "게임으로 돌아가기",
+    [S_STATE_OPEN_ASK] = "마지막 상태 저장을 열까요?",
+    [S_STATE_SLOT] = "슬롯 %d",
+    [S_STATE_AUTO] = "자동",
+    [S_STATE_EMPTY] = "비어 있음",
+    [S_STATE_SAVED] = "상태를 저장했습니다",
+    [S_STATE_FAILED] = "상태를 저장할 수 없습니다 (nrengine.log 참조)",
+    [S_STATE_NOT_OPENED] = "상태를 열 수 없습니다. 게임을 처음부터 시작합니다",
+    [S_STATE_NOTE] = "상태 저장은 메모리 카드를 대신하지 않습니다.",
     [S_PHYS_STEP] = "물리 스텝", [S_PHYS_ORIGINAL] = "원본(가변)", [S_PHYS_30] = "고정 30 Hz", [S_PHYS_60] = "고정 60 Hz",
     [S_H_PHYS_STEP] = "모든 게임 프레임에 같은 시간 스텝을 주어 프레임 속도가 떨어져도 조작감과 충돌이 바뀌지 않게 합니다. 자동: 30 Hz, 60 fps 모드에서는 60 Hz. 원본: 콘솔과 같은 동작.",
     [S_WINDOW_TITLE] = "NR Engine 런처",

@@ -428,6 +428,11 @@ bool psx_state_load(psx *p, const u8 *in, size_t len);
 void spu_state_ext(psx *p, void **ptr, size_t *size);
 void hle_state_blob(psx *p, void **ptr, size_t *size);
 void hle_restore_host_fields(psx *p, const void *old_blob);
+/* takes the memory cards and the names of their files out of a copy of the block */
+void hle_state_scrub(void *blob);
+/* Fingerprint of everything a snapshot is made of in this build. A snapshot
+ * of a build with another one cannot be loaded. */
+u32 psx_state_layout(void);
 /* snapshot checks: every index/count in the blob is within its array */
 bool spu_state_ext_valid(const void *blob);
 bool hle_state_blob_valid(const void *blob);

@@ -100,10 +100,10 @@ Resource types, by what the loader (`80024710`) does with them (survey of
 | `TxtR` | menu texts by number ([TEXTS.md](TEXTS.md)) | [V] |
 | `TkFE` | small model of a track for the menus | [E] |
 | `McIc` | icon of the save ([SAVES.md](SAVES.md)) | [E] |
-| `Cfnt` | font | [E] |
-| `Bmdc`, `Gmdc` | backgrounds and pieces of the menus | [E] |
+| `Cfnt` | font ([TEXTURES.md](TEXTURES.md#fonts-cfnt)) | [E] |
+| `Bmdc`, `Gmdc` | backgrounds and pieces of the menus ([TEXTURES.md](TEXTURES.md#menus-e)) | [E] |
 | `Lmdc`, `Tmdc` | pictures of locales and tracks for the menus ([TRACKS.md](TRACKS.md)) | [E] |
-| `Crle` | the strip of vehicle pictures of the menus | [E] |
+| `Crle` | side views of the vehicles, and the controllers, for the menus ([TEXTURES.md](TEXTURES.md#side-views-crle)) | [E] |
 | `Cshd`, `Cvkh`, `Cvkb` | sound effects: definitions, header and samples of the bank | [E] |
 | `Csfx` | visual effects of the race | [H] |
 | `Cdcs` | on ten tracks; the loader throws it away | [E] |
@@ -121,15 +121,18 @@ reversed FourCC, `u32` total size (header included), data.
 
 | Sub-chunk | Contents |
 |---|---|
-| `tReg` | regions, 12 bytes each: `u8 x0, y0, x1, y1` (inclusive, in the 256×256 page), then four `u16`: the palette of the region for each of the four levels |
+| `tReg` | regions, 12 bytes each: `u8 v0, u0, v1, u1` (row first, inclusive, in the 256×256 page), then four `u16`: the palette of the region for each of the four levels. A 256-colour page has one palette for all its regions |
 | `PIX4` / `PDAT` | texel indices of a level: 4-bit (two per byte, low nibble first) or 8-bit |
 | `CLUT` | palettes of that level: 16 (4-bit) or 256 (8-bit) 15-bit colours each (`bit15` = STP, colour `0000h` transparent) |
 
 `PIX4`/`PDAT` and `CLUT` come in four pairs: 256×256, 128×128, 64×64 and
 32×32. Level 0 was decoded region by region with the right colours on every
 page of `GLBLDATA.PSX` (171 car paint jobs) and of the tracks (`nrtool cpag`
-writes them as PNG). The smaller levels have the sizes above, but their
-region layout is not confirmed **[H]**. `PDAT` (8-bit) appears in the track
+writes them as PNG). Until 2027-01-01 this table had the corners the wrong way
+round, column first, and so had the engine's decoder: regions off the diagonal
+came out with the palette of another one. Every texture of the game is listed in
+[TEXTURES.md](TEXTURES.md). The smaller levels have the sizes above, but their
+region layout is the same, divided by 2, 4 and 8 **[E]**. `PDAT` (8-bit) appears in the track
 files (e.g. 2 of the 13 pages of `JT3.TRK`); an 8-bit page may keep its
 smallest level in 4-bit (`PIX4` of 32×32 after the `PDAT` levels): level 0
 is the 256×256 one (page 10 of `GR1.TRK` failed to decode before
@@ -165,8 +168,8 @@ exactly, integer for integer; the decoded vertices projected with the
 camera of `docs/RAM_MAP.md` land on the road edges, rails and rock faces of
 the screenshot; every face of the 21 race tracks indexes its own vertices
 (`nrtool ctrk-obj` exports a track as OBJ: GR1 has 118 stretches, 17,228
-vertices, 27,784 triangles). Not decoded yet: `TTXA` (316 bytes in
-`GR1.TRK`; probably animated texture regions **[H]**), `THOR` (horizon),
+vertices, 27,784 triangles). `TTXA` lists the textures that flow (water;
+[TEXTURES.md](TEXTURES.md#moving-textures-e)). Not decoded yet: `THOR` (horizon),
 `TIGR`, `TSUN` (sun direction), the scenery objects (`Cobj`).
 
 #### `TTEX` — texture regions of the mesh **[V]**

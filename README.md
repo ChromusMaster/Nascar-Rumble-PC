@@ -341,6 +341,7 @@ problem.
   4) [docs/TROPHIES.md](docs/TROPHIES.md) (cups, trophies, what opens what)
   5) [docs/SAVES.md](docs/SAVES.md) (memory card and password)
   6) [docs/TEXTS.md](docs/TEXTS.md) (texts and screens)
+  7) [docs/TEXTURES.md](docs/TEXTURES.md) (every texture: page, region, place in video memory, what it shows)
 - [docs/RAM_MAP.md](docs/RAM_MAP.md) — the game's data in RAM used for telemetry, tests and cheats
 - [docs/CODE.md](docs/CODE.md) — reference of public functions and types
 - [docs/STATUS.md](docs/STATUS.md) — what is implemented and validated, differences, pending work

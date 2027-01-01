@@ -45,13 +45,15 @@ bool nr_cpag_decode(const u8 *res, u32 len, nr_image *img, int *regions, int *pa
     img->w = img->h = 256;
     img->rgba = (u32 *)calloc(256 * 256, sizeof(u32));
     if (!img->rgba) return false;
-    /* each region: x0, y0, x1, y1 (inclusive) and the palette of each level */
+    /* each region: y0, x0, y1, x1 (inclusive, row first: the game's routine at
+     * 80066C4C compares them so) and the palette of each level; a page of 256
+     * colours has one palette for all of them */
     for (r = 0; r < nreg / 12; r++) {
         const u8 *e = reg + r * 12;
-        u32 pal = nr_rd16(e + 4), x, y;
+        u32 pal = p8 ? 0 : nr_rd16(e + 4), x, y;
         if (pal >= nclut / (colors * 2) || e[2] < e[0] || e[3] < e[1]) continue;
-        for (y = e[1]; y <= e[3]; y++)
-            for (x = e[0]; x <= e[2]; x++) {
+        for (y = e[0]; y <= e[2]; y++)
+            for (x = e[1]; x <= e[3]; x++) {
                 u32 idx = p8 ? pix[y * 256 + x] : (u32)((x & 1) ? pix[(y * 256 + x) >> 1] >> 4 : pix[(y * 256 + x) >> 1] & 15);
                 u32 c = nr_rd16(clut + (pal * colors + idx) * 2);
                 u32 R = (c & 31) << 3, G = ((c >> 5) & 31) << 3, B = ((c >> 10) & 31) << 3;

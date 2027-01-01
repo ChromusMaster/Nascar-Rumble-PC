@@ -3,9 +3,17 @@
 #include "test_play.h"
 #include "../src/common/common.h"
 #include "../src/common/paths.h"
+#include "../src/app/savestate.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define rm_dir _rmdir
+#else
+#include <unistd.h>
+#define rm_dir rmdir
+#endif
 
 #define TRACK_RECORDS 0x800B7198u                            /* 7 locales x 3 tracks x 6 records of 16 bytes */
 #define CUP_RECORDS   0x800B7998u                            /* 8 cups x 3 classes x 4 records of 28 bytes */
@@ -634,6 +642,23 @@ u32 test_play_controls(void)
     play_drive(&a, 330);                                                         /* the others are near */
     CHECK(nr_app_save_state(&a, k_start));
     play_drive(&a, 170);
+    {   /* a save state of the player, in the middle of a race: opened again it
+         * goes on exactly as the race did */
+        u32 on, again;
+        nr_state_folder("nrtest_states");
+        CHECK(nr_state_save(&a, 1));
+        play_run(&a, 90);
+        on = nr_crc32(nr_crc32(0, a.p->ram, PSX_RAM_SIZE), a.p->gpu.vram, PSX_VRAM_W * PSX_VRAM_H * 2);
+        play_run(&a, 35);
+        CHECK(nr_state_load(&a, 1));
+        play_run(&a, 90);
+        again = nr_crc32(nr_crc32(0, a.p->ram, PSX_RAM_SIZE), a.p->gpu.vram, PSX_VRAM_W * PSX_VRAM_H * 2);
+        CHECK_EQ(on, again);
+        CHECK(nr_state_load(&a, 1));
+        nr_remove("nrtest_states/SLUS-01068_1.nrs");
+        (void)rm_dir("nrtest_states");
+        nr_state_folder(NULL);
+    }
     CHECK(nr_app_save_state(&a, k_state));
     /* what sounds without any button but the accelerator */
     a.pad_pressed[0] = PLAY_CROSS;

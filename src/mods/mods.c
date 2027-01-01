@@ -47,6 +47,8 @@ struct nr_mods {
     int nfe;
     exe_entry *ex;
     int nex;
+    u8 *block;            /* every menu text one after the other, as they stand in RAM */
+    u32 block_len;
     bool keep_accents;
     int files;
     char names[256];
@@ -459,7 +461,10 @@ static void patch_exe_strings(nr_mods *m, psx *p, bool quiet)
         if (!ol) continue;
         for (k = 1; k + ol < len; k++) {
             u32 cap;
-            if (ram[k - 1] != 0 || memcmp(ram + k, o, ol) != 0 || ram[k + ol] != 0) continue;
+            /* whole strings only: one begins after a zero, or after other data
+             * (two messages follow a table of pointers) on a multiple of 4 */
+            if (ram[k + ol] != 0 || ram[k] != (u8)o[0] || memcmp(ram + k, o, ol) != 0) continue;
+            if (ram[k - 1] != 0 && ((k & 3) || (ram[k - 1] >= 0x20 && ram[k - 1] < 0x7F))) continue;
             /* space up to the next string (the terminating zero must stay) */
             cap = (u32)ol;
 
@@ -475,28 +480,35 @@ static void patch_exe_strings(nr_mods *m, psx *p, bool quiet)
     if (m->nex && !quiet) NR_INFO("mods", "%d executable messages translated", done);
 }
 
-void nr_mods_attach(nr_mods *m, psx *p)
+/* puts the menu texts into the console's RAM */
+static bool place_texts(nr_mods *m, psx *p)
 {
     u32 at = K_MODSTR_BASE;
     int i;
+    m->block = (u8 *)malloc(K_MODSTR_END - K_MODSTR_BASE);
+    if (!m->block) { NR_WARN("mods", "out of memory; menu texts not translated"); return false; }
+    for (i = 0; i < m->nfe; i++) {
+        size_t l = strlen(m->fe[i].text) + 1;
+        if (at + l > K_MODSTR_END) { NR_WARN("mods", "menu texts exceed 24 KB; the rest stay in the original language"); break; }
+        memcpy(m->block + (at - K_MODSTR_BASE), m->fe[i].text, l);
+        m->fe[i].addr = 0x80000000u + at;
+        at += (u32)l;
+    }
+    m->block_len = at - K_MODSTR_BASE;
+    memcpy(psx_ram_ptr(p, 0x80000000u + K_MODSTR_BASE), m->block, m->block_len);
+    NR_INFO("mods", "%d menu texts in memory (%u bytes)", i, at - K_MODSTR_BASE);
+    return true;
+}
+
+void nr_mods_attach(nr_mods *m, psx *p)
+{
     if (!m) return;
     m->p = p;
     g_mods = m;
     patch_exe_strings(m, p, false);
     if (!m->nfe) return;
     if (!psx_code_matches(p, GETTEXT_ADDR, 16, 0xF54D5B90u)) { NR_WARN("mods", "the game text routine does not match; menu texts not translated"); return; }
-    for (i = 0; i < m->nfe; i++) {
-        size_t l = strlen(m->fe[i].text) + 1;
-        u8 *dst;
-        if (at + l > K_MODSTR_END) { NR_WARN("mods", "menu texts exceed 24 KB; the rest stay in the original language"); break; }
-        dst = psx_ram_ptr(p, 0x80000000u + at);
-        if (!dst) break;
-        memcpy(dst, m->fe[i].text, l);
-        m->fe[i].addr = 0x80000000u + at;
-        at += (u32)l;
-    }
-    psx_override_add(p, GETTEXT_ADDR, nat_gettext, "GetText (translation)", false);
-    NR_INFO("mods", "%d menu texts in memory (%u bytes)", i, at - K_MODSTR_BASE);
+    if (place_texts(m, p)) psx_override_add(p, GETTEXT_ADDR, nat_gettext, "GetText (translation)", false);
 }
 
 void nr_mods_frame(nr_mods *m, psx *p)
@@ -521,21 +533,34 @@ void nr_mods_frame(nr_mods *m, psx *p)
     }
 }
 
-/* A snapshot replaces the whole RAM: it may have been taken without this mod
- * (or with another one), so the translated texts are written again at the
- * addresses the native GetText returns, and the executable messages are
- * translated again (those already translated are simply not found). */
+/* A snapshot replaces the whole RAM: it may have been taken without this mod,
+ * or with another translation or an older version of this one. The game keeps
+ * the addresses of texts it has asked for, so the texts the snapshot brings stay
+ * where they are and ours go behind them; GetText gives the new addresses from
+ * now on. The executable messages are translated again (those already translated
+ * are simply not found). */
 void nr_mods_state_loaded(nr_mods *m, psx *p)
 {
+    const u32 room = K_MODSTR_END - K_MODSTR_BASE;
+    u8 *area;
+    u32 at, end = room, shift;
     int i;
     if (!m || m->p != p) return;
     patch_exe_strings(m, p, true);
-    for (i = 0; i < m->nfe; i++) {
-        u8 *dst;
-        if (!m->fe[i].addr) continue;
-        dst = psx_ram_ptr(p, m->fe[i].addr);
-        if (dst) memcpy(dst, m->fe[i].text, strlen(m->fe[i].text) + 1);
+    if (!m->block_len) return;
+    area = psx_ram_ptr(p, 0x80000000u + K_MODSTR_BASE);
+    for (at = 0; at + m->block_len <= room; at++)
+        if (area[at] == m->block[0] && memcmp(area + at, m->block, m->block_len) == 0) break;
+    if (at + m->block_len > room) {           /* not there yet */
+        while (end > 0 && !area[end - 1]) end--;
+        at = end ? end + 1 : 0;
+        if (at + m->block_len > room) { NR_WARN("mods", "the snapshot holds the texts of other translations and leaves no room: some texts on the screen may be wrong until the next menu"); at = 0; }
+        memcpy(area + at, m->block, m->block_len);
     }
+    /* the first text stands at the start of the block */
+    for (i = 0; i < m->nfe && !m->fe[i].addr; i++) { }
+    shift = i < m->nfe ? 0x80000000u + K_MODSTR_BASE + at - m->fe[i].addr : 0;
+    for (; i < m->nfe; i++) if (m->fe[i].addr) m->fe[i].addr += shift;
 }
 
 void nr_mods_close(nr_mods *m)
@@ -548,6 +573,7 @@ void nr_mods_close(nr_mods *m)
     free(m->fe);
     free(m->ex);
     free(m->cheat);
+    free(m->block);
     free(m);
 }
 
@@ -603,7 +629,7 @@ bool nr_mods_export_text(nr_disc *d, const char *out_path, char *err, size_t err
         fprintf(f, "\n[exe]\n# Remove the '# ' from the lines you translate.\n");
         for (i = 0x800; i < exe_sz; i++) {
             u32 s = i, letters = 0, spaces = 0, bad = 0;
-            if (exe[i - 1] != 0) continue;
+            if (exe[i - 1] != 0 && ((i & 3) || (exe[i - 1] >= 0x20 && exe[i - 1] < 0x7F))) continue;   /* as patch_exe_strings */
             while (i < exe_sz && exe[i]) {
                 u8 c = exe[i];
                 if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) letters++;
@@ -611,7 +637,8 @@ bool nr_mods_export_text(nr_disc *d, const char *out_path, char *err, size_t err
                 else if (c < 0x10 || c >= 0x7F) bad++;
                 i++;
             }
-            if (i - s >= 6 && letters >= 4 && spaces >= 1 && !bad && (s & 3) == 0) {
+            if (bad) { i = s; continue; }      /* data: a message may follow inside it */
+            if (i - s >= 6 && letters >= 4 && spaces >= 1 && (s & 3) == 0) {
                 fputs("# \"", f);
                 put_escaped(f, exe + s, i - s);
                 fputs("\" = \"", f);

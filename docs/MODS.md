@@ -65,6 +65,8 @@ accents = ascii        ; default: "ção" becomes "cao" (the game font is ASCII 
   translation, it returns the translated text; otherwise the original routine
   runs. There is no length limit beyond the reserved space (24 KB for all
   texts), but very long texts may not fit the menu box.
+  Texts a save state brings from another translation stay in memory behind the
+  new ones, because the game may still point to them.
 - **`[exe]`** — messages stored in the executable itself (pause, warnings).
   The executable's copy **in memory** is changed in place; the translation must
   fit the space of the original. A longer translation is not used (the
@@ -82,10 +84,17 @@ nrtool export-text "NASCAR Rumble (USA).cue" text.txt
 ```
 
 This writes, from **your** copy, every menu text and executable message, ready
-to translate. That file contains original game texts: use it locally and
-**distribute only the translated lines** (like
-`mods/Language/example-pt-BR/text.txt`, which ships with the engine and holds
-only translations written for the project).
+to translate. That file contains original game texts: use it locally. **A
+translation of the whole game is for yourself, too**: publishing it needs the
+permission of the owners of the game
+([LEGAL.md](LEGAL.md#translations-of-the-game)). What ships with the engine,
+`mods/Language/example-pt-BR/text.txt`, is a sample of eight labels.
+
+**Accents.** With `accents = keep` the letters are written as they are, but the
+fonts of the game lack most of them: a mod that wants them has to replace
+`CW/FEND/FE.TRK` (menus) and `GLBLDATA.PSX` (race) under `files/` with copies whose
+fonts were extended ([TEXTURES.md](TEXTURES.md#fonts-cfnt)). Those copies hold the
+game's data and stay on your computer.
 
 ## `files/` — file replacement
 

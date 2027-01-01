@@ -92,10 +92,10 @@ replaced without touching the core.
 | `src/platform/video.h`, `sdl2/vb_software.c`, `sdl2/vb_opengl.c`, `gl_shaders.h`, `vulkan/vb_vulkan.c`, `win32/vb_d3d9/10/11/12.c`, `win32/d3d_common.c`, `win32/d3d_shaders.h` | presentation renderers |
 | `src/platform/vulkan/vk_glsl.c`, `spirv.h` | the GLSL of the Vulkan renderer, and the same compiled (`scripts/gen_spirv.py`) |
 | `src/input` | controllers: SDL game controller/joystick, direct HID (`hidraw.c`: Windows SetupAPI + `hid.dll`, Linux hidraw with our own descriptor parser `hidparse.c`), bindings and port configuration |
-| `src/ui` | in-game overlay: pause/quit dialog, FPS counter, messages (public-domain 8×8 font) |
+| `src/ui` | in-game overlay: dialogs (close, save the state, open the last one) in the launcher's language and fonts, FPS counter, messages (public-domain 8×8 font) |
 | `src/launcher` | launcher: immediate-mode UI (`lui.c`), TrueType text with the embedded NREngine Sans font and system fonts as fallback (`ltext.c`, `lfont.c`, `stb_truetype.h`), translations (`l10n.c`, `l10n_tables.inc`), tabs and engine start (`launcher.c`) |
 | `src/tools/nrtool.c` | disc inspection tool and `export-text` |
-| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_play.c` with `play.c` (the modes of the game played to the end: menus, races, results, unlocks; every button), `nr_gdb.c` (this engine behind the GDB remote protocol, for `scripts/ref_compare.py`, which runs it in step with another emulator; `scripts/picture_compare.py` takes the same pictures from both), `test_regressions.c` (fixed defects, CD audio, crash report), `test_scene.c`, `test_geometry.c` (scene effects), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
+| `tests/` | `test_main.c` (unit tests and the game regression suite), `test_play.c` with `play.c` (the modes of the game played to the end: menus, races, results, unlocks; every button), `nr_gdb.c` (this engine behind the GDB remote protocol, for `scripts/ref_compare.py`, which runs it in step with another emulator; `scripts/picture_compare.py` takes the same pictures from both), `test_regressions.c` (fixed defects, CD audio, crash report), `test_savestate.c` (save states and dialogs), `test_scene.c`, `test_geometry.c` (scene effects), security tests for config, fonts, mods, renderer, atomic writes; see [TESTS.md](TESTS.md) |
 | `packaging/` | `.desktop` entry, icon, udev rule, Debian `postinst` |
 
 ## Start-up

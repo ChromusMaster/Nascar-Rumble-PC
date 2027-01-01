@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(nrengine VERSION 0.0.5 LANGUAGES C)
+project(nrengine VERSION 0.0.6 LANGUAGES C)
 set(NR_VERSION_PRERELEASE "alpha")
 set(NR_VERSION_FULL "${PROJECT_VERSION}-${NR_VERSION_PRERELEASE}")
 

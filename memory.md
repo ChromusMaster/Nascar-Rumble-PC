@@ -29,7 +29,7 @@ Windows and Linux from the **user's own disc image**.
 - Programs: `nrlauncher` (start here), `nrengine` (window, started by the
   launcher), `nrengine_headless` (tests/diagnostics), `nrtool` (disc tools),
   `nrtests` and the other `nr_*` test programs.
-- Version: `0.0.5-alpha` (alpha). See `CHANGELOG.md` and `docs/STATUS.md`.
+- Version: `0.0.6-alpha` (alpha); `0.0.5-alpha` is a tag on `main`. See `CHANGELOG.md` and `docs/STATUS.md`.
 
 ## 2. Assets are never distributed
 
@@ -343,3 +343,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-31 — Claude (claude-features-v7) — the lost truck is called Jay Sauter, the user's choice: the project's identification, not a name of the game (docs/VEHICLES.md, with what is known of why it was hidden; only the facts there are certain). The option keeps its name, `game.lost_truck`.
 - 2026-12-31 — Claude (claude-features-v7) — every mode played to its end by a program (docs/STATUS.md, "Game modes") and five runs of `nrtests` that end races, cups and unlocks. To take the game anywhere in a test use `tests/play.c`: it goes by the menus and the state of the game, never by fixed frames. The questions before saving have No chosen: answer them.
 - 2026-12-31 — Claude (claude-features-v7) — merged into main at the user's request, with the user's own edit of the README's list of documents; Claude's next branch is claude-features-v8.
+- 2026-12-31 — Claude (claude-features-v8) — at the user's word: tag `0.0.5-alpha` on main (61fc9d8, no release) and version 0.0.6-alpha. The number is in `CMakeLists.txt`, `scripts/validate_gcc.py`, README.md, docs/STATUS.md and here.

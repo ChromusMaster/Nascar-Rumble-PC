@@ -4,7 +4,7 @@
 
 **A from-scratch C99 engine that runs NASCAR Rumble (PlayStation, 2000) natively on Windows and Linux, from your own copy of the game.**
 
-![Version](https://img.shields.io/badge/version-0.0.5--alpha-orange)
+![Version](https://img.shields.io/badge/version-0.0.6--alpha-orange)
 ![Stage](https://img.shields.io/badge/stage-alpha-red)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%207--11%20%7C%20Linux-blue)
 ![Language](https://img.shields.io/badge/language-C99-lightgrey)
@@ -22,7 +22,7 @@
 > **NASCAR Rumble (USA, SLUS-01068)**. See [docs/LEGAL.md](docs/LEGAL.md).
 
 > [!WARNING]
-> **Alpha software (0.0.5-alpha).** The game boots and plays a race, but
+> **Alpha software (0.0.6-alpha).** Every game mode reaches its end, but
 > behaviour can still differ from the console. Full compatibility is not
 > claimed. Read [Current status](#current-status) before reporting a problem.
 
@@ -266,11 +266,11 @@ screen, F12 = screenshot (local, personal use). Controllers:
 
 **Debian/Ubuntu package:** `scripts/build_deb.sh` (or
 `scripts\build_deb_docker.bat` on Windows with Docker) writes
-`dist/nrengine_0.0.5~alpha_<arch>.deb`; install it with
+`dist/nrengine_0.0.6~alpha_<arch>.deb`; install it with
 `sudo apt install ./dist/nrengine_*.deb` and run `nrlauncher`.
 
 **Game tests:** `NR_DISC=<your .cue> build/nrtests` adds the regression tests
-with your disc (about 9 minutes, within a quarter of the processor). Everything else, including the CMake
+with your disc (about 13 minutes, within a quarter of the processor). Everything else, including the CMake
 options, is in [docs/BUILD.md](docs/BUILD.md) and [docs/TESTS.md](docs/TESTS.md).
 
 ## How it works

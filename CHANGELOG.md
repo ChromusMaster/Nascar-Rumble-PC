@@ -2,15 +2,21 @@
 
 All notable changes to NR Engine. Dates are YYYY-MM-DD. The numbering
 restarted at 0.0.4-alpha01 (builds 0.1.0 to 0.3.3 were internal); the Debian
-package uses the epoch `1:` so that `1:0.0.5~alpha` replaces 0.3.x and
-0.0.4.
+package uses the epoch `1:` so that `1:0.0.6~alpha` replaces 0.3.x, 0.0.4 and
+0.0.5.
 
-Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
+Tags: `0.0.5-alpha` is the merge of `claude-features-v7` into `main` (61fc9d8,
+2026-12-31) and holds every section marked 0.0.5-alpha below; it is a mark in the
+history, not a release. `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 `0.0.4-alpha` points to ce3e705 (the 0.3.3 merge) and `0.0.3-alpha` to
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v7`, merged into `main` on 2026-12-31)
+## Unreleased (0.0.6-alpha; branch `claude-features-v8`)
+
+- Version 0.0.6-alpha (Debian `1:0.0.6~alpha`).
+
+## 0.0.5-alpha (branch `claude-features-v7`, merged into `main` on 2026-12-31)
 
 - The lost truck (`game.lost_truck`) has the name of its driver, **Jay
   Sauter**, instead of the placeholder "Lost Truck". The game gives no name for
@@ -34,7 +40,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   also counts with two players; the questions before saving have No chosen
   ([TROPHIES.md](docs/TROPHIES.md), [SAVES.md](docs/SAVES.md)).
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v6`, merged into `main` on 2026-12-31)
+## 0.0.5-alpha (branch `claude-features-v6`, merged into `main` on 2026-12-31)
 
 - Three findings of GitHub's code scanning (CodeQL):
   - the launcher gave texts that may come from a translation file
@@ -78,7 +84,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   - [FORMATS.md](docs/FORMATS.md): purpose of the resource types; speech plays
     at 11,025 Hz.
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v5`, merged into `main` on 2026-12-30)
+## 0.0.5-alpha (branch `claude-features-v5`, merged into `main` on 2026-12-30)
 
 - Fixed, from the user's six recordings of replays (2026-12-29), all of them
   with the scene effects on ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again)):
@@ -121,7 +127,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   Before, each script and compiler had a folder of its own
   ([BUILD.md](docs/BUILD.md#32-build-with-the-helper-script)).
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v4`, merged into `main` on 2026-12-28)
+## 0.0.5-alpha (branch `claude-features-v4`, merged into `main` on 2026-12-28)
 
 - Fixed: 3D sound in split screen. The game plays every sound of a two-player
   race once for each player; both were placed around player 1's camera. Now
@@ -174,7 +180,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - `scripts/limit.py` finds the program through `PATH` (Windows took WSL's
   `bash` instead of Git's).
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v3`, merged into `main` on 2026-12-28)
+## 0.0.5-alpha (branch `claude-features-v3`, merged into `main` on 2026-12-28)
 
 - Scene effects on the five GPU renderers (`[scene]` in `nrengine.ini`,
   `--scene KEY=VALUE`, the launcher's Scene tab; all off by default): SSAO and
@@ -222,7 +228,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   area skipped: 674 to 390 draw calls per frame in a race, same pixels.
 - Unused code is left out of the programs (`NR_DROP_UNUSED`).
 
-## Unreleased (0.0.5-alpha; branch `claude-features`, merged into `main` on 2026-12-22)
+## 0.0.5-alpha (branch `claude-features`, merged into `main` on 2026-12-22)
 
 - AMD FSR 1.0 and AMD FidelityFX CAS work on the GPU renderers in builds
   made with AMD's reference code (`-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>`,

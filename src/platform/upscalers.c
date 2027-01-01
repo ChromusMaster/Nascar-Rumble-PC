@@ -59,7 +59,7 @@ extern "C" {
 #endif
 #endif
 
-#define VIEWS 2
+#define VIEWS 4                        /* nr_fx_up.view */
 
 struct nr_ups {
     nr_gfx_upscaler which;

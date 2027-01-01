@@ -8,6 +8,7 @@
 
 #include "../psx/psx.h"
 
+#define NR_GS_TRACK_FILE  0x800AB7A0u   /* text: name of the .TRK file the race was loaded from */
 #define NR_GS_PLAYER_CARS 0x800B6188u   /* human players' car pointers, one every 0x40 bytes */
 #define NR_GS_CAR_SPEED   0xCCu         /* u16: the speedometer value (mph) */
 #define NR_GS_CAR_CONTROL 0x22u         /* u8: 0x01 / 0x11 for a car the race updates */

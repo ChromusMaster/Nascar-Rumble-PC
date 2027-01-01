@@ -30,7 +30,12 @@ contain no game content; captures of the running game are never committed.
   scratchpad dumps (`--ram-at`), transform and voice logs (`--gte-log`,
   `--voice-log`): they are the game's data and stay on your PC;
 - what `nr_render_check` writes: the snapshots in `NR_TEST_CACHE` hold the
-  game's memory, and the pictures of `--save` and `--out` show the game;
+  game's memory, and the pictures of `--save` and `--out` show the game; the same
+  for the folder of `scripts/picture_compare.py`, and for the recordings that
+  `scripts/ref_compare.py` makes and deletes;
+- DuckStation, or anything from it: the two scripts start the copy that you have,
+  with the BIOS of your console. Its licences (CC-BY-NC-ND and PolyForm Strict)
+  allow no works made from it, so its code is neither copied nor rewritten here;
 - the Steam Audio SDK and `phonon.dll` (Apache-2.0, optional: a build that
   uses it takes the headers from a folder outside the repository and loads
   the library at run time);

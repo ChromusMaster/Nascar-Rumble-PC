@@ -1100,6 +1100,13 @@ void hle_reset(psx *p)
 
     /* C(06h) patch sink (exception handler address reported to games) */
     for (i = 0; i < 0x100; i += 8) { kw(p, K_C06_SINK + i, enc_jr(RA)); kw(p, K_C06_SINK + i + 4, NOP); }
+    /* InitCARD2 takes the address of another kernel routine from the two
+     * instructions at +70h and +74h (lui, addiu) and writes five words of its own
+     * 28h bytes into it. They have to lead into the kernel's memory: read out of
+     * the plain stubs they gave 00080000h, and five instructions of the game at
+     * 80080028h were lost (found by comparing with another emulator, 2027-01-01). */
+    kw(p, K_C06_SINK + 0x70, 0x3C1A0000u);
+    kw(p, K_C06_SINK + 0x74, 0x275A0000u | (K_C06_SINK + 0x80));
     kw(p, K_CTAB + 6 * 4, 0x80000000u | K_C06_SINK);
 
     /* B(5Bh) patch sink: stub at offset 0, harmless "jr ra" sled afterwards,

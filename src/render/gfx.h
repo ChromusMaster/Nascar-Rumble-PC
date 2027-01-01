@@ -11,7 +11,7 @@
 #include "../common/common.h"
 #include "scene_settings.h"
 
-typedef enum { GFX_SCALE_INTEGER = 0, GFX_SCALE_NEAREST, GFX_SCALE_BILINEAR, GFX_SCALE_SHARP_BILINEAR } nr_gfx_scaling;
+typedef enum { GFX_SCALE_INTEGER = 0, GFX_SCALE_NEAREST, GFX_SCALE_BILINEAR, GFX_SCALE_SHARP_BILINEAR, GFX_SCALE_LANCZOS, GFX_SCALE_COUNT } nr_gfx_scaling;
 typedef enum {
     GFX_FX_OFF = 0, GFX_FX_CRT, GFX_FX_SCANLINES, GFX_FX_VIGNETTE, GFX_FX_COLOR_GRADE,
     GFX_FX_FILM_GRAIN, GFX_FX_SHARPEN, GFX_FX_CINEMATIC, GFX_FX_COUNT
@@ -29,13 +29,18 @@ typedef enum {
 typedef enum { GFX_DLSS_MODEL_DEFAULT = 0, GFX_DLSS_MODEL_K, GFX_DLSS_MODEL_L, GFX_DLSS_MODEL_M, GFX_DLSS_MODEL_COUNT } nr_gfx_dlss_model;
 typedef enum { GFX_FG_OFF = 0, GFX_FG_2X, GFX_FG_3X, GFX_FG_4X, GFX_FG_COUNT } nr_gfx_frame_gen;
 
+/* nearest texel (console), bilinear, smooth outlines (edgefilter.h) */
+enum { GFX_FILTER_NEAREST = 0, GFX_FILTER_BILINEAR, GFX_FILTER_EDGES, GFX_FILTER_COUNT };
+
 typedef struct {
     int internal_scale;      /* 1..8: output resolution multiplier */
     int antialias;           /* 1 (off), 2, 4, 8, 16: supersampling samples per pixel */
     bool fxaa;               /* FXAA on the picture at the internal resolution (render/fxaa.h) */
     bool true_color;         /* 24-bit shading/blending instead of the console's 15-bit */
     bool dithering;          /* apply the console's 4x4 dither where the game requests it */
-    int texture_filter;      /* 0 nearest (console), 1 bilinear, 2 bilinear also on 2D sprites */
+    int texture_filter;      /* GFX_FILTER_*: textures of the 3D */
+    int sprite_filter;       /* GFX_FILTER_*: 2D, the HUD and the menus */
+    bool film_smoothing;     /* films without the marks of their compression (render/film.h) */
     nr_gfx_scaling scaling;  /* how the picture is scaled to the window */
     nr_gfx_aspect aspect;
     nr_gfx_fx post_fx;
@@ -95,6 +100,7 @@ u64 nr_gfx_render_budget(u64 ram_total, u64 gpu_memory, bool gpu_renderer);
 int nr_gfx_memory_scale_limit(u64 budget_bytes, unsigned copies);
 void nr_gfx_set_memory_scale_limit(int max_scale);
 int nr_gfx_get_memory_scale_limit(void);
+const char *nr_gfx_filter_name(int filter);
 const char *nr_gfx_fx_name(nr_gfx_fx fx);
 const char *nr_gfx_tonemap_name(nr_gfx_tonemap t);
 

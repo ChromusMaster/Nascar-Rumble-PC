@@ -22,7 +22,8 @@ typedef struct {
 } nr_gvtx;
 
 #define NR_GV_NEAR 35.0f   /* world units */
-enum { GV_TEXTURED = 1, GV_RAW = 2, GV_SEMI = 4, GV_DITHER = 8, GV_SPRITE = 16, GV_FILTER = 32, GV_SETMASK = 64, GV_CHECKMASK = 128 };
+enum { GV_TEXTURED = 1, GV_RAW = 2, GV_SEMI = 4, GV_DITHER = 8, GV_SPRITE = 16, GV_FILTER = 32, GV_SETMASK = 64, GV_CHECKMASK = 128,
+       GV_EDGES = 256 /* with GV_FILTER: edgefilter.h instead of bilinear */ };
 /* mask bit settings of a copy (GP0 E6h) */
 enum { GC_SETMASK = 1, GC_CHECKMASK = 2 };
 

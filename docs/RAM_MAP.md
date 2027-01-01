@@ -33,6 +33,15 @@ Confidence: **[V]** checked here as described; **[H]** not checked.
 | `800AF744` | `u32` | pointer to the variables the scripts of the tracks use (`u32` each): 2 class, 3 players, 5 laps, 19 bonus vehicles found, 22 power-ups, 24 replay | [V] |
 | `800B0F40` | 55 × 8 bytes | the narrator's events: [SPEECH.md](SPEECH.md#clips-and-events) | [V] |
 | `800AF8C0 + 4 × k` | `u32` | camera of player k: 0 standard, 1 behind, 2 close behind, 3 bumper | [E] |
+| `800AB7A0` | text | name of the `.TRK` file of the race ([TRACKS.md](TRACKS.md)) | [V] |
+| `800B0528 + 0x24 × k` | 8 bytes | what controller k answered last: 0, type (`41` digital, `73` DualShock), two bytes of buttons (0 = held), right x, right y, left x, left y | [V] |
+| `800B04D8 + 0x28 × k` | record | that controller for the game's library: the two bytes at `+0x02` go to its motors (small, large) | [V] |
+| `800AF714` | `u32` | fields since the game started; counts on while it loads | [V] |
+| `800AF6E0` | `u32` | length of the step being worked out, in 1/300 s | [V] |
+| `800AF0E4` | `u32` | seed of the random numbers | [V] |
+| racer `+0x2D8` | `s16` | steering as the car gets it, ± the value at `+0x2DA` | [V] |
+| racer `+0x338` | `s8` | power-up held, -1 none (3 pushes the car) | [V] |
+| car `+0xE0`, then `+0x08` | pointer, `u32` | the driver's record; what they hold, as actions: ✕ `00400000`, ▢ `04000000`, ◯ `01000000`, △ `08000000`, L1 `02000000`, L2 `00100000`, R1 `00800000`, R2 `00200000`, up `40000000`, Select `00040000`, left `10000000`, right `20000000`. `+0x58`: the speedometer, 1 or 2 | [V] |
 | `800AF950` | `u32` | record of the menus: `+0` screen, `+2` the one before ([TEXTS.md](TEXTS.md#screens)), `+8` the line the cursor is on | [V] |
 
 **Correction of 2026-12-31: laps, places and prizes of everybody.** Each racer

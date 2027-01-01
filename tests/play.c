@@ -13,6 +13,10 @@
 #define RACER_DONE   0x330u                                  /* time of the finish, 0 before it */
 #define CLOCK_SECOND 300u                                    /* the clock of the race: 300 per second, 900 at the start */
 #define CLOCK_START  900u
+#define ACTORS       0x800AF87Cu                             /* first of the list; each points to the next */
+#define ACTOR_NUMBER 0x1Cu                                   /* u16: its number in the .TRK */
+#define ACTOR_TYPE   0x22u
+#define ACTOR_VEHICLE 6
 #define TAP          5                                       /* fields a button is held */
 #define PAUSE        14                                      /* and let go */
 
@@ -163,37 +167,56 @@ u32 play_points_of_track(const nr_app *a)
     return in_ram(line) ? psx_ram_r32(a->p, line + 4) : 0;
 }
 
+/* Throttle, brake and steering of a car towards a point of the centre line a
+ * little ahead. */
+static u16 steer(const nr_app *a, u32 car, u32 me)
+{
+    const u32 line = psx_ram_r32(a->p, psx_ram_r32(a->p, 0x800AF8D8u) + 0x14), points = play_points_of_track(a);
+    const int at = (s16)psx_ram_r16(a->p, me + RACER_POINT);
+    s64 side = 0, ahead = 0;                                 /* whole numbers: the same race with every compiler */
+    u16 b = PLAY_CROSS;
+    bool left, sharp;
+    u32 to;
+    int i;
+    if (!points) return b;
+    to = line + 0xC + 10u * ((u32)((at < 0 ? 0 : at) + 8) % points);
+    for (i = 0; i < 3; i++) {
+        s64 d = (s64)((s32)psx_ram_r16(a->p, to + 2u * (u32)i) * 32) - (s32)psx_ram_r32(a->p, car + NR_GS_OBJ_POS + 4u * (u32)i);
+        side += d * (s32)psx_ram_r32(a->p, car + NR_GS_OBJ_MATRIX + 4u * (u32)i);
+        ahead += d * (s32)psx_ram_r32(a->p, car + NR_GS_OBJ_MATRIX + 24u + 4u * (u32)i);
+    }
+    left = side < 0;
+    if (left) side = -side;
+    if (side * 20 > ahead) b |= left ? PLAY_LEFT : PLAY_RIGHT;                     /* 3 degrees off */
+    sharp = side * 5 > ahead * 4;                                                  /* 39 */
+    if (sharp && psx_ram_r16(a->p, car + NR_GS_CAR_SPEED) > 60) b = (u16)((b & ~PLAY_CROSS) | PLAY_SQUARE);
+    return b;
+}
+
 bool play_drive(nr_app *a, int fields)
 {
-    u32 line = psx_ram_r32(a->p, psx_ram_r32(a->p, 0x800AF8D8u) + 0x14), points = play_points_of_track(a);
-    int still = 0, last = -1;
-    nr_gamestate gs;
-    u32 me;
-    if (!points || !nr_gamestate_read(a->p, 0, &gs) || !(me = nr_gamestate_racer(a->p, gs.car))) return false;
-    while (fields-- > 0 && !a->p->halted && !psx_ram_r32(a->p, me + RACER_DONE)) {
-        int at = (s16)psx_ram_r16(a->p, me + RACER_POINT), i;
-        u32 to = line + 0xC + 10u * ((u32)((at < 0 ? 0 : at) + 8) % points);        /* a few points ahead */
-        s64 side = 0, ahead = 0;                             /* whole numbers: the same race with every compiler */
-        bool left, sharp;
-        u16 b = PLAY_CROSS;
-        for (i = 0; i < 3; i++) {
-            s64 d = (s64)((s32)psx_ram_r16(a->p, to + 2u * (u32)i) * 32) - (s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_POS + 4u * (u32)i);
-            side += d * (s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_MATRIX + 4u * (u32)i);
-            ahead += d * (s32)psx_ram_r32(a->p, gs.car + NR_GS_OBJ_MATRIX + 24u + 4u * (u32)i);
+    const int players = psx_ram_r8(a->p, PLAY_PLAYERS) == 2 ? 2 : 1;
+    int still[2] = { 0, 0 }, last[2] = { -1, -1 }, k, done = 0;
+    nr_gamestate gs[2];
+    u32 me[2];
+    if (!play_points_of_track(a)) return false;
+    for (k = 0; k < players; k++) if (!nr_gamestate_read(a->p, k, &gs[k]) || !(me[k] = nr_gamestate_racer(a->p, gs[k].car))) return false;
+    while (fields-- > 0 && !a->p->halted && done < players) {
+        u16 b[2] = { 0, 0 };
+        for (k = done = 0; k < players; k++) {
+            int at = (s16)psx_ram_r16(a->p, me[k] + RACER_POINT);
+            if (psx_ram_r32(a->p, me[k] + RACER_DONE)) { done++; continue; }
+            b[k] = steer(a, gs[k].car, me[k]);
+            still[k] = at == last[k] ? still[k] + 1 : 0;
+            last[k] = at;
+            if (still[k] > 240) { b[k] = PLAY_TRIANGLE; if (still[k] > 250) still[k] = 0; }          /* stuck: back on the road */
         }
-        left = side < 0;
-        if (left) side = -side;
-        if (side * 20 > ahead) b |= left ? PLAY_LEFT : PLAY_RIGHT;                 /* 3 degrees off */
-        sharp = side * 5 > ahead * 4;                                              /* 39 */
-        if (sharp && psx_ram_r16(a->p, gs.car + NR_GS_CAR_SPEED) > 60) b = (u16)((b & ~PLAY_CROSS) | PLAY_SQUARE);
-        still = at == last ? still + 1 : 0;
-        last = at;
-        if (still > 240) { b = PLAY_TRIANGLE; if (still > 250) still = 0; }          /* stuck: back on the road */
-        hold(a, b, 0);
+        if (done == players) break;
+        hold(a, b[0], b[1]);
         nr_app_frame(a);
     }
     hold(a, 0, 0);
-    return psx_ram_r32(a->p, me + RACER_DONE) != 0;
+    return done == players;
 }
 
 static u8 team_of(const nr_app *a, u32 racer)
@@ -240,13 +263,81 @@ bool play_finish(nr_app *a, int place, u32 seconds)
                 psx_ram_w32(a->p, order[i] + NR_GS_RACER_LAPS, laps - 1);
                 psx_ram_w32(a->p, order[i] + RACER_DRIVEN, points - 1);
             }
+            /* a player who does not get there with the throttle alone steers, and is put on the road now and then */
+            if (t >= 150 && (order[i] == human[0] || order[i] == human[1])) {
+                u16 b = t % 300 < 10 ? PLAY_TRIANGLE : steer(a, psx_ram_r32(a->p, order[i]), order[i]);
+                hold(a, order[i] == human[0] ? b : PLAY_CROSS, humans == 2 ? order[i] == human[1] ? b : PLAY_CROSS : 0);
+            }
             nr_app_frame(a);
         }
-        if (!psx_ram_r32(a->p, order[i] + RACER_DONE)) { hold(a, 0, 0); return false; }
+        /* a car of the computer that got stuck gets its time from the game when the race is over */
+        if (!psx_ram_r32(a->p, order[i] + RACER_DONE) && (order[i] == human[0] || order[i] == human[1])) { hold(a, 0, 0); return false; }
+        hold(a, PLAY_CROSS, humans == 2 ? PLAY_CROSS : 0);
         play_run(a, 10);
     }
     hold(a, 0, 0);
     return true;
+}
+
+u32 play_variable(const nr_app *a, u32 offset) { return psx_ram_r32(a->p, psx_ram_r32(a->p, VARIABLES) + offset); }
+
+static u32 actor(const nr_app *a, int number, int type)
+{
+    u32 o = psx_ram_r32(a->p, ACTORS);
+    int k;
+    for (k = 0; k < 400 && in_ram(o); k++, o = psx_ram_r32(a->p, o))
+        if (psx_ram_r16(a->p, o + ACTOR_NUMBER) == number && (type < 0 || r8(a, o + ACTOR_TYPE) == type)) return o;
+    return 0;
+}
+
+u32 play_hidden(const nr_app *a, int number) { return actor(a, number, ACTOR_VEHICLE); }
+
+/* the car a few metres before something, on its way to it */
+static void send(nr_app *a, u32 car, u32 me, u32 to, int side)
+{
+    static const s16 k_dir[8][2] = { { 256, 0 }, { 0, 256 }, { -256, 0 }, { 0, -256 }, { 181, 181 }, { -181, 181 }, { -181, -181 }, { 181, -181 } };
+    const s32 x = k_dir[side & 7][0], z = k_dir[side & 7][1];
+    const s32 m[9] = { z * 256, 0, -x * 256, 0, 65536, 0, x * 256, 0, z * 256 };          /* rows: right, up, forward */
+    int i;
+    for (i = 0x10; i < 0x14; i++) psx_ram_w8(a->p, car + (u32)i, r8(a, to + (u32)i));      /* the piece of track under it */
+    for (i = 0; i < 9; i++) psx_ram_w32(a->p, car + NR_GS_OBJ_MATRIX + 4u * (u32)i, (u32)m[i]);
+    for (i = 0; i < 3; i++) {
+        const s32 at = (s32)psx_ram_r32(a->p, to + NR_GS_OBJ_POS + 4u * (u32)i) + (i == 1 ? 400 : -(i ? z : x) * 5 * 675 / 256);      /* 5 m before it */
+        psx_ram_w32(a->p, car + NR_GS_OBJ_POS + 4u * (u32)i, (u32)at);
+        psx_ram_w32(a->p, car + 0x64u + 4u * (u32)i, (u32)at);
+        psx_ram_w32(a->p, me + 0x16Cu + 4u * (u32)i, (u32)at);
+        psx_ram_w32(a->p, me + 0x148u + 4u * (u32)i, 0);                                   /* no spin */
+        psx_ram_w32(a->p, me + 0x154u + 4u * (u32)i, i == 2 ? 35u * 256u : 0);             /* 35 mph ahead */
+        psx_ram_w32(a->p, me + 0x18Cu + 4u * (u32)i, (u32)(i == 1 ? 0 : (i ? z : x) * 35));
+    }
+}
+
+bool play_pick_up(nr_app *a, int number, int cover)
+{
+    nr_gamestate gs;
+    u32 me, found = play_variable(a, PLAY_FOUND), to;
+    u8 car[0x70], record[0x1A0];
+    u16 point;
+    int go, i;
+    if (!nr_gamestate_read(a->p, 0, &gs) || !(me = nr_gamestate_racer(a->p, gs.car))) return false;
+    memcpy(car, psx_ram_ptr(a->p, gs.car), sizeof(car));
+    memcpy(record, psx_ram_ptr(a->p, me), sizeof(record));
+    point = psx_ram_r16(a->p, me + RACER_POINT);
+    /* from a few sides: something may stand beside it */
+    for (go = 0; go < 16 && play_variable(a, PLAY_FOUND) == found; go++) {
+        const bool there = (to = play_hidden(a, number)) != 0;
+        if (!there && !(to = actor(a, cover, -1))) { play_run(a, 10); continue; }
+        send(a, gs.car, me, to, go);
+        hold(a, PLAY_CROSS, 0);
+        for (i = 0; i < 60 && play_variable(a, PLAY_FOUND) == found && (there || !play_hidden(a, number)); i++) play_run(a, 1);
+        hold(a, 0, 0);
+    }
+    /* back to where it was on the road */
+    memcpy(psx_ram_ptr(a->p, gs.car + 0x10), car + 0x10, 4);
+    memcpy(psx_ram_ptr(a->p, gs.car + NR_GS_OBJ_MATRIX), car + NR_GS_OBJ_MATRIX, 0x3C);
+    memcpy(psx_ram_ptr(a->p, me + 0x148), record + 0x148, 0x50);
+    psx_ram_w16(a->p, me + RACER_POINT, point);              /* it only counts forward */
+    return play_variable(a, PLAY_FOUND) != found;
 }
 
 bool play_leave(nr_app *a)

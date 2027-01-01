@@ -409,7 +409,9 @@ float4 fx_main(float2 px) {
   }
 #endif
 #ifdef F_SSR
-  { float fr = pow(1.0 - saturate(dot(n, v)), 5.0); if (c > 2.5) refl = REFL_CAR + REFL_GLASS * saturate(1.0 - luma(col) * 5.0) + REFL_RIM * fr; else if (m > 3.5 && up > 0.8) refl = max(refl, 0.10 + 0.9 * fr); else refl = refl * (0.10 + 0.9 * fr); }
+  { float fr = pow(1.0 - saturate(dot(n, v)), 5.0); float top = max(max(col.r, col.g), col.b), dull = 1.0 - (top - min(min(col.r, col.g), col.b)) / max(top, 0.001);
+    // glass is dark, without a colour of its own and leans up; dark paint is not glass
+    if (c > 2.5) refl = REFL_CAR + REFL_GLASS * saturate(1.0 - luma(col) * 5.0) * smoothstep(0.35, 0.65, dull) * smoothstep(0.05, 0.35, up) + REFL_RIM * fr; else if (m > 3.5 && up > 0.8) refl = max(refl, 0.10 + 0.9 * fr); else refl = refl * (0.10 + 0.9 * fr); }
 #else
   refl = 0.0;
 #endif

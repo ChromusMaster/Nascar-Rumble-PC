@@ -116,7 +116,23 @@ typedef struct {
     nr_port_config cfg[2];
     nr_pad *pad[2];
     bool port2;
+    u8 small[2], large[2];      /* motors, as told last */
+    u64 told[2];
 } ports;
+
+/* the motors of the controllers as the game wants them; again every half second
+ * while they run, for they stop by themselves after one */
+static void motors(const nr_app *a, ports *pt, bool quiet)
+{
+    const u64 now = nr_sdl_ticks();
+    int i;
+    for (i = 0; i < 2; i++) {
+        const u8 small = quiet ? 0 : a->pad_motor[i][0], large = quiet ? 0 : a->pad_motor[i][1];
+        if (small == pt->small[i] && large == pt->large[i] && (!(small || large) || now - pt->told[i] < 500)) continue;
+        pt->small[i] = small; pt->large[i] = large; pt->told[i] = now;
+        nr_pad_rumble(pt->pad[i], small, large);
+    }
+}
 
 static void ports_open(ports *pt)
 {
@@ -604,6 +620,7 @@ int main(int argc, char **argv)
 
         if (paused) {
             /* simulation stopped: keep showing the last frame under the dialog */
+            motors(&a, &pt, true);
             present_frame(&a, &vb, win, &ui, now, false);
             if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced, &lim, &sh, &ui)) {
                 vb_ok = false;
@@ -619,7 +636,9 @@ int main(int argc, char **argv)
             nr_sdl_keyboard(ks, sizeof(ks));
             for (i = 0; i < 2; i++) {
                 nr_pad_update(pt.pad[i]);
-                a.pad_pressed[i] = nr_port_read(&pt.cfg[i], pt.pad[i], ks);
+                a.pad_shock[i] = a.opt.pad_type[i] == NR_PAD_DUALSHOCK || (a.opt.pad_type[i] == NR_PAD_AUTO && nr_pad_has_sticks(pt.pad[i]));
+                a.pad_pressed[i] = nr_port_read(&pt.cfg[i], pt.pad[i], ks, a.pad_shock[i]);
+                nr_pad_sticks(pt.pad[i], a.pad_stick[i]);
             }
         }
 
@@ -632,6 +651,7 @@ int main(int argc, char **argv)
 
         t_emu = SDL_GetPerformanceCounter();
         nr_app_frame(&a);
+        motors(&a, &pt, false);
         t_draw = SDL_GetPerformanceCounter();
         t_emu = t_draw - t_emu;
         if (vb.gpu_hires && a.rec) {

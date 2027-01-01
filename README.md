@@ -4,7 +4,7 @@
 
 **A from-scratch C99 engine that runs NASCAR Rumble (PlayStation, 2000) natively on Windows and Linux, from your own copy of the game.**
 
-![Version](https://img.shields.io/badge/version-0.0.5--alpha-orange)
+![Version](https://img.shields.io/badge/version-0.0.6--alpha-orange)
 ![Stage](https://img.shields.io/badge/stage-alpha-red)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%207--11%20%7C%20Linux-blue)
 ![Language](https://img.shields.io/badge/language-C99-lightgrey)
@@ -22,7 +22,7 @@
 > **NASCAR Rumble (USA, SLUS-01068)**. See [docs/LEGAL.md](docs/LEGAL.md).
 
 > [!WARNING]
-> **Alpha software (0.0.5-alpha).** The game boots and plays a race, but
+> **Alpha software (0.0.6-alpha).** Every game mode reaches its end, but
 > behaviour can still differ from the console. Full compatibility is not
 > claimed. Read [Current status](#current-status) before reporting a problem.
 
@@ -101,7 +101,7 @@ refused native calls and frames identical to the standard engine. See the
 | Collisions, ground and springs worked out twice as often, off by default ([CONFIG.md](docs/CONFIG.md#5-physics-step-handling-and-collisions)) | ✅ measured; whole races by hand pending |
 | Renderers: Vulkan and OpenGL 3.3 (Windows, Linux), Direct3D 9/10/11/12, software; up to 8× resolution, 16× supersampling | ✅ |
 | Quality of life, off by default: the complete truck (number 3) that the original keeps on the disc and never shows, and the narrator's lines that a mistake of the original keeps silent ([CONFIG.md](docs/CONFIG.md#4-nrengineini)) | ✅ whole races by hand pending |
-| Keyboard and generic USB controllers (system driver or direct HID), remapping | ✅ |
+| Keyboard and generic USB controllers (system driver or direct HID), remapping; DualShock with analog steering and vibration, or digital ([CONTROLLERS.md](docs/CONTROLLERS.md)) | ✅ with a virtual controller; a real one by hand pending |
 | CD-DA and XA-ADPCM (not used by this game; synthetic tests only) | ✅ |
 | CHD disc images (MAME format, version 5: LZMA, deflate and FLAC CD codecs), read with the engine's own code | ✅ |
 | Mods: asset packs (textures, models, sound effects, music and speech, with a dump to start from), cheats, telemetry (F10) | ✅ |
@@ -111,27 +111,31 @@ refused native calls and frames identical to the standard engine. See the
 | PGXP (sub-pixel vertices, perspective-correct textures) and widescreen 16:9 (wider view, HUD in proportion, menus at 4:3) | ✅ |
 | Upscalers on Direct3D 12 and Vulkan: NVIDIA DLSS (GeForce RTX), AMD FSR 2 and 3 (any card), FSR 4 (Radeon RX 6000 to 9000). NVIDIA's and AMD's libraries are not included: **you supply the file** ([how](docs/CONFIG.md#dlss-and-fsr-the-file-you-supply)). Developed and tested with DLSS 310.9.16, FSR 2.3.4 and 3.1.6 on a GeForce RTX 3060 | ✅ FSR 4 not tested; no frame generation |
 | HUD drawn apart from the 3D with an upscaler, FSR 1.0 or CAS, so it stays sharp and clean (GPU renderers) | ✅ |
+| Texture filters: bilinear, and smooth outlines of this engine's own design for textures, letters, HUD and menus; films without the marks of their compression; Lanczos scaling; a television effect in linear light ([GRAPHICS.md](docs/GRAPHICS.md#texture-filters), [compared with DuckStation](docs/GRAPHICS.md#compared-with-duckstation)) | ✅ |
 | Anti-aliasing: SSAA up to 16× (every renderer), MSAA 2x/4x/8x (GPU renderers), FXAA (every renderer) | ✅ |
 | AMD FSR 1.0 window scaling (any GPU; OpenGL, Vulkan, Direct3D 10–12) and AMD FidelityFX CAS sharpening (OpenGL, Vulkan, Direct3D 9–12), in builds made with AMD's code ([BUILD.md](docs/BUILD.md#amd-fidelityfx-fsr-10-and-cas)) | ✅ |
 | Anisotropic filtering up to 16x and dynamic resolution (GPU renderers) | ✅ |
-| Scene effects (GPU renderers, off by default): ambient occlusion and bounced light, sun shadows, reflections, highlights by surface, fog and light shafts, clouds, rain and snow, TAA/TSR/SMAA, motion blur, depth of field, bloom and lens effects, `.hdr` sky, `.cube` colour tables; the HUD stays sharp over them ([GRAPHICS.md](docs/GRAPHICS.md#scene-effects)) | ✅ four tracks checked |
-| The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks, smoke, fire and the tornado in their place, behind what stands before them; reflection probe and ray tracing on any card (OpenGL, Vulkan, Direct3D 10–12), by its ray tracing units on Direct3D 12 and Vulkan; models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ four tracks checked |
-| Every game mode to its end: results, points, trophies, everything that is unlocked, the 21 tracks ([table](#game-modes)) | ✅ by program; whole races by hand in a window pending |
-| Physical controller testing, Windows 7/8/11, clean `.deb` install | ⏳ |
+| Scene effects (GPU renderers, off by default): ambient occlusion and bounced light, sun shadows, reflections, highlights by surface, fog and light shafts, clouds, rain and snow, TAA/TSR/SMAA, motion blur, depth of field, bloom and lens effects, `.hdr` sky, `.cube` colour tables; the HUD stays sharp over them ([GRAPHICS.md](docs/GRAPHICS.md#scene-effects)) | ✅ pictures of the 21 tracks checked; whole races by eye pending |
+| The 3D built again while the game runs (GPU renderers, off by default): depth buffer, curved cars and track, relief, draw distance, grass, tyre marks, smoke, fire and the tornado in their place, behind what stands before them; reflection probe and ray tracing on any card (OpenGL, Vulkan, Direct3D 10–12), by its ray tracing units on Direct3D 12 and Vulkan; models of your own ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again), [MODS.md](docs/MODS.md#asset-packs)) | ✅ pictures of the 21 tracks checked; whole races by eye pending |
+| The same race as on another emulator with the console's BIOS, step by step and byte by byte: the 21 tracks, Time Trial, split screen, a DualShock, a whole championship, the music ([how to repeat it](docs/TESTS.md#against-another-emulator-ref_comparepy)) | ✅ |
+| Every game mode to its end: results, points, trophies, everything that is unlocked, the nine hidden vehicles, the 21 tracks ([table](#game-modes)) | ✅ by program; whole races by hand in a window pending |
+| `.deb` installed on a clean Debian 13 and Ubuntu 26.04, started and removed ([results](docs/TESTS.md#linux)) | ✅ in containers |
+| Physical controllers ([the test by hand](docs/CONTROLLERS.md#the-test-by-hand)), Windows 7/8/11, Linux on a real graphics card | ⏳ |
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
 | PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12 | ✅ |
 
-Last verification (2026-12-31, branch `claude-features-v7`, Windows, GCC
+Last verification (2027-01-01, branch `claude-features-v8`, Windows, GCC
 16.2 + SDL3, warnings as errors): every program builds, all 12 test programs
-pass, and the game suite with the reference disc (8,894 checks with
+pass, and the game suite with the reference disc (9,321 checks with
 `NR_TEST_GEOMETRY=1`) reproduces the golden VRAM checksums (`boot400=9B2E1255`,
 `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`)
-and those of the results, points, unlocks and records of 59 races ended, with the
-native routines and without them. The CI (MSVC, and GCC on Linux with the
-sanitizers) is green on the same branch. The GPU renderers
-were compared with each other on 2026-12-30 in 20 scenes, Vulkan and ray tracing by the card
+and those of the results, points, unlocks and records of 70 races ended, with the
+native routines and without them, and gives the same values on Debian 13 and
+Ubuntu 26.04. Step by step the races are those of the reference emulator
+([TESTS.md](docs/TESTS.md#against-another-emulator-ref_comparepy)). The GPU renderers
+were compared on all 21 tracks the same day, and with each other on 2026-12-30 in 20 scenes, Vulkan and ray tracing by the card
 included, and in 8 with DLSS, FSR 2 and FSR 3, without a failure (numbers in
-[GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-30)). All of it ran within a
+[GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-30)). Each tool keeps to a
 quarter of the processor and of the graphics card
 ([TESTS.md](docs/TESTS.md#measured-2026-12-28)).
 The complete list of differences
@@ -152,7 +156,9 @@ what stays open, is in [docs/STATUS.md](docs/STATUS.md#game-modes).
 | Wild Card Cup, EA Cup (EA Sports Car), Fast Track | ✅ |
 | Teams: Cyber Driver, two players as a team, two teams | ✅ |
 | Time Trial, Showdown | ✅ |
-| Two players: Single Race, championship, Time Trial, Showdown | ✅ |
+| Two players: Single Race, championship, Time Trial, Showdown; a race of four laps driven whole on the split screen | ✅ |
+| The nine hidden vehicles: picked up on their tracks, kept on the memory card | ✅ |
+| Compared with another emulator, step by step: 21 tracks, a championship, two players | ✅ |
 | Showcase (four videos), Hall of Champs, password | ✅ |
 | Memory card: the game asks to save what was won (with No chosen, as in the original) and loads it by itself when switched on | ✅ |
 | Any of them by a person in a window, whole races | ⏳ |
@@ -169,8 +175,8 @@ points and unlocks included.
 |---|---|
 | Windows 10 (x86-64) | built with MinGW-w64 GCC and SDL3; boot to race verified; every renderer starts |
 | Windows 7 SP1 / 8.x / 11 | supported by the code (Windows 7 API level); not tested on real hardware |
-| Linux (x86-64) | GCC and Clang, SDL3 or SDL2; unit tests and sanitizers pass in CI (2026-12-15); boot to race verified with OpenGL (Mesa) in earlier builds; the Vulkan renderer not run there yet |
-| Debian 13 / Ubuntu 26.04 | `.deb` built for both; not yet installed on a clean system |
+| Linux (x86-64) | GCC and Clang, SDL3 or SDL2; the whole test suite with the disc gives the values of Windows, OpenGL and Vulkan draw the same (Mesa without a graphics card, 2027-01-01); a real graphics card not tried yet |
+| Debian 13 / Ubuntu 26.04 | one `.deb` for both: installed on clean systems (containers), the game started from the launcher with OpenGL and Vulkan, removed without a trace |
 | macOS | not supported |
 
 ## Why is there still a MIPS interpreter?
@@ -266,11 +272,11 @@ screen, F12 = screenshot (local, personal use). Controllers:
 
 **Debian/Ubuntu package:** `scripts/build_deb.sh` (or
 `scripts\build_deb_docker.bat` on Windows with Docker) writes
-`dist/nrengine_0.0.5~alpha_<arch>.deb`; install it with
+`dist/nrengine_0.0.6~alpha_<arch>.deb`; install it with
 `sudo apt install ./dist/nrengine_*.deb` and run `nrlauncher`.
 
 **Game tests:** `NR_DISC=<your .cue> build/nrtests` adds the regression tests
-with your disc (about 9 minutes, within a quarter of the processor). Everything else, including the CMake
+with your disc (about 13 minutes, within a quarter of the processor). Everything else, including the CMake
 options, is in [docs/BUILD.md](docs/BUILD.md) and [docs/TESTS.md](docs/TESTS.md).
 
 ## How it works
@@ -368,6 +374,10 @@ this repository):
   (andreigor17) — notes on the game's texture pages, track centre line, car
   roster and RAM map, each checked again on this engine
   ([FORMATS.md](docs/FORMATS.md), [RAM_MAP.md](docs/RAM_MAP.md)).
+- **[DuckStation](https://github.com/stenzek/duckstation)** (Connor McLaughlin) —
+  the reference the engine is compared with step by step, over its GDB server
+  (`scripts/ref_compare.py`), and the yardstick for its picture
+  (`scripts/picture_compare.py`). It is not part of this repository.
 - **MAME** — the CHD format; `chdman` was used to make test images.
 - **[Steam Audio](https://github.com/ValveSoftware/steam-audio)** (Valve,
   Apache-2.0) — optional second engine of the 3D sound, loaded at run time;

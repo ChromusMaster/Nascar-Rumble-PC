@@ -130,7 +130,9 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `video.show_fps` | 0 | 1 = frame-rate counter |
 | `video.internal_resolution` … `video.widescreen` | — | picture enhancements: see [GRAPHICS.md](GRAPHICS.md) |
 | `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (OpenGL, Vulkan, Direct3D 10/11/12; builds with `NR_FSR`): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10) |
-| `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 on the GPU renderers, with `video.texture_filter` 1 or 2: see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering) |
+| `video.texture_filter`, `video.sprite_filter` | `nearest` | textures of the 3D, and the 2D (letters, HUD, menus): `nearest` (console), `bilinear`, `edges` (smooth outlines): see [GRAPHICS.md](GRAPHICS.md#texture-filters) |
+| `video.film_smoothing` | `0` | 1 = films without the marks of their compression: see [GRAPHICS.md](GRAPHICS.md#films) |
+| `video.anisotropy` | `1` | anisotropic filtering 2/4/8/16 on the GPU renderers, with `video.texture_filter` `bilinear` or `edges`: see [GRAPHICS.md](GRAPHICS.md#anisotropic-filtering) |
 | `video.cas`, `video.cas_sharpness` | `0`, `0.5` | AMD FidelityFX CAS (OpenGL, Vulkan, Direct3D 9/10/11/12; builds with `NR_CAS`): see [GRAPHICS.md](GRAPHICS.md#amd-fidelityfx-cas) |
 | `video.msaa` | `1` | MSAA 2/4/8 on the GPU renderers: see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
 | `video.fxaa` | `0` | FXAA on the picture (every renderer): see [GRAPHICS.md](GRAPHICS.md#anti-aliasing-ssaa-and-msaa) |
@@ -143,7 +145,8 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `input.port2` | 0 | 1 = a controller is plugged into port 2 (2 players) |
 | `pad1.device`, `pad2.device` | `auto` | `auto`, `none`, `sdl:...`, `hid:...` |
 | `pad1.<button>`, `pad2.<button>` | — | controller bindings (empty = default) |
-| `pad1.left_stick_dpad` | 1 | left stick also moves the D-pad |
+| `pad1.type`, `pad2.type` | `auto` | what the game finds in the port: `dualshock` (sticks and vibration), `digital`, or `auto`: a DualShock when the controller has two sticks ([CONTROLLERS.md](CONTROLLERS.md#dualshock-or-digital)) |
+| `pad1.left_stick_dpad` | 1 | left stick also moves the D-pad (digital controller only; a DualShock steers with it) |
 | `engine.native_overrides` | 1 | 0 = run only the original code |
 | `engine.native_trials` | 0 | 1 = also run the experimental native race routines (alpha: problems are expected); the call, decline and stepped counts are logged on exit. Needs `engine.native_overrides = 1`. The race profiler ignores it |
 | `engine.gpu_timing_model` | 1 | 0 = instant GPU (diagnostics; changes the game's pace) |
@@ -260,6 +263,7 @@ nrengine_headless [options] [disc image .cue/.bin/.iso/.chd]
 | `--config FILE` | configuration file (default: `nrengine.ini` in the user folder) |
 | `--memcard1 FILE`, `--memcard2 FILE` | memory cards (`""` = none) |
 | `--pad2` | controller in port 2 |
+| `--pad1-type TYPE`, `--pad2-type TYPE` | `auto`, `digital` or `dualshock` |
 | `--gamedata DIR`, `--list-discs` | `gamedata` folder / list the images found |
 | `--language NAME`, `--mod LIST` | language and other mods ([MODS.md](MODS.md)) |
 | `--dump-assets DIR` | write the textures and sounds the game uses to DIR, named for an asset pack ([MODS.md](MODS.md#asset-packs)) |
@@ -267,11 +271,11 @@ nrengine_headless [options] [disc image .cue/.bin/.iso/.chd]
 | `--audio KEY=VALUE` | an `[audio]` setting ([AUDIO.md](AUDIO.md)), e.g. `--audio spatial=headphones` |
 | `--gte-log A,B`, `--voice-log A,B` | diagnostics: every perspective transform of frames A and B, the sounding SPU voices of frames A to B (local analysis; outputs stay on your PC) |
 | `--renderer R` | renderer name (headless always draws with the software renderer) |
-| `--internal-res N`, `--aa N`, `--true-color`, `--no-dither`, `--filter N`, `--scaling M`, `--postfx M`, `--tonemap M`, `--pgxp`, `--widescreen` | picture enhancements |
+| `--internal-res N`, `--aa N`, `--true-color`, `--no-dither`, `--filter F`, `--sprite-filter F`, `--film-smoothing`, `--scaling M`, `--postfx M`, `--tonemap M`, `--pgxp`, `--widescreen` | picture enhancements |
 | `--cas S`, `--fsr-sharpness S` | AMD CAS strength (0 = off) and FSR 1.0 sharpening, with `--scaling fsr1` (GPU renderers in a window; ignored by the headless runner) |
 | `--scene KEY=VALUE` | a `[scene]` setting, e.g. `preset=high`, `weather=rain` (GPU renderers) |
 | `--msaa N`, `--fxaa` | MSAA (GPU renderers) and FXAA (every renderer); ignored by the headless runner |
-| `--anisotropy N` | anisotropic filtering 2/4/8/16 with `--filter 1` or `2` (GPU renderers); ignored by the headless runner |
+| `--anisotropy N` | anisotropic filtering 2/4/8/16 with `--filter bilinear` or `edges` (GPU renderers); ignored by the headless runner |
 | `--upscaler U`, `--upscale-mode M`, `--dlss-model M` | DLSS and FSR 2/3/4 (Direct3D 12, Vulkan; ignored by the headless runner) |
 | `--scale N`, `--fullscreen` | size of the window and full screen; ignored by the headless runner |
 | `--fps MODE` | `original`, `20`, `30`, `60` |
@@ -307,8 +311,10 @@ comma-separated list of
 `select,start,up,right,down,left,l2,r2,l1,r1,triangle,circle,cross,square`.
 For port 2 add `| buttons` (e.g. `100 cross | start`). The state holds until
 the next line. Lines out of frame order are sorted (with a warning), keeping
-the file order of lines on the same frame. Example (skips screens and
-accelerates):
+the file order of lines on the same frame. With a DualShock in the port
+(`--pad1-type dualshock`) `stick=X,Y` among the buttons puts its left stick
+there: 0 to 255, 128 in the middle (e.g. `4700 cross,stick=40,128`). Example
+(skips screens and accelerates):
 
 ```
 3610 cross

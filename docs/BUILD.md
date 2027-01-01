@@ -15,6 +15,7 @@ compiler. No game file is needed to build or to run the unit tests.
 | `nrtool` | no | inspection of your disc image (identification, CRC32, file list, disassembly, translation template) |
 | `nrtests` and `nr_*` | no (`nr_sdl_tests`: yes) | unit and regression tests, plus the game tests when `NR_DISC` points at your disc image |
 | `nr_render_check` | yes | compares the renderers with each other without showing a window; needs your disc image and a graphics card ([TESTS.md](TESTS.md#renderers-against-each-other-nr_render_check)) |
+| `nr_gdb` | no | the engine behind the GDB remote protocol, for the comparison with another emulator ([TESTS.md](TESTS.md#against-another-emulator-ref_comparepy)) |
 
 ## Development rules
 
@@ -164,7 +165,7 @@ button.
 cd build
 ctest --output-on-failure                     # every test program, no game data needed
 ./nrtests                                     # the main unit tests alone
-NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also the game tests with your disc (about 13 min)
+NR_DISC="/path/NASCAR Rumble (USA).cue" ./nrtests   # also the game tests with your disc (about 15 min)
 ```
 
 ### 3.6 Install system-wide without a package
@@ -270,7 +271,7 @@ Package details:
 | Section / priority | `games` / `optional` |
 | Depends | computed by `dpkg-shlibdeps` (libc6, libsdl3-0) |
 | Recommends | `fontconfig`, `fonts-noto-cjk` |
-| Suggests | `libgl1` (OpenGL driver), `libvulkan1`, `mesa-vulkan-drivers` (Vulkan) |
+| Suggests | `libgl1`, `libegl1` (OpenGL driver), `libvulkan1`, `mesa-vulkan-drivers` (Vulkan) |
 | Maintainer | `NR_DEB_MAINTAINER` (set a real "Name <e-mail>" before distributing) |
 | Maintainer scripts | `postinst` reloads the udev rules and the icon cache |
 

@@ -7,7 +7,7 @@
 bool nr_postfx_needed(const nr_gfx_settings *s)
 {
     return s->post_fx != GFX_FX_OFF || s->tonemap != GFX_TM_OFF || s->brightness != 0.0f || s->contrast != 1.0f ||
-           s->saturation != 1.0f || s->gamma != 1.0f || s->scaling == GFX_SCALE_SHARP_BILINEAR;
+           s->saturation != 1.0f || s->gamma != 1.0f || s->scaling == GFX_SCALE_SHARP_BILINEAR || s->scaling == GFX_SCALE_LANCZOS;
 }
 
 typedef struct {
@@ -45,6 +45,42 @@ static void bilinear(const job *j, float tx, float ty, float c[3])
     for (i = 0; i < 3; i++) c[i] = (a[i] * (1 - ax) + b[i] * ax) * (1 - ay) + (cc[i] * (1 - ax) + d[i] * ax) * ay;
 }
 
+/* Lanczos with two lobes: sharper than bilinear; widened when the picture gets
+ * smaller, so that nothing of it is skipped; kept between the texels around
+ * the place, so that it leaves no halos */
+static float lobe(float x)
+{
+    float p;
+    x = fabsf(x);
+    if (x < 1e-4f) return 1.0f;
+    if (x >= 2.0f) return 0.0f;
+    p = 3.14159265f * x;
+    return 2.0f * sinf(p) * sinf(p * 0.5f) / (p * p);
+}
+
+static void lanczos(const job *j, float tx, float ty, float c[3])
+{
+    const float cx = tx - 0.5f, cy = ty - 0.5f;
+    float rx = (float)j->sw / (float)j->dw, ry = (float)j->sh / (float)j->dh, lo[3] = { 1, 1, 1 }, hi[3] = { 0, 0, 0 }, sum = 0.0f, t[3];
+    int x0, y0, nx, ny, x, y, i;
+    rx = rx < 1.0f ? 1.0f : rx > 3.0f ? 3.0f : rx; ry = ry < 1.0f ? 1.0f : ry > 3.0f ? 3.0f : ry;
+    x0 = (int)floorf(cx - 2.0f * rx) + 1; y0 = (int)floorf(cy - 2.0f * ry) + 1;
+    nx = (int)ceilf(4.0f * rx); ny = (int)ceilf(4.0f * ry);
+    c[0] = c[1] = c[2] = 0.0f;
+    for (y = y0; y < y0 + ny; y++) {
+        const float wy = lobe(((float)y - cy) / ry);
+        for (x = x0; x < x0 + nx; x++) {
+            const float w = wy * lobe(((float)x - cx) / rx);
+            fetch(j, x, y, t);
+            sum += w;
+            for (i = 0; i < 3; i++) c[i] += w * t[i];
+            if (fabsf((float)x - cx) < rx && fabsf((float)y - cy) < ry)
+                for (i = 0; i < 3; i++) { if (t[i] < lo[i]) lo[i] = t[i]; if (t[i] > hi[i]) hi[i] = t[i]; }
+        }
+    }
+    for (i = 0; i < 3; i++) { c[i] /= sum; c[i] = c[i] < lo[i] ? lo[i] : c[i] > hi[i] ? hi[i] : c[i]; }
+}
+
 static void sample(const job *j, float u, float v, float c[3])
 {
     float tx = u * (float)j->sw, ty = v * (float)j->sh;
@@ -65,6 +101,9 @@ static void sample(const job *j, float u, float v, float c[3])
         bilinear(j, fx + sx, fy + sy, c);
         break;
     }
+    case GFX_SCALE_LANCZOS:
+        lanczos(j, tx, ty, c);
+        break;
     default:
         bilinear(j, tx, ty, c);
         break;
@@ -79,6 +118,38 @@ static inline float hash_noise(u32 x, u32 y, u32 f)
     return (float)(h & 0xFFFF) / 65535.0f - 0.5f;
 }
 
+/* The tube of a television, in linear light: the beam draws each line of the
+ * console as a round spot that grows with its brightness, so dark places show
+ * the gaps between the lines and bright ones close them; the three phosphors
+ * stand in stripes of a pixel. Lines and stripes give back what they take, so
+ * the picture keeps its brightness; what would pass white goes to the other
+ * colours. column: which stripe. */
+static void crt(const job *j, float u, float v, int column, float k, float c[3])
+{
+    const float S = (float)j->sh / (float)j->native_h, ln = v * (float)j->native_h - 0.5f, l0 = floorf(ln), x = u * (float)j->sw;
+    float sum[3] = { 0, 0, 0 }, plain[3], over = 0.0f;
+    int n, i, q;
+    for (n = -1; n < 3; n++) {
+        const float l = l0 + (float)n, d = ln - l;
+        float line[3] = { 0, 0, 0 }, t[3], s, w, at = l < 0.0f ? 0.0f : l > (float)(j->native_h - 1) ? (float)(j->native_h - 1) : l;
+        for (i = -2; i < 3; i++) {
+            const float o = 0.5f * (float)i;
+            w = expf(-2.47f * o * o) * 0.445f;
+            bilinear(j, x + o * S, (at + 0.5f) * S, t);
+            for (q = 0; q < 3; q++) line[q] += w * nr_gfx_srgb_to_linear(t[q]);
+        }
+        s = 0.30f + 0.22f * sqrtf(0.2126f * line[0] + 0.7152f * line[1] + 0.0722f * line[2]);
+        w = expf(-0.5f * d * d / (s * s)) * (0.3989f / s);
+        for (q = 0; q < 3; q++) sum[q] += w * line[q];
+    }
+    for (q = 0; q < 3; q++) {
+        sum[q] *= q == column ? 1.5f : 0.75f;
+        if (sum[q] > 1.0f) { over += (sum[q] - 1.0f) * 0.333f; sum[q] = 1.0f; }
+    }
+    sample(j, u, v, plain);
+    for (q = 0; q < 3; q++) c[q] = plain[q] + (nr_gfx_linear_to_srgb(sum[q] + over > 1.0f ? 1.0f : sum[q] + over) - plain[q]) * k;
+}
+
 static void pixel(const job *j, int x, int y, float c[3])
 {
     const nr_gfx_settings *s = j->s;
@@ -91,7 +162,8 @@ static void pixel(const job *j, int x, int y, float c[3])
         u = 0.5f + cx * warp; v = 0.5f + cy * warp;
         if (u < 0 || u > 1 || v < 0 || v > 1) { c[0] = c[1] = c[2] = 0; return; }
     }
-    sample(j, u, v, c);
+    if (s->post_fx == GFX_FX_CRT) crt(j, u, v, x % 3, k, c);
+    else sample(j, u, v, c);
     switch (s->post_fx) {
     case GFX_FX_SHARPEN: {
         float tx = u * (float)j->sw, ty = v * (float)j->sh, n[3], acc[3] = { 0, 0, 0 };
@@ -103,16 +175,10 @@ static void pixel(const job *j, int x, int y, float c[3])
         for (i = 0; i < 3; i++) c[i] = c[i] + 0.6f * k * (c[i] - acc[i] * 0.25f);
         break;
     }
-    case GFX_FX_CRT:
     case GFX_FX_SCANLINES: {
         float line = v * (float)j->native_h, f = line - floorf(line);
-        float sl = 1.0f - (s->post_fx == GFX_FX_CRT ? 0.45f : 0.35f) * k * (0.5f - 0.5f * cosf(f * 6.2831853f + 3.1415927f));
+        float sl = 1.0f - 0.35f * k * (0.5f - 0.5f * cosf(f * 6.2831853f + 3.1415927f));
         for (i = 0; i < 3; i++) c[i] *= sl;
-        if (s->post_fx == GFX_FX_CRT) {
-            int m = x % 3;
-            for (i = 0; i < 3; i++) c[i] *= (i == m) ? 1.0f + 0.15f * k : 1.0f - 0.10f * k;
-            for (i = 0; i < 3; i++) c[i] *= 1.0f + 0.12f * k;   /* compensate the mask's darkening */
-        }
         break;
     }
     case GFX_FX_COLOR_GRADE: nr_gfx_color_grade(c, k); break;

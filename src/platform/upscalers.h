@@ -28,7 +28,7 @@ typedef struct { void *image, *view; } nr_ups_image;
  * are ready for shaders that are not pixel shaders, the output for unordered
  * access. Vulkan: SHADER_READ_ONLY_OPTIMAL and GENERAL */
 typedef struct {
-    int view;                          /* 0 or 1: each keeps its own history */
+    int view;                          /* 0 to 3 (nr_fx_up.view): each keeps its own history */
     nr_ups_image color, depth, motion; /* RGBA16F linear, R32F (near = 1, far = 0), RGBA16F in input pixels, towards
                                         * the frame before */
     nr_ups_image mask;                 /* RGBA16F, red: where the picture before is of little use (0 to 1) */

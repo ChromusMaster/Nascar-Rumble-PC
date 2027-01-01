@@ -2,15 +2,82 @@
 
 All notable changes to NR Engine. Dates are YYYY-MM-DD. The numbering
 restarted at 0.0.4-alpha01 (builds 0.1.0 to 0.3.3 were internal); the Debian
-package uses the epoch `1:` so that `1:0.0.5~alpha` replaces 0.3.x and
-0.0.4.
+package uses the epoch `1:` so that `1:0.0.6~alpha` replaces 0.3.x, 0.0.4 and
+0.0.5.
 
-Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
+Tags: `0.0.5-alpha` is the merge of `claude-features-v7` into `main` (61fc9d8,
+2026-12-31) and holds every section marked 0.0.5-alpha below; it is a mark in the
+history, not a release. `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 `0.0.4-alpha` points to ce3e705 (the 0.3.3 merge) and `0.0.3-alpha` to
 853f853 (a commit of the `fix/0.3.2-memcard-seam` branch that is not in
 `main`); both are kept so that existing links and releases keep working.
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v7`, merged into `main` on 2026-12-31)
+## Unreleased (0.0.6-alpha; branch `claude-features-v8`, merged into `main` on 2027-01-01)
+
+- Version 0.0.6-alpha (Debian `1:0.0.6~alpha`).
+- **Sharper picture**, after a comparison with DuckStation at the same moments of the same
+  races ([what was found](docs/GRAPHICS.md#compared-with-duckstation)); all of
+  it is this engine's own code:
+  - texture filter **`edges`** (launcher: Smooth outlines): clean curves instead of stairs in
+    lettering, logos, lines and outlines, while photographs stay as soft as with
+    the bilinear filter ([how](docs/GRAPHICS.md#texture-filters)). Every
+    renderer but Direct3D 9, which draws it as bilinear;
+  - the 2D has a filter of its own, `video.sprite_filter`: letters, HUD and menus
+    no longer depend on that of the 3D. `video.texture_filter` takes names now;
+    the old numbers still work;
+  - `video.film_smoothing`: the films without the grid of their blocks and the
+    stairs along coloured edges;
+  - `video.scaling = lanczos`: sharper than bilinear, without halos, and clean
+    when the picture is larger than the window;
+  - the television effect (`crt`) was written again: lines that grow with the light,
+    stripes of phosphor, and no loss of brightness;
+  - scene effects: dark paint no longer reflects the sky as if it were glass (a
+    blue patch on the bumper), and paint reflects a little less.
+- `scripts/picture_compare.py` takes the same pictures of the game from this
+  engine and from DuckStation ([TESTS.md](docs/TESTS.md#the-same-pictures-from-another-emulator-picture_comparepy)).
+- **DualShock.** The game finds a controller with two sticks and two motors when
+  the player's has them: the left stick steers as far as it is pushed, and the
+  controller shakes as the game wants it. New settings `pad1.type` and
+  `pad2.type` (`auto`, `dualshock`, `digital`; launcher: Controls), options
+  `--pad1-type` and `--pad2-type`, `stick=X,Y` in input scripts. The launcher
+  shows where the sticks are and has a button that tests the motors
+  ([CONTROLLERS.md](docs/CONTROLLERS.md#dualshock-or-digital)). Before, the
+  engine only offered a digital controller, and its documents said wrongly that the
+  game reads nothing else.
+- **Compared with another emulator, step by step.** `scripts/ref_compare.py`
+  runs the same race here and in DuckStation with the console's own BIOS and compares
+  every byte that decides how it goes on: 1,400 steps of a race with six cars,
+  Time Trial, split screen, a DualShock, 300 steps on each of the 21 tracks, a
+  whole championship with its points and unlocks, and the music. All the same
+  ([TESTS.md](docs/TESTS.md#against-another-emulator-ref_comparepy)).
+- Fixed, found by that comparison: the engine's own kernel destroyed five
+  instructions of the game while it started (`80080028`, in the code of the Controller
+  screen). The game patches the console's kernel for its memory card; two
+  words it reads there to find the place led into the game itself.
+- Fixed: the rear-view mirror (R1) with DLSS or FSR made the upscaler start again
+  twice per picture, and TAA and the exposure begin anew: up to four times the time
+  for a picture that flickered. The mirror has a memory of its own now
+  ([GRAPHICS.md](docs/GRAPHICS.md#validation-2026-12-28-1)).
+- Fixed: after the music of a race the drive reads on into the files of other
+  tracks, and the engine took the last one for the track of the race: baked
+  light, ray tracing and the 3D sound could use the wrong one. It goes by the
+  name of the file the game keeps now.
+- **Linux, run at last** (Debian 13 and Ubuntu 26.04 in containers): unit tests,
+  the whole suite with the disc, OpenGL against Vulkan, the package
+  installed on a clean system, started and removed
+  ([TESTS.md](docs/TESTS.md#linux)). Two faults fixed there: ray tracing by Vulkan's ray
+  queries saw nothing with Mesa's driver for computers without a graphics card;
+  and where the X server offers SDL no picture format for OpenGL over GLX, the
+  window is opened over EGL.
+- The nine hidden vehicles were picked up, one by one, on the running game, and found
+  again on the memory card ([TRACKS.md](docs/TRACKS.md#the-nine-hidden-vehicles)).
+- `nrtests` has three runs more: the hidden vehicles, every button of a race with
+  the sticks and the motors, and a race of two players driven whole on a split
+  screen. New unit tests: the protocol of both controllers, the mirror, the
+  track of the race; `nr_sdl_tests` goes through every button, the sticks and the
+  motors of a virtual controller.
+
+## 0.0.5-alpha (branch `claude-features-v7`, merged into `main` on 2026-12-31)
 
 - The lost truck (`game.lost_truck`) has the name of its driver, **Jay
   Sauter**, instead of the placeholder "Lost Truck". The game gives no name for
@@ -34,7 +101,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   also counts with two players; the questions before saving have No chosen
   ([TROPHIES.md](docs/TROPHIES.md), [SAVES.md](docs/SAVES.md)).
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v6`, merged into `main` on 2026-12-31)
+## 0.0.5-alpha (branch `claude-features-v6`, merged into `main` on 2026-12-31)
 
 - Three findings of GitHub's code scanning (CodeQL):
   - the launcher gave texts that may come from a translation file
@@ -78,7 +145,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   - [FORMATS.md](docs/FORMATS.md): purpose of the resource types; speech plays
     at 11,025 Hz.
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v5`, merged into `main` on 2026-12-30)
+## 0.0.5-alpha (branch `claude-features-v5`, merged into `main` on 2026-12-30)
 
 - Fixed, from the user's six recordings of replays (2026-12-29), all of them
   with the scene effects on ([GRAPHICS.md](docs/GRAPHICS.md#the-3d-built-again)):
@@ -121,7 +188,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   Before, each script and compiler had a folder of its own
   ([BUILD.md](docs/BUILD.md#32-build-with-the-helper-script)).
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v4`, merged into `main` on 2026-12-28)
+## 0.0.5-alpha (branch `claude-features-v4`, merged into `main` on 2026-12-28)
 
 - Fixed: 3D sound in split screen. The game plays every sound of a two-player
   race once for each player; both were placed around player 1's camera. Now
@@ -174,7 +241,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
 - `scripts/limit.py` finds the program through `PATH` (Windows took WSL's
   `bash` instead of Git's).
 
-## Unreleased (0.0.5-alpha; branch `claude-features-v3`, merged into `main` on 2026-12-28)
+## 0.0.5-alpha (branch `claude-features-v3`, merged into `main` on 2026-12-28)
 
 - Scene effects on the five GPU renderers (`[scene]` in `nrengine.ini`,
   `--scene KEY=VALUE`, the launcher's Scene tab; all off by default): SSAO and
@@ -222,7 +289,7 @@ Tags: `0.0.4-alpha01` is the commit that sets that version (f9d0ad8).
   area skipped: 674 to 390 draw calls per frame in a race, same pixels.
 - Unused code is left out of the programs (`NR_DROP_UNUSED`).
 
-## Unreleased (0.0.5-alpha; branch `claude-features`, merged into `main` on 2026-12-22)
+## 0.0.5-alpha (branch `claude-features`, merged into `main` on 2026-12-22)
 
 - AMD FSR 1.0 and AMD FidelityFX CAS work on the GPU renderers in builds
   made with AMD's reference code (`-DNR_FSR=ON -DNR_FSR_SDK_DIR=<folder>`,

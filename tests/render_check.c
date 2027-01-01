@@ -9,6 +9,8 @@
  *     --ref DIR        compares with pictures written by --save: not a pixel may differ
  *     --out DIR        writes the pictures of what failed
  *     --height N       lines of the pictures (default 720)
+ *     --lead N         fields run before the first one drawn (default 90)
+ *     --last N         with --save: also the pictures of the last N fields, each in a folder of its own
  *     --fresh 1        starts the renderers again for every case (slower; the pictures must be the same)
  *   NR_DISC            the user's own disc image (.cue)
  *   NR_TEST_CACHE      folder for snapshots of the game, made on the first run.
@@ -22,6 +24,7 @@
  * differ in a setting ("d3d12+rt_dxr=0"): both draw at the same clock of the
  * card, so their times can be compared even though it runs slowly. */
 #define SDL_MAIN_HANDLED
+#include "play.h"
 #include "app/app.h"
 #include "app/scene_light.h"
 #include "common/paths.h"
@@ -41,16 +44,18 @@
 #include <SDL_main.h>
 #endif
 
-#define LEAD 90           /* fields run before the first one drawn: tyre marks, the ride of the cars */
+#define LEAD 90           /* --lead: fields run before the first one drawn: tyre marks, the ride of the cars */
 #define TARGETS 12
 #define STRAY 32          /* pixels of a picture that may pass the tolerance: the APIs round the edge of a
                            * polygon or of a texel differently now and then (1 in 20,000 pixels) */
-#define WORDS 64
+#define WORDS 120
+/* Mesa without a card (llvmpipe, lavapipe) rounds them differently a little more often */
+static int stray(const nr_vbackend *b) { return strstr(b->description, "llvmpipe") ? STRAY * 10 : STRAY; }
 
 /* tolerance: largest difference allowed; db: instead, how close the last
  * picture has to come to the first renderer's (upscalers against a
  * supersampled picture) */
-typedef struct { char name[64], script[64], renderers[300], options[900]; int frame, drawn, tolerance, line; double db; } rcase;
+typedef struct { char name[64], script[64], renderers[300], options[1500]; int frame, drawn, tolerance, line; double db; } rcase;
 
 typedef struct {
     char label[120], api[16];
@@ -114,6 +119,8 @@ static double card_worked(u64 t0)
 
 /* ------------------------------------------------------------ cases */
 
+static int g_lead = LEAD, g_last;
+
 static char *trim(char *s)
 {
     char *e = s + strlen(s);
@@ -126,7 +133,7 @@ static char *trim(char *s)
 static int read_cases(const char *path, rcase *c, int max)
 {
     FILE *f = nr_fopen(path, "r");
-    char line[2000];
+    char line[2600];
     int n = 0, no = 0;
     if (!f) { fprintf(stderr, "cannot read %s\n", path); return -1; }
     while (n < max && fgets(line, sizeof(line), f)) {
@@ -152,7 +159,7 @@ static int read_cases(const char *path, rcase *c, int max)
         nr_strlcpy(c[n].renderers, trim(part[5]), sizeof(c[n].renderers));
         nr_strlcpy(c[n].options, trim(part[6]), sizeof(c[n].options));
         c[n].line = no;
-        if (c[n].frame <= LEAD + c[n].drawn || c[n].drawn < 2) { fprintf(stderr, "%s:%d: frame or drawn out of range\n", path, no); fclose(f); return -1; }
+        if (c[n].frame <= g_lead + c[n].drawn || c[n].drawn < 2) { fprintf(stderr, "%s:%d: frame or drawn out of range\n", path, no); fclose(f); return -1; }
         n++;
     }
     fclose(f);
@@ -191,15 +198,32 @@ static void field(nr_app *a)
     if (a->light) nr_scene_light_sync(a->light);
 }
 
+/* script "drive-L.T": a race on track T of locale L (both from 0), chosen in
+ * the menus and driven by tests/play.c, which steers along the road */
+static bool drive_to(nr_app *a, const char *script, int from)
+{
+    static const u8 k_open[5] = { 1, 2, 1, 1, 1 };            /* Pro, every locale, the three bonus tracks */
+    if (!a->frame) {
+        play_mode m = { KIND_SINGLE, CLASS_ROOKIE, script[6] - '0', script[8] - '0' };
+        int i;
+        if (!play_boot(a)) return false;
+        for (i = 0; i < 5; i++) psx_ram_w8(a->p, PLAY_PROGRESS + (u32)i, k_open[i]);
+        if (!play_choose(a, &m)) return false;
+    }
+    if ((int)a->frame < from) play_drive(a, from - (int)a->frame);
+    return (int)a->frame == from;
+}
+
 /* starts the game at `from`: from the snapshot of that frame, or runs there
  * from the nearest one before (or from power-on) and keeps it */
 static bool start(nr_app *a, const rcase *c, const char *scripts, const char *disc, int from)
 {
-    static char script[1200], state[1200], opts[900];
+    static char script[1200], state[1200], opts[1500];
     const char *cache = getenv("NR_TEST_CACHE");
     char *argv[WORDS + 16], *w[WORDS], none[] = "", name[128];
     search s;
     int argc = 0, i, n;
+    const bool drive = strlen(c->script) == 9 && strncmp(c->script, "drive-", 6) == 0;
     memset(a, 0, sizeof(*a));
     snprintf(name, sizeof(name), "%s.txt", c->script);
     nr_path_join(script, sizeof(script), scripts, name);
@@ -209,7 +233,7 @@ static bool start(nr_app *a, const rcase *c, const char *scripts, const char *di
     argv[argc++] = (char *)disc;
     argv[argc++] = (char *)"--config"; argv[argc++] = none;      /* not the settings of whoever runs this */
     argv[argc++] = (char *)"--memcard1"; argv[argc++] = none;
-    argv[argc++] = (char *)"--input-script"; argv[argc++] = script;
+    if (!drive) { argv[argc++] = (char *)"--input-script"; argv[argc++] = script; }
     for (i = 0; i < n; i++) argv[argc++] = w[i];
     nr_options_default(&a->opt);
     if (!nr_options_parse(&a->opt, argc, argv)) return false;
@@ -229,6 +253,7 @@ static bool start(nr_app *a, const rcase *c, const char *scripts, const char *di
     if (a->opt.mods_extra[0]) { a->gpu_backend = true; nr_app_set_gfx(a, &a->opt.gfx); }
     if ((int)a->frame < from) {
         fprintf(stderr, "  no snapshot of %s at frame %d: running from %d\n", c->script, from, (int)a->frame);
+        if (drive && !drive_to(a, c->script, from)) { fprintf(stderr, "  %s is not at frame %d\n", c->script, from); return false; }
         while ((int)a->frame < from && !a->p->halted) { field(a); if (a->rec) nr_rlist_clear(a->rec); }
         if (cache && *cache) {
             snprintf(name, sizeof(name), "%s_%d.nrs", c->script, from);
@@ -435,7 +460,7 @@ static void run_case(const rcase *c, const char *scripts, const char *disc, cons
     u64 t0 = nr_time_ns(), emu = 0;
     printf("%s\n", c->name);
     g_checked++;
-    if (!start(&a, c, scripts, disc, c->frame - c->drawn - LEAD)) {
+    if (!start(&a, c, scripts, disc, c->frame - c->drawn - g_lead)) {
         printf("  FAILED: the game does not start\n");
         g_failed++;
         nr_app_shutdown(&a);
@@ -483,13 +508,20 @@ static void run_case(const rcase *c, const char *scripts, const char *disc, cons
             else if (t->vb.cap_w == first->vb.cap_w && t->vb.cap_h == first->vb.cap_h) compare(first->vb.cap_px, t->vb.cap_px, t->vb.cap_w * t->vb.cap_h, c->tolerance, &t->worst, &t->over);
             else { t->worst = 255; t->over = t->vb.cap_w * t->vb.cap_h; }
         }
+        for (i = 0; save && f >= c->drawn - g_last && i < n; i++) {
+            char dir[1100], path[1300];
+            snprintf(dir, sizeof(dir), "%.1000s/%d", save, f);
+            (void)nr_mkdir(dir);
+            picture_path(path, sizeof(path), dir, c, &g_t[i]);
+            if (g_t[i].used) nr_write_png(path, g_t[i].vb.cap_px, g_t[i].vb.cap_w, g_t[i].vb.cap_h);
+        }
     }
     if (a.p->halted) { printf("  FAILED: the game stopped: %s\n", a.p->halt_reason); ok = false; }
     if (!same_vram(c, &a)) { printf("  FAILED: the console's VRAM differs from the other cases of this frame\n"); ok = false; }
     for (i = 0; i < n; i++) {
         target *t = &g_t[i];
         double rest = t->n[1] ? t->ms[1] / t->n[1] : 0.0, ms = t->n[0] ? t->ms[0] / t->n[0] - rest : rest;
-        bool good = t->over <= STRAY;
+        bool good = t->over <= stray(&t->vb);
         char path[1300];
         if (!t->used) continue;
         if (c->db > 0.0 && i > 0 && g_t[0].used && t->vb.cap_w == g_t[0].vb.cap_w && t->vb.cap_h == g_t[0].vb.cap_h) {
@@ -510,7 +542,7 @@ static void run_case(const rcase *c, const char *scripts, const char *disc, cons
 
 int main(int argc, char **argv)
 {
-    static rcase cases[64];
+    static rcase cases[96];
     const char *disc = getenv("NR_DISC"), *file = NULL, *save = NULL, *ref = NULL, *out = NULL, *want[64];
     char scripts[1100], *slash;
     int i, k, n, nwant = 0, cpu = 25;
@@ -528,6 +560,8 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--out") == 0) out = v;
         else if (strcmp(argv[i], "--height") == 0) g_height = atoi(v) >= 240 && atoi(v) <= 2160 ? atoi(v) : 720;
         else if (strcmp(argv[i], "--fresh") == 0) g_fresh = atoi(v) != 0;
+        else if (strcmp(argv[i], "--lead") == 0) g_lead = atoi(v) < 0 ? 0 : atoi(v);
+        else if (strcmp(argv[i], "--last") == 0) g_last = atoi(v);
         else { file = NULL; break; }
         i++;
     }

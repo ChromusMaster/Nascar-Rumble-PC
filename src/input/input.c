@@ -393,7 +393,33 @@ void nr_port_config_save(const nr_port_config *pc, const char *ini, int port)
     nr_config_update_file(ini, key, pc->stick_as_dpad ? "1" : "0");
 }
 
-u16 nr_port_read(const nr_port_config *pc, nr_pad *pad, const u8 *ks)
+bool nr_pad_has_sticks(const nr_pad *p)
+{
+    if (!p || !p->alive) return false;
+    if (p->gc) return SDL_GamepadHasAxis(p->gc, SDL_GAMEPAD_AXIS_LEFTX) && SDL_GamepadHasAxis(p->gc, SDL_GAMEPAD_AXIS_RIGHTX);
+    return raw_axes(p) >= 4;
+}
+
+void nr_pad_sticks(const nr_pad *p, u8 stick[4])
+{
+    /* raw devices: the adapters of PlayStation controllers send left x, left y, right y, right x or
+     * z and rz; of the right one the game makes little use */
+    static const SDL_GamepadAxis mapped[4] = { SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY };
+    static const int raw[4] = { 2, 3, 0, 1 };
+    int i;
+    for (i = 0; i < 4; i++) {
+        int v = !p || !p->alive ? 0 : p->gc ? SDL_GetGamepadAxis(p->gc, mapped[i]) : raw[i] < raw_axes(p) ? raw_axis(p, raw[i]) : 0;
+        stick[i] = (u8)((v + 32768) >> 8);
+    }
+}
+
+bool nr_pad_rumble(nr_pad *p, u8 small, u8 large)
+{
+    if (!p || !p->alive || !p->js) return false;  /* direct USB: reports are only read */
+    return nr_sdl_rumble(p->js, (Uint16)(large * 257), (Uint16)(small ? 0xFFFF : 0), small || large ? 1000 : 0);
+}
+
+u16 nr_port_read(const nr_port_config *pc, nr_pad *pad, const u8 *ks, bool sticks)
 {
     u16 m = 0;
     int i;
@@ -404,7 +430,7 @@ u16 nr_port_read(const nr_port_config *pc, nr_pad *pad, const u8 *ks)
             if (nr_pad_binding_active(pad, b)) m |= nr_ps_button_bit[i];
         }
     }
-    if (pad && pc->stick_as_dpad) {
+    if (pad && pc->stick_as_dpad && !sticks) {
         static const char *const mapped[4] = { "lefty-", "lefty+", "leftx-", "leftx+" };
         static const char *const raw[4] = { "a1-", "a1+", "a0-", "a0+" };
         for (i = 0; i < 4; i++)

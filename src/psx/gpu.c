@@ -1056,11 +1056,11 @@ static void draw_line(psx *p, vtx a, vtx b, bool gouraud, bool semi)
             }
         }
     }
-    x = ((s64)a.x << 16) + 0x8000; y = ((s64)a.y << 16) + 0x8000;
+    x = (s64)a.x * 65536 + 0x8000; y = (s64)a.y * 65536 + 0x8000;
     r = (s64)a.r << 16; gg = (s64)a.g << 16; bl = (s64)a.b << 16;
     if (steps) {
-        sx = ((s64)dx << 16) / steps; sy = ((s64)dy << 16) / steps;
-        sr = ((s64)(b.r - a.r) << 16) / steps; sg = ((s64)(b.g - a.g) << 16) / steps; sb = ((s64)(b.b - a.b) << 16) / steps;
+        sx = (s64)dx * 65536 / steps; sy = (s64)dy * 65536 / steps;
+        sr = (s64)(b.r - a.r) * 65536 / steps; sg = (s64)(b.g - a.g) * 65536 / steps; sb = (s64)(b.b - a.b) * 65536 / steps;
     } else { sx = sy = sr = sg = sb = 0; }
     for (i = 0; i <= steps; i++) {
         s32 px = (s32)(x >> 16), py = (s32)(y >> 16);

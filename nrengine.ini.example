@@ -70,9 +70,13 @@ fxaa = 0
 true_color = 0
 ; the console's 4x4 dithering
 dithering = 1
-; 0 none (console) | 1 bilinear on 3D | 2 bilinear on everything
-texture_filter = 0
-; integer | nearest | bilinear | sharp | fsr1 (AMD FSR 1.0: OpenGL, Vulkan or
+; textures of the 3D: nearest (console) | bilinear | edges (smooth outlines)
+texture_filter = nearest
+; the same for the 2D: letters, HUD, menus
+sprite_filter = nearest
+; 1 = films without the marks of their compression
+film_smoothing = 0
+; integer | nearest | bilinear | sharp | lanczos | fsr1 (AMD FSR 1.0: OpenGL, Vulkan or
 ; Direct3D 10/11/12, builds made with -DNR_FSR=ON; bilinear when it does not apply)
 scaling = bilinear
 ; off | dlss (GeForce RTX) | fsr2 | fsr3 | fsr4 (Radeon RX 6000 to 9000):
@@ -101,7 +105,7 @@ gamma = 1.00
 ; -DNR_CAS=ON; not with fsr1): 1 = on, strength 0..1
 cas = 0
 cas_sharpness = 0.50
-; anisotropic filtering of 3D textures (GPU renderers, texture_filter 1 or 2):
+; anisotropic filtering of 3D textures (GPU renderers, texture_filter bilinear or edges):
 ; 1 (off), 2, 4, 8, 16
 anisotropy = 1
 ; experimental
@@ -183,7 +187,10 @@ port2 = 0
 ; Controller of player 1: auto | none | sdl:<GUID>@n | hid:<vid>:<pid>@n
 ; (choose it in the launcher's Controls tab; see docs/CONTROLLERS.md)
 device = auto
-; 1 = the left analog stick also moves the D-pad
+; What the game finds: auto (a DualShock when the controller has two sticks),
+; dualshock (sticks and vibration) or digital
+type = auto
+; 1 = the left stick also moves the D-pad (digital controller only)
 left_stick_dpad = 1
 ; Bindings (empty = default layout): a, b, x, y, dpup, leftshoulder,
 ; lefttrigger, ... (mapped controllers) or b3, a1-, h0.up (raw)
@@ -191,6 +198,7 @@ left_stick_dpad = 1
 
 [pad2]
 device = auto
+type = auto
 left_stick_dpad = 1
 
 [engine]

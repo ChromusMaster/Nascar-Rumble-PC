@@ -9,6 +9,7 @@
 #include "scene_light.h"
 #include "../render/scenefx.h"
 #include "../render/upscale.h"
+#include "../render/film.h"
 #include "../render/fsr1.h"
 #include "../render/cas.h"
 #include "../mods/mods.h"
@@ -32,6 +33,21 @@ static bool host_pad_connected(void *user, int port)
 {
     nr_app *a = (nr_app *)user;
     return a->pad_connected[port & 1];
+}
+
+static bool host_pad_sticks(void *user, int port, u8 stick[4])
+{
+    nr_app *a = (nr_app *)user;
+    if (!a->pad_shock[port & 1]) return false;
+    memcpy(stick, a->pad_stick[port & 1], 4);
+    return true;
+}
+
+static void host_pad_rumble(void *user, int port, u8 small, u8 large)
+{
+    nr_app *a = (nr_app *)user;
+    a->pad_motor[port & 1][0] = small; a->pad_motor[port & 1][1] = large;
+    a->pad_motor_set++;
 }
 
 void nr_options_default(nr_options *o)
@@ -66,6 +82,7 @@ static void usage(void)
         "  --memcard1 FILE       memory card in slot 1 (default: memcard1.mcd)\n"
         "  --memcard2 FILE       memory card in slot 2 (default: none)\n"
         "  --pad2                connect a controller to port 2 (2 players)\n"
+        "  --pad1-type T         digital, dualshock (sticks and motors) or auto; --pad2-type the same\n"
         "  --language NAME       translation in mods/Language/NAME (default: original)\n"
         "  --mod LIST            other mods (folders under mods/, comma separated)\n"
         "  --dump-assets DIR     write the textures and sounds the game uses to DIR (to make a pack)\n"
@@ -75,8 +92,10 @@ static void usage(void)
         "  --aa N                supersampling anti-aliasing: 1, 2, 4, 8, 16\n"
         "  --true-color          24-bit colour (no 15-bit quantisation)\n"
         "  --no-dither           turn off the console's dithering\n"
-        "  --filter N            texture filtering: 0 none, 1 bilinear 3D, 2 bilinear everything\n"
-        "  --scaling M           integer | nearest | bilinear | sharp | fsr1 (AMD FSR 1.0; bilinear when not available)\n"
+        "  --filter F            filter of the 3D's textures: nearest, bilinear, edges (smooth outlines)\n"
+        "  --sprite-filter F     the same for the HUD, the menus and other 2D\n"
+        "  --film-smoothing      films without the marks of their compression\n"
+        "  --scaling M           integer | nearest | bilinear | sharp | lanczos | fsr1 (AMD FSR 1.0; bilinear when not available)\n"
         "  --fsr-sharpness S     FSR 1.0 sharpening, 0 (sharpest) .. 2\n"
         "  --postfx M            off | crt | scanlines | vignette | colorgrade | grain | sharpen | cinematic\n"
         "  --tonemap M           off | reinhard | aces | filmic\n"
@@ -151,7 +170,8 @@ static int lookup(const char *v, const char *const *names, int n, int def)
 
 bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
 {
-    static const char *const scal[] = { "integer", "nearest", "bilinear", "sharp" };
+    static const char *const scal[] = { "integer", "nearest", "bilinear", "sharp", "lanczos" };
+    static const char *const tf[] = { "nearest", "bilinear", "edges" };
     static const char *const fx[] = { "off", "crt", "scanlines", "vignette", "colorgrade", "grain", "sharpen", "cinematic" };
     static const char *const tm[] = { "off", "reinhard", "aces", "filmic" };
     static const char *const ar[] = { "4:3", "stretch", "16:9" };
@@ -162,11 +182,17 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     }
     else if (strcmp(key, "true_color") == 0) s->true_color = parse_bool(v);
     else if (strcmp(key, "dithering") == 0) s->dithering = parse_bool(v);
-    else if (strcmp(key, "texture_filter") == 0) { s->texture_filter = atoi(v); if (s->texture_filter < 0 || s->texture_filter > 2) s->texture_filter = 0; }
+    else if (strcmp(key, "texture_filter") == 0) {
+        /* 2 was "bilinear on everything" before sprite_filter */
+        if (strcmp(v, "2") == 0) s->texture_filter = s->sprite_filter = GFX_FILTER_BILINEAR;
+        else s->texture_filter = lookup(v, tf, GFX_FILTER_COUNT, GFX_FILTER_NEAREST);
+    }
+    else if (strcmp(key, "sprite_filter") == 0) s->sprite_filter = lookup(v, tf, GFX_FILTER_COUNT, GFX_FILTER_NEAREST);
+    else if (strcmp(key, "film_smoothing") == 0) s->film_smoothing = parse_bool(v);
     else if (strcmp(key, "scaling") == 0) {
         /* "fsr1": AMD FSR 1.0, with bilinear as the filter while FSR cannot run */
         s->fsr1 = nr_strcasecmp(v, "fsr1") == 0;
-        s->scaling = s->fsr1 ? GFX_SCALE_BILINEAR : (nr_gfx_scaling)lookup(v, scal, 4, GFX_SCALE_BILINEAR);
+        s->scaling = s->fsr1 ? GFX_SCALE_BILINEAR : (nr_gfx_scaling)lookup(v, scal, GFX_SCALE_COUNT, GFX_SCALE_BILINEAR);
     }
     else if (strcmp(key, "fsr1_sharpness") == 0) s->fsr1_sharpness = nr_fsr1_clamp_sharpness((float)atof(v));
     else if (strcmp(key, "aspect") == 0) s->aspect = (nr_gfx_aspect)lookup(v, ar, 3, GFX_AR_4_3);
@@ -209,10 +235,20 @@ bool nr_gfx_parse(nr_gfx_settings *s, const char *key, const char *v)
     return true;
 }
 
+/* pad1.type, pad2.type */
+static int pad_type(const char *v, int now)
+{
+    if (!v || !*v) return now;
+    if (nr_strcasecmp(v, "digital") == 0) return NR_PAD_DIGITAL;
+    if (nr_strcasecmp(v, "dualshock") == 0) return NR_PAD_DUALSHOCK;
+    if (nr_strcasecmp(v, "auto") != 0) NR_WARN("input", "controller type '%s' is not known: auto, digital or dualshock", v);
+    return NR_PAD_AUTO;
+}
+
 static void apply_config(nr_options *o, const nr_config *c)
 {
     const char *v;
-    static const char *const gfx_keys[] = { "internal_resolution", "antialiasing", "true_color", "dithering", "texture_filter",
+    static const char *const gfx_keys[] = { "internal_resolution", "antialiasing", "true_color", "dithering", "texture_filter", "sprite_filter", "film_smoothing",
                                             "scaling", "aspect", "post_fx", "post_fx_strength", "tonemap", "brightness",
                                             "contrast", "saturation", "gamma", "vsync", "pgxp", "widescreen",
                                             "msaa", "fxaa", "anisotropy", "cas", "cas_sharpness", "upscaler", "upscale_mode", "dlss_model", "frame_gen", "fsr1_sharpness" };
@@ -267,6 +303,8 @@ static void apply_config(nr_options *o, const nr_config *c)
     o->native_trials = nr_config_get_int(c, "engine.native_trials", o->native_trials) != 0;
     o->gpu_instant = nr_config_get_int(c, "engine.gpu_timing_model", !o->gpu_instant) == 0;
     o->pad2 = nr_config_get_int(c, "input.port2", o->pad2) != 0;
+    o->pad_type[0] = pad_type(nr_config_get(c, "pad1.type", ""), o->pad_type[0]);
+    o->pad_type[1] = pad_type(nr_config_get(c, "pad2.type", ""), o->pad_type[1]);
     if ((v = nr_config_get(c, "video.fps", NULL))) o->fps_mode = nr_strcasecmp(v, "original") == 0 ? 0 : atoi(v);
     o->cpu_overclock = nr_config_get_int(c, "engine.cpu_overclock", o->cpu_overclock);
     if ((v = nr_config_get(c, "engine.physics_step", NULL))) o->physics_step = nr_physics_step_parse(v);
@@ -366,6 +404,8 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--scale") == 0) { char *v = NEXT(); if (!v) return false; o->scale = atoi(v); }
         else if (strcmp(s, "--fullscreen") == 0) o->fullscreen = true;
         else if (strcmp(s, "--pad2") == 0) o->pad2 = true;
+        else if (strcmp(s, "--pad1-type") == 0) { char *v = NEXT(); if (!v) return false; o->pad_type[0] = pad_type(v, o->pad_type[0]); }
+        else if (strcmp(s, "--pad2-type") == 0) { char *v = NEXT(); if (!v) return false; o->pad_type[1] = pad_type(v, o->pad_type[1]); }
         else if (strcmp(s, "--gamedata") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->gamedata_dir, v, sizeof(o->gamedata_dir)); }
         else if (strcmp(s, "--list-discs") == 0) o->list_discs = true;
         else if (strcmp(s, "--language") == 0) { char *v = NEXT(); if (!v) return false; nr_strlcpy(o->language, v, sizeof(o->language)); }
@@ -377,6 +417,8 @@ bool nr_options_parse(nr_options *o, int argc, char **argv)
         else if (strcmp(s, "--true-color") == 0) o->gfx.true_color = true;
         else if (strcmp(s, "--no-dither") == 0) o->gfx.dithering = false;
         else if (strcmp(s, "--filter") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "texture_filter", v); }
+        else if (strcmp(s, "--film-smoothing") == 0) o->gfx.film_smoothing = true;
+        else if (strcmp(s, "--sprite-filter") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "sprite_filter", v); }
         else if (strcmp(s, "--scaling") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "scaling", v); }
         else if (strcmp(s, "--postfx") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "post_fx", v); }
         else if (strcmp(s, "--tonemap") == 0) { char *v = NEXT(); if (!v) return false; nr_gfx_parse(&o->gfx, "tonemap", v); }
@@ -467,6 +509,14 @@ static bool load_script(nr_app *a, const char *path)
             a->script[a->nscript].frame = frame;
             a->script[a->nscript].buttons[0] = b[0];
             a->script[a->nscript].buttons[1] = b[1];
+            for (k = 0; k < 2; k++) {
+                /* "stick=X,Y": where the left stick is, 0 to 255, 128 in the middle */
+                const char *t = strstr(k ? (bar ? bar + 1 : "") : btns, "stick=");
+                int x = 128, y = 128;
+                if (t) (void)sscanf(t + 6, "%d,%d", &x, &y);
+                a->script[a->nscript].stick[k][0] = (u8)(x < 0 ? 0 : x > 255 ? 255 : x);
+                a->script[a->nscript].stick[k][1] = (u8)(y < 0 ? 0 : y > 255 ? 255 : y);
+            }
             a->nscript++;
         }
     }
@@ -554,9 +604,14 @@ bool nr_app_start(nr_app *a)
     a->p->host.user = a;
     a->p->host.read_pad = host_read_pad;
     a->p->host.pad_connected = host_pad_connected;
+    a->p->host.pad_sticks = host_pad_sticks;
+    a->p->host.pad_rumble = host_pad_rumble;
     if (nr_assets_sounds_active()) a->p->host.sound_lookup = nr_assets_sound;
     a->pad_connected[0] = true;
     a->pad_connected[1] = a->opt.pad2;
+    memset(a->pad_stick, 0x80, sizeof(a->pad_stick));
+    a->pad_shock[0] = a->opt.pad_type[0] == NR_PAD_DUALSHOCK;
+    a->pad_shock[1] = a->opt.pad_type[1] == NR_PAD_DUALSHOCK;
     a->p->trace = a->opt.trace;
     a->p->watch_pc = a->opt.watch_pc;
     a->p->watch_write = a->opt.watch_write;
@@ -683,7 +738,7 @@ void nr_app_set_fps_mode(nr_app *a, int mode)
 
 bool nr_gfx_needs_hires(const nr_gfx_settings *s)
 {
-    return s->internal_scale > 1 || s->antialias > 1 || s->true_color || !s->dithering || s->texture_filter > 0 || s->pgxp ||
+    return s->internal_scale > 1 || s->antialias > 1 || s->true_color || !s->dithering || s->texture_filter > 0 || s->sprite_filter > 0 || s->pgxp ||
            s->widescreen || nr_scene_active(&s->scene) || nr_gfx_hud_apart(s);
 }
 
@@ -787,7 +842,8 @@ void nr_app_set_gfx(nr_app *a, const nr_gfx_settings *s)
         int sx, sy;
         nr_swr_scale(a->swr, &sx, &sy);
         NR_INFO("render", "software renderer: internal resolution %dx, AA %dx (%dx%d samples per console pixel), "
-                "colour %s, filter %d", s->internal_scale, s->antialias, sx, sy, s->true_color ? "24-bit" : "15-bit", s->texture_filter);
+                "colour %s, filter %s, 2D %s", s->internal_scale, s->antialias, sx, sy, s->true_color ? "24-bit" : "15-bit",
+                nr_gfx_filter_name(s->texture_filter), nr_gfx_filter_name(s->sprite_filter));
     }
     a->swr_active = true;
 }
@@ -797,10 +853,11 @@ const u32 *nr_app_picture(nr_app *a, int *w, int *h, int *native_h)
     if (a->swr_active && a->rec) {
         const u32 *o = nr_swr_output(a->swr, a->rec, w, h);
         if (native_h) *native_h = a->rec->display.height;
-        if (o) return o;
+        if (o && !(a->opt.gfx.film_smoothing && a->rec->display.rgb24)) return o;
     }
     gpu_get_display(a->p, a->fb, w, h);
     if (native_h) *native_h = *h;
+    if (a->opt.gfx.film_smoothing && (a->p->gpu.disp_mode & 0x10)) (void)nr_film_smooth(a->fb, *w, *h);
     return a->fb;
 }
 
@@ -858,6 +915,8 @@ void nr_app_frame(nr_app *a)
     while (a->script_pos < a->nscript && a->script[a->script_pos].frame <= (int)a->frame) {
         a->pad_pressed[0] = a->script[a->script_pos].buttons[0];
         a->pad_pressed[1] = a->script[a->script_pos].buttons[1];
+        memcpy(&a->pad_stick[0][2], a->script[a->script_pos].stick[0], 2);
+        memcpy(&a->pad_stick[1][2], a->script[a->script_pos].stick[1], 2);
         a->script_pos++;
     }
     if (a->rec) nr_rlist_clear(a->rec);
@@ -879,6 +938,7 @@ void nr_app_frame(nr_app *a)
     }
     psx_run_frame(a->p);
     a->frame++;
+    nr_trackfiles_look(a->tracks, a->p);
     if (a->scene && a->rec && a->rec->nview) {
         int seen = nr_trackfiles_seen(a->tracks);
         if (a->geom) nr_scene_geom_backdrop(a->geom, a->rec);
@@ -1105,6 +1165,8 @@ bool nr_app_load_state(nr_app *a, const char *path)
     while (a->script_pos < a->nscript && a->script[a->script_pos].frame < (int)a->frame) {
         a->pad_pressed[0] = a->script[a->script_pos].buttons[0];
         a->pad_pressed[1] = a->script[a->script_pos].buttons[1];
+        memcpy(&a->pad_stick[0][2], a->script[a->script_pos].stick[0], 2);
+        memcpy(&a->pad_stick[1][2], a->script[a->script_pos].stick[1], 2);
         a->script_pos++;
     }
     if (a->rec) nr_rlist_clear(a->rec);

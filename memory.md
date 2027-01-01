@@ -29,7 +29,7 @@ Windows and Linux from the **user's own disc image**.
 - Programs: `nrlauncher` (start here), `nrengine` (window, started by the
   launcher), `nrengine_headless` (tests/diagnostics), `nrtool` (disc tools),
   `nrtests` and the other `nr_*` test programs.
-- Version: `0.0.5-alpha` (alpha). See `CHANGELOG.md` and `docs/STATUS.md`.
+- Version: `0.0.6-alpha` (alpha); `0.0.5-alpha` is a tag on `main`. See `CHANGELOG.md` and `docs/STATUS.md`.
 
 ## 2. Assets are never distributed
 
@@ -343,3 +343,9 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2026-12-31 — Claude (claude-features-v7) — the lost truck is called Jay Sauter, the user's choice: the project's identification, not a name of the game (docs/VEHICLES.md, with what is known of why it was hidden; only the facts there are certain). The option keeps its name, `game.lost_truck`.
 - 2026-12-31 — Claude (claude-features-v7) — every mode played to its end by a program (docs/STATUS.md, "Game modes") and five runs of `nrtests` that end races, cups and unlocks. To take the game anywhere in a test use `tests/play.c`: it goes by the menus and the state of the game, never by fixed frames. The questions before saving have No chosen: answer them.
 - 2026-12-31 — Claude (claude-features-v7) — merged into main at the user's request, with the user's own edit of the README's list of documents; Claude's next branch is claude-features-v8.
+- 2026-12-31 — Claude (claude-features-v8) — at the user's word: tag `0.0.5-alpha` on main (61fc9d8, no release) and version 0.0.6-alpha. The number is in `CMakeLists.txt`, `scripts/validate_gcc.py`, README.md, docs/STATUS.md and here.
+- 2027-01-01 — Claude (claude-features-v8) — `scripts/ref_compare.py` with `build/nr_gdb` runs this engine in step with DuckStation (the user's own copy and BIOS, started with a data folder of its own): use it after any change to the CPU, GTE, kernel, controller port or natives. It found that our kernel stubs made the game's card patch overwrite the game: whatever a stub contains, the game may read it as an address.
+- 2027-01-01 — Claude (claude-features-v8) — DualShock in `src/psx/sio.c`; the game does read sticks and drives motors (the documents said otherwise). What each button does in a race is in docs/CONTROLLERS.md, checked by the run `controls`.
+- 2027-01-01 — Claude (claude-features-v8) — Linux test phase done in containers (docs/TESTS.md, "Linux"): `scripts/test_linux_docker.sh`, `scripts/build_deb_docker.sh`, `scripts/test_deb_docker.sh`. Open: a real card on Linux, real controllers, Windows 11, a real console.
+- 2027-01-01 — Claude (claude-features-v8) — picture compared with DuckStation at the user's request (docs/GRAPHICS.md, "Compared with DuckStation"; `scripts/picture_compare.py`). Texture filter `edges` (src/render/edgefilter.h, gl_shaders.h, d3d_shaders.h: keep the three alike), `sprite_filter`, `film_smoothing`, `scaling = lanczos`, `crt` written again. DuckStation's sources are CC-BY-NC-ND and PolyForm Strict: look at its pictures and name its features, never take or rewrite its code.
+- 2027-01-01 — Claude (claude-features-v8) — merged into main at the user's request; Claude's next branch is claude-features-v9.

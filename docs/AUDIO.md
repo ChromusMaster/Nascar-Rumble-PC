@@ -55,7 +55,8 @@ before.
    game's own sound records: which voice plays for which object, the cars'
    positions and the camera (position and orientation). The addresses are in
    [RAM_MAP.md](RAM_MAP.md).
-3. **Track geometry.** When the game reads a `.TRK` file, its mesh (`TSEG`,
+3. **Track geometry.** The game keeps the name of the `.TRK` file of the race
+   (`800AB7A0`); its mesh (`TSEG`,
    [FORMATS.md](FORMATS.md)) is decoded and a bounding volume hierarchy is
    built for the rays (`src/audio/rtscene.c`): about 30,000 triangles per
    track. Each triangle gets a material from the texture the game puts on it

@@ -63,6 +63,7 @@ typedef struct {
     bool native_trials;            /* also run the experimental native race routines (alpha) */
     bool gpu_instant;              /* disable the GPU drawing-time model */
     bool pad2;                     /* controller connected to port 2 */
+    int pad_type[2];               /* NR_PAD_*: what the game finds in each port */
     int fps_mode;                  /* 0 = original, 20/30 = presentation cap, 60 = unlocked */
     int cpu_overclock;             /* 1 = console; >1 enhancement (60 fps mode) */
     int physics_step;              /* -1 auto, 0 = original variable step, 30 or 60 = steady step (Hz) */
@@ -80,7 +81,12 @@ typedef struct {
 typedef struct {
     int frame;
     u16 buttons[2];                /* bitmask of PAD_* pressed, per port */
+    u8 stick[2][2];                /* left stick x, y of each port */
 } nr_input_event;
+
+/* input: pad1.type, pad2.type. Automatic: a DualShock when the controller of
+ * the player has sticks (the front end knows), else a digital pad. */
+enum { NR_PAD_AUTO, NR_PAD_DIGITAL, NR_PAD_DUALSHOCK };
 
 typedef struct nr_app {
     nr_options opt;
@@ -89,6 +95,10 @@ typedef struct nr_app {
     nr_game_report report;
     u16 pad_pressed[2];            /* PAD_* pressed bits (positive logic) */
     bool pad_connected[2];
+    bool pad_shock[2];             /* a DualShock: with sticks and motors */
+    u8 pad_stick[2][4];            /* right x, right y, left x, left y; 80h in the middle */
+    u8 pad_motor[2][2];            /* small (0 or FFh) and large motor, as the game set them last */
+    u32 pad_motor_set;             /* how often it did */
     nr_input_event *script; int nscript, script_pos;
     u32 *fb;                       /* display buffer 1024x512 RGBA */
     int fb_w, fb_h;

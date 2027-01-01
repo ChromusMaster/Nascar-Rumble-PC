@@ -34,12 +34,20 @@ typedef SDL_AudioDeviceID nr_sdl_audio;
 #define SDL_GAMEPAD_BUTTON_COUNT SDL_CONTROLLER_BUTTON_MAX
 #define SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER SDL_CONTROLLER_BUTTON_RIGHTSHOULDER
 #define SDL_GAMEPAD_BUTTON_START SDL_CONTROLLER_BUTTON_START
+#define SDL_GAMEPAD_BUTTON_BACK SDL_CONTROLLER_BUTTON_BACK
+#define SDL_GAMEPAD_BUTTON_WEST SDL_CONTROLLER_BUTTON_X
+#define SDL_GAMEPAD_BUTTON_NORTH SDL_CONTROLLER_BUTTON_Y
 #define SDL_GL_DestroyContext SDL_GL_DeleteContext
 #define SDL_Gamepad SDL_GameController
 #define SDL_GamepadAxis SDL_GameControllerAxis
 #define SDL_GamepadButton SDL_GameControllerButton
 #define SDL_CloseGamepad SDL_GameControllerClose
 #define SDL_GetGamepadAxis SDL_GameControllerGetAxis
+#define SDL_GamepadHasAxis SDL_GameControllerHasAxis
+#define SDL_GAMEPAD_AXIS_LEFTX SDL_CONTROLLER_AXIS_LEFTX
+#define SDL_GAMEPAD_AXIS_LEFTY SDL_CONTROLLER_AXIS_LEFTY
+#define SDL_GAMEPAD_AXIS_RIGHTX SDL_CONTROLLER_AXIS_RIGHTX
+#define SDL_GAMEPAD_AXIS_RIGHTY SDL_CONTROLLER_AXIS_RIGHTY
 #define SDL_GetGamepadAxisFromString SDL_GameControllerGetAxisFromString
 #define SDL_GetGamepadButton SDL_GameControllerGetButton
 #define SDL_GetGamepadButtonFromString SDL_GameControllerGetButtonFromString
@@ -114,9 +122,68 @@ static inline bool nr_sdl_init(Uint32 flags)
     return SDL_InitSubSystem(flags) == 0;
 #endif
 }
+static inline bool nr_sdl_rumble(SDL_Joystick *j, Uint16 low, Uint16 high, Uint32 ms)
+{
+#ifdef NR_SDL3
+    return SDL_RumbleJoystick(j, low, high, ms);
+#else
+    return SDL_JoystickRumble(j, low, high, ms) == 0;
+#endif
+}
+/* a controller of nothing but software, for the tests: 15 buttons and 6 axes in
+ * SDL's order, and motors. false: it did not work */
+#if defined(NR_SDL3) || SDL_VERSION_ATLEAST(2, 24, 0)
+#ifdef NR_SDL3
+typedef bool nr_sdl_rumbled;
+#else
+typedef int nr_sdl_rumbled;
+#endif
+typedef nr_sdl_rumbled (SDLCALL *nr_sdl_on_rumble)(void *user, Uint16 low, Uint16 high);
+static inline bool nr_sdl_virtual_pad(nr_sdl_on_rumble rumble, u32 *device)
+{
+    SDL_VirtualJoystickDesc d;
+#ifdef NR_SDL3
+    SDL_INIT_INTERFACE(&d);
+    d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+#else
+    int id;
+    SDL_zero(d);
+    d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+    d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+#endif
+    d.naxes = 6; d.nbuttons = 15; d.name = "NR virtual pad"; d.Rumble = rumble;
+#ifdef NR_SDL3
+    *device = SDL_AttachVirtualJoystick(&d);
+    return *device != 0;
+#else
+    id = SDL_JoystickAttachVirtualEx(&d);
+    *device = (u32)id;
+    return id >= 0;
+#endif
+}
+#endif
 /* what will draw into a window */
 enum { NR_WINDOW_PLAIN = 0, NR_WINDOW_GL, NR_WINDOW_VULKAN };
-static inline SDL_Window *nr_sdl_window(const char *title, int w, int h, int kind, bool fullscreen)
+/* A window for OpenGL failed: is there another way? X11: where GLX offers SDL no
+ * visual, EGL has one (SDL 3.4.2 on the X server Xvfb of Ubuntu 26.04, 2027-01-01). */
+static inline bool nr_sdl_other_gl(int kind)
+{
+#ifdef __linux__
+    static bool tried;
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (kind != NR_WINDOW_GL || tried || !driver || strcmp(driver, "x11") != 0) return false;
+    tried = true;
+#ifdef NR_SDL3
+    return SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1");
+#else
+    return SDL_SetHint(SDL_HINT_VIDEO_X11_FORCE_EGL, "1") == SDL_TRUE;
+#endif
+#else
+    (void)kind;
+    return false;
+#endif
+}
+static inline SDL_Window *nr_sdl_window_once(const char *title, int w, int h, int kind, bool fullscreen)
 {
 #ifdef NR_SDL3
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -135,14 +202,24 @@ static inline SDL_Window *nr_sdl_window(const char *title, int w, int h, int kin
     return SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
 #endif
 }
+static inline SDL_Window *nr_sdl_window(const char *title, int w, int h, int kind, bool fullscreen)
+{
+    SDL_Window *win = nr_sdl_window_once(title, w, h, kind, fullscreen);
+    return win || !nr_sdl_other_gl(kind) ? win : nr_sdl_window_once(title, w, h, kind, fullscreen);
+}
 /* never shown: for checks of the renderers while somebody uses the computer */
-static inline SDL_Window *nr_sdl_hidden_window(int w, int h, int kind)
+static inline SDL_Window *nr_sdl_hidden_window_once(int w, int h, int kind)
 {
 #ifdef NR_SDL3
     return SDL_CreateWindow("", w, h, SDL_WINDOW_HIDDEN | (kind == NR_WINDOW_GL ? SDL_WINDOW_OPENGL : kind == NR_WINDOW_VULKAN ? SDL_WINDOW_VULKAN : (SDL_WindowFlags)0));
 #else
     return SDL_CreateWindow("", 0, 0, w, h, (Uint32)SDL_WINDOW_HIDDEN | (kind == NR_WINDOW_GL ? (Uint32)SDL_WINDOW_OPENGL : kind == NR_WINDOW_VULKAN ? (Uint32)SDL_WINDOW_VULKAN : 0u));
 #endif
+}
+static inline SDL_Window *nr_sdl_hidden_window(int w, int h, int kind)
+{
+    SDL_Window *win = nr_sdl_hidden_window_once(w, h, kind);
+    return win || !nr_sdl_other_gl(kind) ? win : nr_sdl_hidden_window_once(w, h, kind);
 }
 static inline void nr_sdl_toggle_fullscreen(SDL_Window *w)
 {

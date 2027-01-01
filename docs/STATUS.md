@@ -4,14 +4,15 @@ This document records what is implemented, what was validated and how, the
 known differences from the original hardware/game and what is missing.
 **Full compatibility with the original game is not claimed.**
 
-Current version: **0.0.5-alpha** (alpha, in development). Versions 0.1.0
-to 0.3.2 were internal development builds; the numbering restarted at
-0.0.4-alpha01 to make the project's stage clear, and 0.0.5-alpha follows the
-exact event dispatch and the native race work of 2026-12-21, then complete
-PGXP and widescreen and the removal of every translation of game code
-(2026-12-22, merged as `21aac88`). The Debian
-package uses the epoch `1:` so that `1:0.0.5~alpha` replaces an installed
-0.3.x or 0.0.4 package.
+Current version: **0.0.6-alpha** (alpha, in development, branch
+`claude-features-v8`). Versions 0.1.0 to 0.3.2 were internal development builds;
+the numbering restarted at 0.0.4-alpha01 to make the project's stage clear.
+**0.0.5-alpha** (tag on `main`, 2026-12-31, not released as packages) goes from
+the exact event dispatch and the native race work of 2026-12-21 to every game
+mode played to its end; what each branch brought is in
+[CHANGELOG.md](../CHANGELOG.md). The Debian
+package uses the epoch `1:` so that `1:0.0.6~alpha` replaces an installed
+0.3.x, 0.0.4 or 0.0.5 package.
 
 Reference used for all validation: NASCAR Rumble (USA), SLUS-01068, CUE/BIN
 image of 111 075 sectors, executable SHA-1
@@ -32,8 +33,16 @@ Every mode of the game, and how far each one was taken on this engine
 - **every run**: `nrtests` does it again each time it runs with the disc
   ([TESTS.md](TESTS.md#with-the-users-data-nr_disc)).
 
-All of it ran without a window on Windows 10. A person driving whole races in a
+All of it ran without a window on Windows 10, and what `nrtests` repeats on
+Debian 13 and Ubuntu 26.04 as well. A person driving whole races in a
 window, on the GPU renderers, is another test, and it is still open.
+
+**Against a reference** (2027-01-01): `scripts/ref_compare.py` runs the same race on this
+engine and on DuckStation with the console's BIOS, and compares after every step
+all that decides how the race goes on
+([TESTS.md](TESTS.md#against-another-emulator-ref_comparepy)). Single Race,
+Time Trial, split screen, a DualShock, **each of the 21 tracks** (300 steps) and the whole Gold
+Rush championship with its points and unlocks were the same, byte for byte.
 
 | Mode | Classes and cups played to the end | Driven | Every run |
 |---|---|---|---|
@@ -50,9 +59,10 @@ window, on the GPU renderers, is another test, and it is still open.
 | Fast Track (a short total time opens Pro) | one player, two players | — | two players |
 | Time Trial | Rookie | 4 laps | Rookie |
 | Showdown | Rookie | 1 lap | Rookie |
-| Two players: Single Race standard, as a team, each with a Cyber Driver | Rookie | — | the three |
+| Two players: Single Race standard, as a team, each with a Cyber Driver | Rookie | Copper Canyon, 4 laps on a split screen, each player with a controller: first and second | the three; the driven one |
 | Two players: championship standard, as a team, each with a Cyber Driver | Rookie | — | the first two |
 | Two players: Time Trial, Showdown | Rookie | — | both |
+| The nine hidden vehicles | each picked up by driving through it, in a race of the class it asks for; on the track no more afterwards | | all nine, and found again on the memory card |
 | Showcase | the four videos, whole, the Grand Champion's included | | 7 s of each |
 | Hall of Champs | opens and closes, with the cups won | | yes |
 | Memory card | saved when the game asks, also over an older save; loaded by itself when the console is switched on again | | yes: progress, records and both sums |
@@ -66,7 +76,7 @@ Kid Play, a cup, class or Legend that is not open yet.
 
 **Still open**: whole races driven by a person in a window (all modes, two
 players above all); Race Options other than the defaults; a comparison with a
-real console.
+real console (the one with another emulator cannot tell where both are wrong).
 
 ## Native race checkpoint
 
@@ -202,6 +212,24 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Determinism | two identical runs produce the same VRAM (automated test) |
 | Unimplemented features | none triggered in 6 000 frames from boot to the race (`nr_unimplemented` report) |
 | Performance | ~214 frames/s without a window (6 000 frames, boot to race, in 28 s on one x86-64 core of the build machine) — about 3.6× real time. Slower than 0.2.0 (~290 frames/s) because of the memory-timing and instruction-cache model |
+
+### Validated on the branch `claude-features-v8` (2027-01-01)
+
+| Item | How it was validated |
+|---|---|
+| The game runs as on a reference | `scripts/ref_compare.py` against DuckStation with the console's BIOS, after every step of the race: 1,400 steps of a Single Race (also with the native routines), Time Trial, split screen, a DualShock with stick, D-pad and motors, 300 steps on **each of the 21 tracks**, the Gold Rush championship to its records, the menu's music: the same ([numbers](TESTS.md#against-another-emulator-ref_comparepy)) |
+| The game's program is not written to | `nrtests` compares its 632,160 bytes in RAM with the disc; fails with the kernel as it was before |
+| DualShock | the protocol byte by byte (`nrtests`, `controllers`); the twelve actions of a race, the stick at two distances, the motors (`controls`); against the reference; buttons, sticks and motors of a virtual controller through SDL (`nr_sdl_tests`) |
+| Two players, a whole race on the split screen, each with a controller | four laps, first in 260.23 s and second in 298.45 s (`drive2p`) |
+| The nine hidden vehicles | picked up, unlocked, gone from the track, on the memory card (`hidden`) |
+| Texture filter `edges`, films, Lanczos, television | unit tests (`picture filters`); the renderers against each other in the new scenes `edges`, `edges_scene`, `lanczos`, `lanczos_small` and `crt`; the same five moments of races and two menus beside DuckStation's pictures, the films by the clock ([GRAPHICS.md](GRAPHICS.md#compared-with-duckstation)) |
+| Rear-view mirror | a unit test that fails with the old code; six renderers agree in the new scene `mirror`; DLSS and FSR 3 measured with it ([GRAPHICS.md](GRAPHICS.md#validation-2026-12-28-1)) |
+| The track of the race | a unit test; a copy of a player's memory card: before, a second track was loaded during the race, now only the one of the race |
+| Linux: Debian 13, Ubuntu 26.04 | build, CTest, the suite with the disc, OpenGL against Vulkan, the package ([TESTS.md](TESTS.md#linux)) |
+| Sanitizers with the disc (GCC on Linux, address and undefined behaviour) | start, a race, a race of two players, memory card, every button, scenes drawn with OpenGL and Vulkan: two shifts of negative numbers, rewritten; nothing else |
+| The effects and the 3D built again on every track | two moments of a driven race on each of the 21 (`tests/track_cases.txt`), with preset `high`, the 3D built again and three kinds of rays: Direct3D 11, OpenGL and Vulkan within the limits of Direct3D 12 in all 42, at most 5 pixels of 307,200 off by more than 8 of 255. The pictures looked at, eight of them beside the console look: no fault seen. Moments, not whole races |
+| Tests | `nrtests` with the disc and `NR_TEST_GEOMETRY=1` 9,321 ok (7,007 without it, before the picture filters), zero failures, the older reference values unchanged; CTest 12/12 (GCC Release, warnings as errors) and 13/13 on Linux; the changed files compile with MSVC (`/W3 /WX`) |
+| Not run | a real controller, a person driving whole races, Windows 11 (this computer has Windows 10), a real graphics card on Linux, a real console |
 
 ### Validated on the branch `claude-features-v7` (2026-12-31)
 
@@ -470,7 +498,7 @@ Each item may produce behaviour different from the real hardware.
 | D7 | CD-ROM | estimated seek times; CD-DA and XA-ADPCM are implemented but NASCAR Rumble uses neither (one data track, no XA audio sector), so they are covered only by synthetic tests; XA is resampled linearly to 44100 Hz (the drive uses a 6x interpolation filter) | approximate loading times |
 | D8 | HLE kernel | reimplemented from documentation; the original BIOS `SysDeqIntRP` bug is not reproduced; minimal `DefInt`/threads semantics | only affects software relying on these details (not seen in this game) |
 | D9 | Memory card | served at sector level by the HLE kernel with the retail event sequence, one sector per video field; on the SIO bus the card answers "not connected". A card file of another size is kept as `<name>.bak` and replaced by a new card; an unreadable file leaves the slot empty (never overwritten) | card access is faster than on the console; games accessing the card directly would fail (this one uses the BIOS) |
-| D10 | Controller | digital pad only; no DualShock analog/vibration; scripted split screen reached racing, physical pads still unverified | — |
+| D10 | Controller | digital pad and DualShock (sticks, configuration mode, motors); no neGcon, which the game knows too; the sticks' own buttons (L3, R3) are not sent: the game does nothing with them (tried). Physical controllers still unverified ([CONTROLLERS.md](CONTROLLERS.md#7-validation-status)) | — |
 | D11 | Natives | native BS decoder time modelled linearly (+0.2 % aggregate over the 5 600-frame race; individual calls −7.7 % to +16 %, mean error 0.75 %) | slightly different video decoding pace; runs without overrides diverge (`B44C90EC`) |
 | D12 | MDEC/DMA | data transferred at once; completion delayed by a model | — |
 | D13 | Video | 4:3 presentation by default; interlacing not emulated (optional CRT effect) | presentation only |
@@ -582,7 +610,7 @@ exit). None of these was triggered by the game in the tests.
 | GTE | undefined opcodes |
 | CPU | unused COP0/COP2 variants |
 | HLE kernel | A/B/C functions not used by the game (each unknown call is logged with its number) |
-| Peripherals | SIO1 serial port, parallel/expansion port, DualShock, multitap, light gun |
+| Peripherals | SIO1 serial port, parallel/expansion port, neGcon, multitap, light gun |
 | CHD | parent (delta) images, versions before 5, zstd codecs (`cdzs`), GD-ROM |
 | Asset packs | lower mipmap levels of `Cpag` pages; replacing pictures the game draws itself; OGG files |
 
@@ -650,17 +678,18 @@ exit). None of these was triggered by the game in the tests.
    track selection screens, and every GPU renderer through the intro and
    title screen (mask bit test), with no fault. The loading screens were
    only passed through.
-0. Run a crash on Linux; test Direct3D device loss on real hardware.
+0. Test Direct3D device loss on real hardware (a crash on Linux writes its
+   report: 2027-01-01).
    Plan of 2026-12-22 (the user's decision): full races, championship,
    every track and two players to the end, and the menus and loading
    screens on the GPU renderers, are tested by the user with a test build;
    the comparison with a real console and the platform tests (controllers,
-   Windows 7/8/11, device loss) go to beta testers; Linux is tested later in
-   Docker images (Debian 13, then Ubuntu 26.04) that the user will provide.
+   Windows 7/8/11, device loss) go to beta testers; Linux was tested in
+   Docker images (Debian 13, Ubuntu 26.04) on 2027-01-01.
 0e. Vulkan renderer (2026-12-28): works on Windows with everything Direct3D 12
-   has ([GRAPHICS.md](GRAPHICS.md#vulkan)). Open: **Linux**, where it was never
-   run, left ready for the test phase the user has planned
-   ([TESTS.md](TESTS.md#linux)); other graphics cards; DLSS on Linux; whole races
+   has ([GRAPHICS.md](GRAPHICS.md#vulkan)), and on Linux since 2027-01-01 with
+   Mesa's driver that draws with the processor
+   ([TESTS.md](TESTS.md#linux)). Open: a real card on Linux; other graphics cards; DLSS on Linux; whole races
    at full speed.
 0b. Upscalers: DLSS, FSR 2 and FSR 3 run on Direct3D 12 and Vulkan since 2026-12-28 with
    the library that the player supplies, tested on a GeForce RTX 3060
@@ -671,7 +700,8 @@ exit). None of these was triggered by the game in the tests.
    2026-12-27): checked on four tracks in short runs (Copper Canyon also with
    two players, menus, pause, results). The faults of the user's recordings of
    replays, prizes and the tornado included, are fixed since 2026-12-30
-   (`claude-features-v5`). Open: the other tracks (tunnels, water), whole races
+   (`claude-features-v5`). The other 17 tracks, tunnels and water included, were
+   seen in two pictures each on 2027-01-01. Open: whole races
    in a window, the tornado with two players, other graphics cards, Linux, and
    the values of each effect by eye while driving; a hairline crack in the sky
    for one picture may be left (one was seen beside the tornado, not checked
@@ -684,7 +714,8 @@ exit). None of these was triggered by the game in the tests.
    ([Game modes](#game-modes)), with regression references in `nrtests`. Open:
    whole races by a person in a window.
 2. Compare with a real console: screenshots, audio and frame timing recorded
-   on hardware for the same inputs.
+   on hardware for the same inputs. (With another emulator: done on 2027-01-01,
+   step by step, but for how long things take.)
 3. The cars: since 2026-12-28 they run through the instruction-level models
    and can be tested in shorter parts (`engine.physics_parts`), see
    [NATIVE.md](NATIVE.md#the-cars-2026-12-28). Open: whole races by hand with
@@ -698,8 +729,9 @@ exit). None of these was triggered by the game in the tests.
    console measurements of each channel's speed (the CD-ROM's depends on the
    bus delay settings) there is no way to tell which is closer, so it was
    reverted; it needs the beta testers' console recordings first.
-5. Test generic USB controllers with physical devices (DragonRise, PS-to-USB
-   adapters, Logitech) on Windows and Linux.
+5. Test controllers with physical devices (DualShock, DragonRise, PS-to-USB
+   adapters, Logitech) on Windows and Linux, by the
+   [list](CONTROLLERS.md#the-test-by-hand): all a program can check is checked.
 6. Run on real Windows with a graphics card, especially Direct3D 12; build
    with MSVC.
 7. Mask bit in the GPU renderers: done on 2026-12-23 (see

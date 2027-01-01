@@ -37,11 +37,11 @@ enum {
     NR_FXT_PREV0, NR_FXT_PREV1,
     NR_FXT_OUT0, NR_FXT_OUT1,        /* finished picture with the HUD */
     NR_FXT_SHADOW, NR_FXT_AO, NR_FXT_AO2, NR_FXT_HDR0, NR_FXT_HDR1, NR_FXT_FOG,
-    NR_FXT_RAYS0, NR_FXT_RAYS1, NR_FXT_RAYS2, NR_FXT_RAYS3,     /* two per player, like NR_FXT_EXPO0.. */
+    NR_FXT_RAYS0, NR_FXT_RAYS1, NR_FXT_RAYS2, NR_FXT_RAYS3, NR_FXT_RAYS4, NR_FXT_RAYS5, NR_FXT_RAYS6, NR_FXT_RAYS7,     /* two per player, two per mirror */
     NR_FXT_HIST0, NR_FXT_HIST1, NR_FXT_POST0, NR_FXT_POST1, NR_FXT_LDR0, NR_FXT_LDR1, NR_FXT_EDGE, NR_FXT_AREA,
     NR_FXT_DOWN0, NR_FXT_DOWN1, NR_FXT_DOWN2, NR_FXT_DOWN3, NR_FXT_DOWN4, NR_FXT_DOWN5,
     NR_FXT_UP0, NR_FXT_UP1, NR_FXT_UP2, NR_FXT_UP3, NR_FXT_UP4,
-    NR_FXT_EXPO0, NR_FXT_EXPO1, NR_FXT_EXPO2, NR_FXT_EXPO3,
+    NR_FXT_EXPO0, NR_FXT_EXPO1, NR_FXT_EXPO2, NR_FXT_EXPO3,     /* two per player */
     NR_FXT_NOISE, NR_FXT_ENV, NR_FXT_LUT,
     NR_FXT_GEOM,                     /* the 3D drawn with a depth buffer, with its supersampling */
     NR_FXT_DECAL0, NR_FXT_DECAL1,    /* marks on the ground; the picture with them */
@@ -50,8 +50,9 @@ enum {
     NR_FXT_RTSUN, NR_FXT_RTSUN2,
     NR_FXT_HUD0, NR_FXT_HUD1,        /* the HUD alone, one per display buffer: colour to add, and in alpha what is left of the picture */
     NR_FXT_MIX,                      /* the enlarged picture with the HUD */
-    /* for the temporal upscalers, one each per player: picture, depth, motion, result */
-    NR_FXT_UPC0, NR_FXT_UPC1, NR_FXT_UPZ0, NR_FXT_UPZ1, NR_FXT_UPM0, NR_FXT_UPM1, NR_FXT_UPO0, NR_FXT_UPO1, NR_FXT_UPB0, NR_FXT_UPB1,
+    /* for the temporal upscalers, one each per player and per mirror: picture, depth, motion, result, mask */
+    NR_FXT_UPC0, NR_FXT_UPC3 = NR_FXT_UPC0 + 3, NR_FXT_UPZ0, NR_FXT_UPZ3 = NR_FXT_UPZ0 + 3, NR_FXT_UPM0, NR_FXT_UPM3 = NR_FXT_UPM0 + 3,
+    NR_FXT_UPO0, NR_FXT_UPO3 = NR_FXT_UPO0 + 3, NR_FXT_UPB0, NR_FXT_UPB3 = NR_FXT_UPB0 + 3,
     NR_FXT_EFFECT, NR_FXT_MASK,      /* the lit 3D with the effects of the game (flames, smoke, the shield) in the console's colours, and where they are */
     NR_FXT_COUNT,
     NR_FXT_VRAM = NR_FXT_COUNT,      /* input only: the VRAM the textures are read from, sx x sy per pixel */
@@ -91,7 +92,7 @@ enum { NR_FXL_GLSL = 0, NR_FXL_SM4, NR_FXL_SM3, NR_FXL_SM6 /* the programs with 
 
 /* one view for a temporal upscaler: textures of exactly these sizes */
 typedef struct {
-    int view;                          /* player */
+    int view;                          /* 0 and 1 the players, 2 and 3 their mirrors: what is added up belongs to one of them */
     int color, depth, motion, out;     /* NR_FXT_* */
     int mask;                          /* red: where flames, smoke and the like cover the picture (0 to 1): what was there before is of little use */
     int in_w, in_h, out_w, out_h;

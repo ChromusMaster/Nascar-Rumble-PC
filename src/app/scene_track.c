@@ -345,9 +345,8 @@ static void backdrop(const nr_rlist *l, u32 i, const u8 *tex, double sum[2][2][4
     }
 }
 
-void nr_scene_track_materials(nr_scene_track *t, nr_rlist *l)
+void nr_scene_track_materials(nr_scene_track *t, nr_rlist *l, const u16 *vram)
 {
-    const u16 *vram = t->p->gpu.vram;
     double sum[2][2][4];
     int k, j;
     u32 i;

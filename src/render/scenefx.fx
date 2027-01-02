@@ -16,7 +16,9 @@
 // Units: metres. View space: x right, y down, z forward (the game's). The
 // scene buffer (T1 in most programs) holds depth, normal x, y and
 // class + 8 * surface: 0 nothing (2D), 1 world, 2 other object, 3 car,
-// 4 backdrop, 5 HUD drawn among the 3D.
+// 4 backdrop, 5 HUD drawn among the 3D. What the last one is away from a
+// whole number, over 0.9, is how far the ground is drawn above the flat one
+// that throws the shadows, along the normal (nr_xvtx.rise, up to 0.5 m).
 
 //@ lib
 #define OUTS K[0]
@@ -49,6 +51,7 @@ float ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.
 float modp(float a, float b) { return a - b * floor(a / b); }
 float cls(float4 g) { return modp(floor(g.w + 0.5), 8.0); }
 float surf(float4 g) { return modp(floor((g.w + 0.5) / 8.0), 8.0); }
+float rise(float4 g) { return (g.w - floor(g.w + 0.5)) / 0.9; }
 float3 nrm(float4 g) { return float3(g.y, g.z, -sqrt(saturate(1.0 - g.y * g.y - g.z * g.z))); }
 float3 vpos(float2 uv, float z) { return float3((uv.x * PROJ.x + PROJ.y) * z, (uv.y * PROJ.z + PROJ.w) * z, z); }
 float2 vuv(float3 p) { return float2((p.x / p.z - PROJ.y) / PROJ.x, (p.y / p.z - PROJ.w) / PROJ.z); }
@@ -104,6 +107,7 @@ float3 surroundings(float3 p, float3 r, float blur) {
 // K[39]: camera in the world. K[40 + 4 i]: instance i: rows world -> model,
 // then root, end, radius, light.
 GLOBAL float rt_t = 0.0; GLOBAL int rt_i = -1; GLOBAL float2 rt_b = float2(0.0, 0.0); GLOBAL float rt_light = 1.0;
+GLOBAL float3 rt_flat = float3(0.0, 0.0, 0.0); // added to the origin for the track alone: from the drawn ground to the flat one
 float4 bx(int i) { return FETCH(T2, i & 2047, i >> 11); }
 float4 tx(int i) { return FETCH(T3, i & 2047, i >> 11); }
 float4 vr(int x, int y) { return FETCH(T6, (x & 1023) * int(K[38].x), (y & 511) * int(K[38].y)); }
@@ -131,7 +135,7 @@ void ask(float3 o, float3 d, float tmin, uint mask, bool any) {
   if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { int k = int(q.CommittedInstanceIndex());
     rt_t = q.CommittedRayT(); rt_i = int(q.CommittedInstanceID() + q.CommittedPrimitiveIndex()); rt_b = q.CommittedTriangleBarycentrics(); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }
 void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
-  rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }
+  rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o + rt_flat, d, tmin, 1u, any); }
 #elif defined(RQ)
 // the same with Vulkan's ray queries
 layout(set = 2, binding = 0) uniform accelerationStructureEXT AS;
@@ -142,7 +146,7 @@ void ask(float3 o, float3 d, float tmin, uint mask, bool any) {
   if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT) { int k = rayQueryGetIntersectionInstanceIdEXT(q, true);
     rt_t = rayQueryGetIntersectionTEXT(q, true); rt_i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true); rt_b = rayQueryGetIntersectionBarycentricsEXT(q, true); rt_light = k > 0 ? K[39 + k * 4].w : 1.0; } }
 void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
-  rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o, d, tmin, 1u, any); }
+  rt_t = tmax; rt_i = -1; if (K[38].w < 0.5) return; ask(o, d, tself, 2u, any); if (!(any && rt_i >= 0)) ask(o + rt_flat, d, tmin, 1u, any); }
 #else
 void walk(float3 o, float3 d, float tmin, int root, int end, float light) {
   float3 inv = 1.0 / float3(abs(d.x) < 0.0000001 ? 0.0000001 : d.x, abs(d.y) < 0.0000001 ? 0.0000001 : d.y, abs(d.z) < 0.0000001 ? 0.0000001 : d.z); int i = root;
@@ -163,7 +167,7 @@ void trace(float3 o, float3 d, float tmin, float tmax, float tself, bool any) {
     float3 lo = float3(dot(r0.xyz, o) + r0.w, dot(r1.xyz, o) + r1.w, dot(r2.xyz, o) + r2.w), ld = float3(dot(r0.xyz, d), dot(r1.xyz, d), dot(r2.xyz, d));
     float b = dot(lo, ld), c = dot(lo, lo) - m.z * m.z;
     if (c < 0.0 || (b < 0.0 && b * b > c)) walk(lo, ld, tself, int(m.x), int(m.y), m.w); }
-  if (!(any && rt_i >= 0)) walk(o, d, tmin, 0, int(K[38].w), 1.0); }
+  if (!(any && rt_i >= 0)) walk(o + rt_flat, d, tmin, 0, int(K[38].w), 1.0); }
 #endif
 // colour of what was hit, linear
 float3 hit_colour() { float4 m = tx(rt_i * 6 + 5); return s2l(saturate(picture(rt_i, uv_of(rt_i, rt_b)).rgb * m.rgb * rt_light)); }
@@ -182,7 +186,7 @@ float4 fx_main(float2 px) {
   float2 uv = px * OUTS.zw; float4 g = PNT(T1, uv, GSIZE); float c = cls(g); if (g.x <= 0.0 || c < 0.5 || c > 3.5) return V4(1.0);
   float3 n = nrm(g); if (dot(n, SUNV.xyz) <= 0.0) return V4(1.0);
   float3 p = vpos(uv, g.x), o = wdir(p + n * (0.02 + 0.0025 * p.z)) + K[39].xyz, s = wdir(SUNV.xyz), t = normalize(cross(s, abs(s.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0))), b = cross(s, t);
-  float lit = 0.0, rot = ign(floor(px) + 5.588238 * floor(TIME.y)) * 6.2831853; int rays = int(X0.x);
+  float lit = 0.0, rot = ign(floor(px) + 5.588238 * floor(TIME.y)) * 6.2831853; int rays = int(X0.x); rt_flat = wdir(n * -rise(g));
   LOOP for (int i = 0; i < rays; i++) { float a = rot + float(i) * 2.3999632, r = sqrt((float(i) + frac(rot * 7.13)) / float(rays)) * 0.010;
     trace(o, normalize(s + t * cos(a) * r + b * sin(a) * r), c > 2.5 ? 0.05 : X0.y, 400.0, c > 2.5 ? 0.10 : 0.02, true); lit += rt_i < 0 ? 1.0 : 0.0; }
   return V4(lit / float(rays));
@@ -365,7 +369,7 @@ float4 fx_main(float2 px) {
 #endif
   float ndl = dot(n, SUNV.xyz), sh = 1.0;
 #ifdef F_SHADOW
-  if (ndl > 0.0) sh = sun_shadow(p, n, px);
+  if (ndl > 0.0) sh = sun_shadow(p - n * rise(g), n, px);
 #endif
 #ifdef F_RTSUN
   if (ndl > 0.0) sh = PNT(T3, uv, GSIZE).x;

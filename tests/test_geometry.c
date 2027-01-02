@@ -428,6 +428,71 @@ static void put_car(u8 *ram, const nr_scene_view *v, const float world[3])
     w32(ram, a + 0x80, (u32)(s32)d[0]); w32(ram, a + 0x84, (u32)(s32)d[1]); w32(ram, a + 0x88, (u32)(s32)d[2]);
 }
 
+/* a box with eight corners and n of its sides */
+static void put_model(u8 *ram, u32 at, int half, u32 n)
+{
+    u32 i, k;
+    w32(ram, at + 0x0C, 1);
+    w32(ram, at + 0x1C, at + 0x100); w32(ram, at + 0x20, at + 0x140); w32(ram, at + 0x24, at + 0x400);
+    w32(ram, at + 0x104, at + 0x200); w32(ram, at + 0x144, at + 0x300);
+    w32(ram, at + 0x200, 8); w32(ram, at + 0x300, 8); w32(ram, at + 0x400, n);
+    for (i = 0; i < 8; i++) for (k = 0; k < 3; k++) {
+        const int side = (k == 0 ? ((i + 1) >> 1 & 1) : k == 1 ? (i >> 1 & 1) : (i >> 2)) ? 1 : -1;
+        w16(ram, at + 0x204 + 8 * i + 2 * k, (u16)(s16)(side * half));
+        w16(ram, at + 0x304 + 8 * i + 2 * k, (u16)(s16)(side * 2365));
+    }
+    memcpy(ram + ((at + 0x404) & 0x1FFFFF), ram + ((MODEL + 0x404) & 0x1FFFFF), 24 * n);
+}
+
+/* Far away the game draws a car with a simple body that has its wheels
+ * painted on and places none; ours keeps the body it has near by and puts the
+ * wheels on it. */
+static void far_wheels(psx *p, nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s)
+{
+    enum { FAR_ = 0x80142000, WHEEL = 0x80143000, RECORDS = 0x80144000, DRIVE = 0x80145000 };
+    nr_game_wheels q;
+    nr_scene_model *m = &l->model[0][0];
+    int i, k, mode;
+    for (i = 0; i < 6; i++) w32(p->ram, MODEL + 0x404 + 24 * (u32)i, 0x0002043Cu);
+    put_model(p->ram, MODEL, 600, 6);
+    put_model(p->ram, FAR_, 600, 4);
+    put_model(p->ram, WHEEL, 220, 6);
+    memcpy(p->ram + (DRIVE & 0x1FFFFF), p->ram + (LIGHT & 0x1FFFFF), 0x30);
+    for (i = 0; i < 4; i++) { w32(p->ram, DRIVE + 0x40 + 4 * (u32)i, RECORDS + 0x8C * (u32)i); w32(p->ram, RECORDS + 0x8C * (u32)i, WHEEL); }
+    w32(p->ram, DRIVE + 0x64, 185); w32(p->ram, DRIVE + 0x148, 1285); w32(p->ram, DRIVE + 0x14C, 988); w32(p->ram, DRIVE + 0x150, 615);
+    CHECK(nr_game_wheels_get(p->ram, DRIVE, &q) && q.at[1] == RECORDS + 0x8C && q.model[3] == WHEEL);
+    CHECK(q.place[0][0] == 615.0f && q.place[1][0] == -615.0f && q.place[0][2] == 1016.0f && q.place[2][2] == -1257.0f && q.place[2][1] == -185.0f);
+    w32(p->ram, DRIVE + 0x44, 0x12345678u);
+    CHECK(!nr_game_wheels_get(p->ram, DRIVE, &q) && !nr_game_wheels_get(p->ram, 0x801FFFF0u, &q));
+    w32(p->ram, DRIVE + 0x44, RECORDS + 0x8C);
+    w32(p->ram, CAR + 0x30, MODEL);       /* what the record holds between two frames: the body from near by */
+    for (mode = 0; mode < 4; mode++) {
+        /* 0: the far body; 1: the near one; 2: the far one, a wheel is placed; 3: no record of the wheels */
+        int wheels = 0;
+        memset(&l->model[0][1], 0, sizeof(l->model[0][1]));
+        l->nmodel[0] = mode == 2 ? 2 : 1;
+        m->model = mode == 1 ? MODEL : FAR_; m->light = DRIVE; m->obj = 0; m->pos[0] = 300.0f; m->pos[1] = 200.0f; m->pos[2] = 50.0f * 675.0f;
+        if (mode == 2) { l->model[0][1] = *m; l->model[0][1].at = RECORDS; l->model[0][1].model = WHEEL; l->model[0][1].obj = -1; l->model[0][1].pos[0] += 615.0f; }
+        if (mode == 3) w32(p->ram, DRIVE + 0x150, 0);
+        l->nx = 0; l->nplace = 0;
+        nr_scene_geom_frame(g, l, s);
+        for (i = 1; i < l->nmodel[0]; i++) {
+            const nr_scene_model *w = &l->model[0][i];
+            float d = 0.0f;
+            CHECK(w->obj == -1 && w->part_of == 0 && w->model == WHEEL);
+            for (k = 0; k < 3; k++) d += (w->pos[k] - m->pos[k]) * (w->pos[k] - m->pos[k]);
+            CHECK(sqrtf(d) > 600.0f && sqrtf(d) < 1500.0f);
+            /* an orientation like the car's: axes of length one, square to each other, not mirrored */
+            for (k = 0; k < 9; k++) { const float *a = w->rot + k / 3 * 3, *b = w->rot + k % 3 * 3; CHECK(fabsf(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] - (k / 3 == k % 3 ? 1.0f : 0.0f)) < 0.01f); }
+            wheels++;
+        }
+        CHECK(wheels == (mode == 0 || mode == 2 ? 4 : 0) && l->nplace == 1 + wheels);
+        CHECK(l->place[0].mesh->nf == 12);              /* the near body, two triangles a side */
+    }
+    memset(&l->model[0][1], 0, sizeof(l->model[0][1]) * 4);
+    l->nmodel[0] = 1;
+}
+
 static void test_frame(void)
 {
     psx *p = psx_create();
@@ -439,7 +504,7 @@ static void test_frame(void)
     u8 *was = (u8 *)malloc(0x200000);
     u16 *vram = (u16 *)malloc(1024 * 512 * 2);
     float car[3], flat[3] = { 0, 0, 0 };
-    int k, mode, i;
+    int k, mode, i, raised;
     CHECK(p && l && was && vram);
     if (!p || !l || !was || !vram) return;
     make_game(p->ram);
@@ -516,6 +581,7 @@ static void test_frame(void)
         if (mode == 0) { CHECK(l->nx == 0 && !l->sc[0].ours); continue; }
         CHECK(l->sc[0].ours && !l->sc[1].ours && l->nx > 20 && l->x_from[0][0] == 0 && l->x_from[0][2] == l->nx && l->x_from[0][1] <= l->nx);
         if (mode >= 2) CHECK(l->nx > 100);
+        raised = 0;
         for (i = 0; i < (int)l->nx; i++) {
             const nr_xtri *x = &l->x[i];
             CHECK(x->semi == ((u32)i >= l->x_from[0][1]));
@@ -525,8 +591,12 @@ static void test_frame(void)
                 CHECK(fabsf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0f) < 0.02f);
                 CHECK(x->v[k].c[0] >= 0.0f && x->v[k].c[0] <= 255.0f);
                 CHECK(x->v[k].sky >= 0.0f && x->v[k].sky <= 1.0001f);
+                /* only the curved ground is away from the flat one that throws the shadows */
+                if (mode == 1 || x->obj != NR_SOBJ_WORLD || x->semi) CHECK(x->v[k].rise == 0.0f);
+                else { CHECK(fabsf(x->v[k].rise) < 675.0f); if (fabsf(x->v[k].rise) > 1.0f) raised++; }
             }
         }
+        CHECK((raised > 0) == (mode >= 2));
         if (mode == 1) memcpy(flat, l->model[0][0].pos, 12);
         else CHECK(fabsf(l->model[0][0].pos[1] - flat[1]) < 0.12f * 675.0f);     /* moved to the drawn ground, a little */
     }
@@ -581,6 +651,7 @@ static void test_frame(void)
     }
     for (k = 0; k < 16; k++) p->gpu.vram[490 * 1024 + k] &= 0x7FFFu;
     l->model[0][0].obj = 0;
+    far_wheels(p, g, l, &s);
     /* the backdrop ends with the first triangle on vertices of the track that
      * has a picture of it */
     for (mode = 0; mode < 2; mode++) {

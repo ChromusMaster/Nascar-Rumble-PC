@@ -19,6 +19,9 @@ typedef struct nr_scene_geom nr_scene_geom;
 
 nr_scene_geom *nr_scene_geom_new(psx *p);
 void nr_scene_geom_free(nr_scene_geom *g);
+/* The game's data is read from there from now on: the console's memory, which
+ * it is at first, or a copy of it from the end of the field to draw. */
+void nr_scene_geom_memory(nr_scene_geom *g, const u8 *ram, const u16 *vram);
 /* where the light baked for a point of the track comes from (scene_light.h);
  * NULL: none */
 void nr_scene_geom_light(nr_scene_geom *g, float (*fn)(void *user, const double world[3], const float normal[3]), void *user);

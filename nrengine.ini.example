@@ -59,6 +59,9 @@ vsync = 1
 fps = original
 ; 1 = show the frame-rate counter
 show_fps = 0
+; 1 = draw the picture on a thread of its own while the next one is emulated
+; (Vulkan, Direct3D 10/11/12); 0 = one after the other
+draw_thread = 1
 ; --- Picture enhancements (do not change what the game computes; see docs/GRAPHICS.md) ---
 ; internal resolution 1..8 (x 320x240)
 internal_resolution = 1

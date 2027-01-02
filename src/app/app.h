@@ -76,6 +76,7 @@ typedef struct {
     u32 watch_write;               /* debug: log writes to this address */
     char launcher_session[64];     /* token given by the launcher (nrengine only runs from it) */
     bool show_fps;                 /* on-screen FPS counter */
+    bool draw_thread;              /* the picture is drawn while the next one is emulated, where the renderer can */
 } nr_options;
 
 typedef struct {
@@ -122,6 +123,7 @@ typedef struct nr_app {
     int light_of;                  /* track file it belongs to, + 1 */
     struct nr_scene_geom *geom;    /* the game's 3D built again */
     int track_hint;                /* track of a loaded snapshot, + 1 */
+    bool scene_apart;              /* nr_app_frame leaves nr_app_scene to the front end (platform/drawer.h) */
 } nr_app;
 
 void nr_options_default(nr_options *o);
@@ -132,6 +134,12 @@ bool nr_options_parse(nr_options *o, int argc, char **argv);
  * stays in *a, so the caller must still call nr_app_shutdown(a). */
 bool nr_app_start(nr_app *a);
 void nr_app_frame(nr_app *a);
+/* The second part of a frame with 3D: what the scene effects need to know of
+ * it and the geometry they draw, for its list. It reads the game's data from
+ * ram and vram alone, so with copies of them it may run on another thread
+ * while the next frame is emulated; only one runs at a time. */
+void nr_app_scene(nr_app *a, nr_rlist *l, const u8 *ram, const u16 *vram);
+void nr_app_scene_memory(nr_app *a);       /* the copies are about to go: it is not to keep them */
 /* Snapshot of the running machine (local analysis only: it contains the
  * console RAM, i.e. game data - never distribute it). */
 bool nr_app_save_state(nr_app *a, const char *path);

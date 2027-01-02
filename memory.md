@@ -244,6 +244,12 @@ seems to need one, stop and ask the user.
   A change to what a snapshot holds that sizes and places do not show, or to the
   kernel stubs in RAM, raises `ST_VERSION` in `src/psx/psx.c`. New dialog texts go
   into `l10n.h` and every language table.
+- **The thread that draws (2027-01-02, `claude-features-v9`):** `src/platform/drawer.c`
+  runs `nr_app_scene`, `execute` and `present` while the next field is emulated. What they use
+  may not be touched by the emulation or the front end without `nr_drawer_wait` (or
+  `nr_drawer_close` before the settings change). New code of that part reads the game
+  from the `ram` and `vram` it is given, never from `a->p`. Check a change with both
+  ways: the pictures must be equal with `scene.baked_light = 0`.
 - **Translations of the game (the user, 2027-01-01):** a mod that would infringe a
   law does not go into the repository. Publishing a full translation would infringe
   (docs/LEGAL.md, "Translations of the game"), so the user's own one into Brazilian
@@ -361,3 +367,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2027-01-01 — Claude (claude-features-v8) — picture compared with DuckStation at the user's request (docs/GRAPHICS.md, "Compared with DuckStation"; `scripts/picture_compare.py`). Texture filter `edges` (src/render/edgefilter.h, gl_shaders.h, d3d_shaders.h: keep the three alike), `sprite_filter`, `film_smoothing`, `scaling = lanczos`, `crt` written again. DuckStation's sources are CC-BY-NC-ND and PolyForm Strict: look at its pictures and name its features, never take or rewrite its code.
 - 2027-01-01 — Claude (claude-features-v8) — merged into main at the user's request; Claude's next branch is claude-features-v9.
 - 2027-01-01 — Claude (claude-features-v9) — save states with slots, automatic one and the question at the start; docs/TEXTURES.md (every texture, Ghidra 12.2); full translations of the game ruled out of the repository (docs/LEGAL.md), refused by check_package.py.
+- 2027-01-02 — Claude (claude-features-v9) — faults seen with the user's settings: wheels of distant cars, mirror in widescreen, shadows that came and went on the curved ground (`nr_xvtx.rise`, carried beside the class in the scene buffer), and the picture drawn on a thread of its own (docs/GRAPHICS.md).

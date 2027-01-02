@@ -157,6 +157,7 @@ Unknown keys and comments are kept when the launcher saves. Keys:
 | `video.fullscreen` | 0 | 1 = full screen |
 | `video.fps` | `original` | `original`, `20`, `30`, `60` |
 | `video.show_fps` | 0 | 1 = frame-rate counter |
+| `video.draw_thread` | 1 | the picture is drawn on a processor thread of its own while the next one is emulated (Vulkan, Direct3D 10/11/12); 0 = one after the other, as up to 0.0.6-alpha of 2027-01-01. See [GRAPHICS.md](GRAPHICS.md#drawing-while-the-game-runs) |
 | `video.internal_resolution` … `video.widescreen` | — | picture enhancements: see [GRAPHICS.md](GRAPHICS.md) |
 | `video.scaling = fsr1`, `video.fsr1_sharpness` | `bilinear`, `0.2` | AMD FSR 1.0 window scaling (OpenGL, Vulkan, Direct3D 10/11/12; builds with `NR_FSR`): see [GRAPHICS.md](GRAPHICS.md#amd-fsr-10) |
 | `video.texture_filter`, `video.sprite_filter` | `nearest` | textures of the 3D, and the 2D (letters, HUD, menus): `nearest` (console), `bilinear`, `edges` (smooth outlines): see [GRAPHICS.md](GRAPHICS.md#texture-filters) |

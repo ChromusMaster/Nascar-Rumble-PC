@@ -57,6 +57,7 @@ void nr_options_default(nr_options *o)
     o->scale = 3;
     o->natives = true;
     o->cpu_overclock = 0; /* 0 = automatic (depends on fps mode) */
+    o->draw_thread = true;
     o->physics_step = -1; /* automatic: steady 30 Hz, or 60 Hz in the 60 fps mode */
     nr_strlcpy(o->renderer, "auto", sizeof(o->renderer));
     nr_gfx_defaults(&o->gfx);
@@ -312,6 +313,7 @@ static void apply_config(nr_options *o, const nr_config *c)
     if ((v = nr_config_get(c, "game.lost_truck", NULL))) o->lost_truck = nr_lost_truck_parse(v);
     o->lost_lines = nr_config_get_int(c, "game.lost_lines", o->lost_lines) != 0;
     o->show_fps = nr_config_get_int(c, "video.show_fps", o->show_fps) != 0;
+    o->draw_thread = nr_config_get_int(c, "video.draw_thread", o->draw_thread) != 0;
     if ((v = nr_config_get(c, "debug.log_file", NULL)) && *v) nr_strlcpy(o->log_file, v, sizeof(o->log_file));
     o->verify = nr_config_get_int(c, "game.verify", o->verify) != 0;
 }
@@ -909,6 +911,17 @@ static void gte_log_line(const psx_gte *g, const s16 m[3][3], const s16 v[3], co
             (s16)(sxy & 0xFFFF), (s16)(sxy >> 16), (unsigned)(g->data.depth[3] & 0xFFFF), g_gte_psx->cpu.cur_pc);
 }
 
+void nr_app_scene(nr_app *a, nr_rlist *l, const u8 *ram, const u16 *vram)
+{
+    if (!a->scene || !l->nview) return;
+    if (a->geom) { nr_scene_geom_memory(a->geom, ram, vram); nr_scene_geom_backdrop(a->geom, l); }
+    nr_scene_track_materials(a->scene, l, vram);
+    if (a->geom) nr_scene_geom_frame(a->geom, l, &a->opt.gfx);
+    if (a->light) nr_scene_light_kick(a->light);
+}
+
+void nr_app_scene_memory(nr_app *a) { if (a->geom) nr_scene_geom_memory(a->geom, a->p->ram, a->p->gpu.vram); }
+
 void nr_app_frame(nr_app *a)
 {
     int i;
@@ -941,16 +954,13 @@ void nr_app_frame(nr_app *a)
     nr_trackfiles_look(a->tracks, a->p);
     if (a->scene && a->rec && a->rec->nview) {
         int seen = nr_trackfiles_seen(a->tracks);
-        if (a->geom) nr_scene_geom_backdrop(a->geom, a->rec);
-        nr_scene_track_materials(a->scene, a->rec);
-        if (a->geom) nr_scene_geom_frame(a->geom, a->rec, &a->opt.gfx);
+        if (!a->scene_apart) nr_app_scene(a, a->rec, a->p->ram, a->p->gpu.vram);
         if (a->light && seen >= 0 && seen + 1 != a->light_of) {
             /* the race of another track began */
             nr_trackmesh m;
             a->light_of = seen + 1;
             if (nr_trackfiles_mesh(a->tracks, seen, "render", &m)) nr_scene_light_track(a->light, &m);
         }
-        if (a->light) nr_scene_light_kick(a->light);
     }
     if (g_gte_log) { gte_probe = NULL; fclose(g_gte_log); g_gte_log = NULL; }
     if (a->swr_active && a->rec) nr_swr_execute(a->swr, a->rec);

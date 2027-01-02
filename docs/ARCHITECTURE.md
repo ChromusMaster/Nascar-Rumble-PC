@@ -70,6 +70,7 @@ replaced without touching the core.
 | `src/render/rlist.c` | drawing command list recorded by the emulated GPU (side channel; does not affect emulation) |
 | `src/render/swr.c`, `postfx.c`, `gfx.c`, `pgxp.h` | software enhanced renderer (multithreaded), post-processing, adjustments (plus the MSAA and anisotropic-filtering rules), vertex precision cache |
 | `src/render/gpucaps.c`, `upscale.c` | GPU identification (NVIDIA RTX series, AMD RDNA 2 to 4) and rules of the temporal upscalers (DLSS, FSR 2/3/4): which card, which renderer, which sizes; see [GRAPHICS.md](GRAPHICS.md#temporal-upscalers-dlss-fsr-2-fsr-3-fsr-4) |
+| `src/platform/drawer.c` | the thread that draws and shows a field while the next one is emulated |
 | `src/platform/upscalers.c` | DLSS and FSR 2/3/4 on Direct3D 12 and Vulkan: loads the library that the player supplies and runs it (`NR_DLSS`, `NR_FFX`) |
 | `src/disc/chd.c`, `chd_lzma.c`, `chd_flac.c`, `src/common/inflate.c` | CHD v5 disc images and the LZMA, FLAC and DEFLATE decoders they need (own code) |
 | `src/render/texrep.c`, `src/mods/assets.c` | asset packs: texture identification, dump and atlas (texrep); sounds, `.AV` streams and the sound dump (assets) |

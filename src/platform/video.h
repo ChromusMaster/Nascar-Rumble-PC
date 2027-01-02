@@ -36,6 +36,7 @@ struct nr_vbackend {
     bool gpu_hires;               /* rasterises the render command list itself */
     bool needs_gl_window;         /* the SDL window must be created with SDL_WINDOW_OPENGL */
     bool needs_vk_window;         /* ... with SDL_WINDOW_VULKAN (not when offscreen) */
+    bool any_thread;              /* once started, configure to present may be called from another thread (one at a time) */
     int max_vram_scale;           /* largest supported scale per axis (internal x AA) */
     bool offscreen;               /* set before init: the window is never shown, only capture_next sees it */
     /* set before init: measure how long the card works for this renderer, in

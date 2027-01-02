@@ -228,7 +228,8 @@ table in the same order, `u16`: bits 0–10 texture record, bit 11 one colour
 **Models drawn**: the word at `800AF56C` points to a work area; `+0x984` is
 the `s16` number of models in the picture and `+0x988` the list of their
 records. The record of a car's model lies at `+0x30` of the race object. The
-wheels are models of their own.
+wheels are models of their own, placed while the car is nearer than about 41 m;
+the body the game draws beyond that has them painted on.
 
 | Offset in the record | Contents |
 |---|---|
@@ -238,6 +239,18 @@ wheels are models of their own.
 | `+0x4C`, `+0x54` | `s16` height of the ground (16 units); colour of the reflection |
 | `+0x58` | light: GTE control words 8–12 (directions) and 16–20 (colours), ambient, base colour at `+0x2C` |
 | `+0x5C`, `+0x80` | the same orientation and place seen from the camera |
+
+The light of a car's body begins the record of how the car drives, which also
+holds its wheels:
+
+| Offset | Contents |
+|---|---|
+| `+0x40` | 4 pointers: the records of the models of the wheels, from the front right one around the car. Those of a car that is far away keep the place they had last |
+| `+0x64` | how far below the origin of the body the wheels sit at rest (185 in a cup car) |
+| `+0x144` … `+0x150` | `s32`: distance between the axles; from the weight to the rear one, to the front one; half the distance between two wheels beside each other. The origin of the body lies 28 units behind the weight |
+
+Compared with 20,000 wheels the game placed, on cup cars, trucks, legends and
+the ten bonus vehicles: 1 cm apart along the car and across, 4 to 9 cm in height (the springs).
 
 **Model** (starts with the bytes `IGD5`):
 

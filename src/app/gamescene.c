@@ -259,6 +259,30 @@ bool nr_game_instance_get(const u8 *ram, int i, nr_game_instance *o)
     return true;
 }
 
+bool nr_game_wheels_get(const u8 *ram, u32 light, nr_game_wheels *o)
+{
+    /* +0x40: the four records, from the front right one around the car;
+     * +0x64: how low they hang; +0x148: from the weight to the rear axle, to
+     * the front axle, to the wheels at the sides. The origin of the body is 28
+     * units behind the weight (seen on every car whose wheels were placed). */
+    const u8 *p = at(ram, light, 0x154);
+    float low, rear, front, half;
+    int k;
+    if (!p) return false;
+    low = (float)(s32)nr_rd32(p + 0x64);
+    rear = (float)(s32)nr_rd32(p + 0x148); front = (float)(s32)nr_rd32(p + 0x14C); half = (float)(s32)nr_rd32(p + 0x150);
+    if (low < 0.0f || low > 1000.0f || rear < 300.0f || rear > 3000.0f || front < 300.0f || front > 3000.0f || half < 200.0f || half > 1500.0f) return false;
+    for (k = 0; k < NR_GD_WHEELS; k++) {
+        o->at[k] = nr_rd32(p + 0x40 + 4 * k);
+        if (!at(ram, o->at[k], 0x8C)) return false;
+        o->model[k] = rd(ram, o->at[k]);
+        o->place[k][0] = k == 0 || k == 3 ? half : -half;
+        o->place[k][1] = -low;
+        o->place[k][2] = (k < 2 ? front : -rear) + 28.0f;
+    }
+    return true;
+}
+
 bool nr_game_light_get(const u8 *ram, u32 record, nr_game_light *o)
 {
     /* the words of the GTE control registers 8-12 and 16-20, then the

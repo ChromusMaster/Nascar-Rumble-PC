@@ -355,6 +355,13 @@ With `widescreen = 1` the picture is 16:9 (the `aspect` setting is forced to
 - **HUD**. 2D drawn in a 3D frame is narrowed by 3/4 around the screen
   centre, so the speedometer, map and texts keep their proportions. A
   backdrop or a fade that covers at least 90 % of the width is kept.
+- **Rear-view mirror** (R1). A small drawing area with a camera of its own, 112 of
+  the 320 pixels wide. What the GTE projects into it is narrowed around its
+  middle like the rest, and the area is narrowed with it (`ws_mirror` in
+  `src/psx/gpu.c`): the mirror shows what it shows at 4:3, in the size it has
+  there. Up to 2027-01-01 the area stayed: the mirror took a third more of the
+  width (597 pixels of 1707 in place of 448) and stood out of its frame,
+  whose sides were narrowed.
 - **Billboards**. A rectangle placed at a projected position among the 3D
   (a tree, a particle, an item) keeps its place (the projection already
   moved it) and is narrowed around its own centre.
@@ -615,6 +622,11 @@ is written to the RAM or the VRAM, and nothing is stored on disk.
   bends only where both faces agree on its normals, and both use the same new
   vertices, so no cracks open. A new vertex starts on the straight edge and
   moves to its place while the camera comes nearer. Distant cars use the most detailed model.
+- **Wheels of distant cars** (`add_wheels`). From about 41 m on the game draws a
+  car with a body that has the wheels painted on, and places no others. Ours keeps
+  the body from near by, where they are missing: they are put where they sit at
+  rest, read from the record of how the car drives ([FORMATS.md](FORMATS.md#in-memory-the-track-and-the-models-v)), and
+  roll with the way the car goes. Up to 2027-01-01 cars lost their wheels there.
 - **Relief**: noise up to 11 cm on rock, 4.5 cm on soil and grass, none on
   the road, on buildings or on edges other parts may touch.
 - **Cars on the new ground**: the physics keeps the game's ground. The
@@ -634,6 +646,14 @@ is written to the RAM or the VRAM, and nothing is stored on disk.
   default; below). Sun shadows (1, 2 or 4
   rays), ambient light with one bounce (1, 2 or 5), reflections where the
   screen has nothing to show (1). The rays see the uncurved meshes.
+- **Shadows on the curved ground**. What throws shadows, in the shadow maps and
+  for the rays, is the game's flat ground. The drawn one lies up to 43 cm above or
+  below it, and by an amount that changes with the distance, because the curve
+  goes back to flat at 90 m. So every vertex keeps how far it is from the flat
+  triangle (`nr_xvtx.rise`), the scene buffer carries it beside the class of
+  the surface, and the light is asked for at the flat place. Up to 2027-01-01 a
+  ray began 35 cm further on, which was not enough where the sun falls flat: patches of
+  shadow came and went on the rocks between 40 and 90 m.
 
 **DXR** (`rt_dxr`; "rays by the card" in `src/platform/win32/vb_d3d12.c`): one
 tree per mesh, built once, and one over the cars and objects, built every
@@ -1096,6 +1116,38 @@ Run in a window on Windows 10 with an NVIDIA GeForce RTX 3060 (driver
 | `original` | console pace (≈59.82 Hz video; the game decides how many frames it draws) |
 | `30`, `20` | limits **presentation** to 30/20 frames per second; the game keeps its original pace (sound and gameplay unchanged) |
 | `60` | unlocked: turns off the GPU timing model and runs the emulated CPU 3× faster so the game can produce up to 60 frames per second. Combine it with the 60 Hz physics step (`engine.physics_step = 60`) for constant handling |
+
+## Drawing while the game runs
+
+`video.draw_thread` (on). A field of the console that holds a new 3D picture costs
+the processor the emulation, the geometry of the scene effects and the calls that
+draw it; one after the other, two fields did not fit into the 33.4 ms they
+have with everything on. Since 2027-01-02 a thread does the last two parts and shows the
+picture, while the next field is emulated (`src/platform/drawer.c`).
+
+- Three command lists go round: one is being recorded, two wait or are drawn.
+  With two the emulation would wait for the field with 3D, and nothing is won.
+- The geometry is read from the game's memory, so RAM and video memory are copied with
+  each 3D picture (3 MB, a third of a millisecond).
+- The emulation does not see any of it: the same inputs give the same race.
+- Measured with the user's settings (Vulkan, DLSS, everything on, 1707×960) on a
+  Ryzen 7 5700X with four of its sixteen threads and an RTX 3060, in short runs that keep the
+  card under a quarter of its time:
+
+  | Race | One after the other | With the thread |
+  |---|---:|---:|
+  | Bad Lands 1 | 85% of the console's speed | 119% |
+  | Bad Lands 2 | 86% | 131% |
+  | Bad Lands 3 | 95% | 133% |
+
+  Above 100% is room to spare: the game never runs faster than the console.
+- The picture is the same, pixel for pixel (Vulkan, Direct3D 12 and 11), and the lists
+  handed to the renderer byte for byte, without the baked light, which comes from
+  a thread of its own.
+- One after the other, as before: OpenGL and Direct3D 9 (their calls are bound to one
+  thread), the software renderer, texture packs and models of mods, dynamic
+  resolution and the limit of the graphics card (they measure field by field), films,
+  and the picture after a pause, a change of size or a lost device.
 
 ## Limit of the graphics card
 

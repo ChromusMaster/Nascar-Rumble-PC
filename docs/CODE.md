@@ -187,6 +187,8 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   narrows the HUD around the screen centre and
   billboards (`RF_BILLBOARD`) around their own centre, and sets the GTE
   narrowing (`gte.ws_num`/`ws_den`) for the next frame.
+- `ws_mirror`: in widescreen, narrows the drawing area of the rear-view mirror with
+  the 3D in it.
 - `nr_video_frame_rect` (`src/platform/video.c`): every presenter uses it to
   show a pillarboxed frame at 4:3.
 
@@ -320,6 +322,11 @@ ARCHITECTURE.md, GRAPHICS.md and NATIVE.md until they are moved here.
   then reset/reschedule with the new one (`gpu.c`).
 
 ## platform/video.h — backend interface
+
+### `bool any_thread` (in `nr_vbackend`)
+
+- Once started, `configure`, `sync`, `execute` and `present` may be called from
+  another thread than `init`, one call at a time (Vulkan, Direct3D 10, 11, 12).
 
 ### `bool device_lost` (in `nr_vbackend`)
 
@@ -737,8 +744,22 @@ view record's right/up/forward, or a look-at fallback),
 `nr_worker_kick` until `fn` returns (nothing left to do);
 `nr_worker_sync` waits until `fn` has run after the last kick;
 `nr_worker_lock`/`nr_worker_unlock` guard the data shared with `fn`;
-`nr_worker_free` lets the queued work finish and stops the thread. Used by
-the audio output; the software renderer uses the pool (`nr_pool_*`).
+`nr_worker_free` lets the queued work finish and stops the thread;
+`nr_worker_wait` and `nr_worker_signal`, with the lock held, sleep until the shared
+data changed and say so. Used by the audio output, the baked light and the
+thread that draws; the software renderer uses the pool (`nr_pool_*`).
+
+## platform/drawer.h — the thread that draws
+
+`nr_drawer_open(a, vb)` starts it, or returns NULL where drawing and emulation have to take
+turns (`video.draw_thread = 0`, a renderer without `any_thread`, texture packs,
+dynamic resolution...). `nr_drawer_field` hands over the field `nr_app_frame` has just
+recorded, with copies of the game's memory and of the overlay, and gives the console
+another list; it waits while all three are in use. `nr_drawer_wait` returns when
+everything is drawn: call it before anything else touches the renderer, its settings or
+the window. `nr_app.scene_apart` leaves `nr_app_scene` (materials, geometry, baked
+light) to the thread. `nr_drawer_tests` checks the order and the contents with a
+renderer that only takes notes.
 
 ## render/scenefx.h — scene effects
 
@@ -794,7 +815,8 @@ program to part of the logical processors.
 the track, a model and the models being drawn from the emulated RAM (checked,
 read only); `nr_game_model_sig` tells whether a model changed (the game gives a
 car other pictures while a prize works on it). `nr_scene_geom_backdrop` finds
-where the backdrop ends. `nr_scene_geom_frame` fills `nr_rlist.x` (triangles for a depth
+where the backdrop ends. `nr_game_wheels_get` reads where the wheels of a car sit.
+`nr_scene_geom_memory` gives it a copy of the memory to read. `nr_scene_geom_frame` fills `nr_rlist.x` (triangles for a depth
 buffer), marks the console's triangles they replace and lists the meshes for
 shadows, probe and rays.
 

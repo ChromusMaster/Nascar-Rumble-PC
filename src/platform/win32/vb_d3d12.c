@@ -1693,6 +1693,7 @@ bool nr_vb_d3d12_create(nr_vbackend *b)
     memset(b, 0, sizeof(*b));
     b->name = "d3d12";
     b->gpu_hires = true;
+    b->any_thread = true;
     b->max_vram_scale = 16;
     b->init = d12_init;
     b->configure = d12_configure;

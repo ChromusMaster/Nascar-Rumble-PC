@@ -33,3 +33,5 @@ lanczos_small | race | 5600 | 8 | 12 | all | --internal-res 8 --filter bilinear 
 crt | race | 5600 | 8 | 12 | all | --internal-res 2 --filter bilinear --true-color --pgxp --postfx crt
 # the rear-view mirror: a second camera in a corner of the picture
 mirror | race_mirror | 5390 | 40 | 8 | all | --internal-res 3 --filter 1 --true-color --scene preset=ultra
+# the same in widescreen: the mirror as large as at 4:3, on the curved ground with its shadows
+mirror_wide | race_mirror | 5390 | 40 | 8 | all | --internal-res 3 --filter 1 --true-color --widescreen --scene preset=high --scene models=smooth --scene terrain=relief --scene draw_distance=0.35

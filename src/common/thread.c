@@ -243,6 +243,7 @@ struct nr_worker {
     nr_mtx m;           /* kicks, done, quit */
     nr_mtx data;        /* the user's shared data (nr_worker_lock) */
     nr_cnd wake, idle;
+    nr_cnd news;        /* of the shared data (nr_worker_wait) */
     nr_worker_fn fn;
     void *ctx;
     unsigned kicks, done;
@@ -282,12 +283,13 @@ nr_worker *nr_worker_new(nr_worker_fn fn, void *ctx)
     MTX_INIT(&w->data);
     CND_INIT(&w->wake);
     CND_INIT(&w->idle);
+    CND_INIT(&w->news);
 #ifdef _WIN32
     w->thr = CreateThread(NULL, 0, worker_main, w, 0, NULL);
     if (!w->thr) { MTX_FREE(&w->m); MTX_FREE(&w->data); free(w); return NULL; }
 #else
     if (pthread_create(&w->thr, NULL, worker_main, w) != 0) {
-        MTX_FREE(&w->m); MTX_FREE(&w->data); CND_FREE(&w->wake); CND_FREE(&w->idle); free(w);
+        MTX_FREE(&w->m); MTX_FREE(&w->data); CND_FREE(&w->wake); CND_FREE(&w->idle); CND_FREE(&w->news); free(w);
         return NULL;
     }
 #endif
@@ -326,8 +328,11 @@ void nr_worker_free(nr_worker *w)
     MTX_FREE(&w->data);
     CND_FREE(&w->wake);
     CND_FREE(&w->idle);
+    CND_FREE(&w->news);
     free(w);
 }
 
 void nr_worker_lock(nr_worker *w) { MTX_LOCK(&w->data); }
 void nr_worker_unlock(nr_worker *w) { MTX_UNLOCK(&w->data); }
+void nr_worker_wait(nr_worker *w) { CND_WAIT(&w->news, &w->data); }
+void nr_worker_signal(nr_worker *w) { CND_BCAST(&w->news); }

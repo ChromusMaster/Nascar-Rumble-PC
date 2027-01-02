@@ -370,7 +370,7 @@ if(NR_BUILD_SDL)
   set(NR_FRONTEND_SOURCES src/platform/sdl2/main_sdl.c src/ui/font8x8.c src/ui/canvas.c src/ui/ui.c src/platform/sysinfo.c ${NR_INPUT_SOURCES}
       src/launcher/l10n.c src/launcher/ltext.c src/launcher/lfont.c)   # the dialogs speak the language of the launcher
   # the renderers: a library, compiled once for the engine and for the check of the renderers
-  set(NR_VIDEO_SOURCES src/platform/present.c src/platform/gpuload.c src/platform/video.c src/platform/sdl2/vb_software.c src/platform/sdl2/vb_opengl.c)
+  set(NR_VIDEO_SOURCES src/platform/present.c src/platform/drawer.c src/platform/gpuload.c src/platform/video.c src/platform/sdl2/vb_software.c src/platform/sdl2/vb_opengl.c)
   if(NR_VULKAN_INCLUDE)
     list(APPEND NR_VIDEO_SOURCES src/platform/vulkan/vb_vulkan.c)
     if(NR_VULKAN_INCLUDE IN_LIST CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES)
@@ -509,6 +509,9 @@ if(NR_BUILD_TESTS)
       target_link_libraries(nr_sdl_tests hid setupapi)
     endif()
     add_test(NAME sdl_adapter COMMAND nr_sdl_tests)
+    add_executable(nr_drawer_tests tests/test_drawer.c)
+    target_link_libraries(nr_drawer_tests nrvideo nrcore ${NR_SDL_TARGET})
+    add_test(NAME drawer COMMAND nr_drawer_tests)
     # not run by CTest: it needs the user's disc and a graphics card
     add_executable(nr_render_check tests/render_check.c tests/play.c)
     target_link_libraries(nr_render_check nrvideo nrcore ${NR_SDL_TARGET})

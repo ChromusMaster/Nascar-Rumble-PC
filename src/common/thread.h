@@ -37,5 +37,9 @@ void nr_worker_sync(nr_worker *w);                      /* returns once fn ran a
 void nr_worker_free(nr_worker *w);                      /* finishes the work, stops the thread */
 void nr_worker_lock(nr_worker *w);
 void nr_worker_unlock(nr_worker *w);
+/* With the lock held: sleeps until nr_worker_signal and has the lock again.
+ * It may also wake up for no reason: ask again for what was waited for. */
+void nr_worker_wait(nr_worker *w);
+void nr_worker_signal(nr_worker *w);                    /* with the lock held too */
 
 #endif

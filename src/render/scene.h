@@ -67,6 +67,7 @@ typedef struct {
 
 /* a model of the game drawn in a view (app/gamescene.h) */
 #define NR_SCENE_MODELS 31
+#define NR_SCENE_PARTS (NR_SCENE_MODELS + 24)   /* those, and the wheels app/scene_geom.c adds */
 #define NR_SCENE_SOME_MODEL 255   /* nr_rscene.model: of a model, not known which */
 typedef struct {
     u32 at, model;       /* record and model in RAM */

@@ -2670,6 +2670,33 @@ static void test_pgxp_frame(void)
     gpu_record_display(p);
     CHECK(!l->display.pillarbox);
     CHECK(l->n >= 2 && l->cmd[0].type == R_TRI && l->cmd[0].v[0].fx == 70.0f);   /* 160 + (40 - 160) * 3/4 */
+    /* the rear-view mirror, 112 pixels wide in the middle: its area gets as
+     * narrow as the shapes in it, 84 pixels, and so does its frame (before
+     * 2027-01-02 the picture stood out at both sides of it). An area as wide as
+     * the screen stays (two players), and so does one without 3D */
+    for (i = 0; i < 3; i++) {
+        const u32 x1 = i == 1 ? 0u : 104u, x2 = i == 1 ? 319u : 215u;
+        u32 k, in = 0;
+        nr_rlist_clear(l);
+        for (k = 0; k < 20; k++) pgxp_frame_tri(p, c, 20u + k, 200u, true);
+        gpu_write_gp0(p, 0xE3000000u | (10u << 10) | x1);
+        gpu_write_gp0(p, 0xE4000000u | (51u << 10) | x2);
+        for (k = 0; k < 20; k++) pgxp_frame_tri(p, c, 110u + k, i == 2 ? 34u : 20u, i != 2);
+        gpu_write_gp0(p, 0x40000000u); gpu_write_gp0(p, (10u << 16) | 104u); gpu_write_gp0(p, (51u << 16) | 104u);        /* the left side of the frame */
+        gpu_write_gp0(p, 0xE3000000u);
+        gpu_write_gp0(p, 0xE4000000u | (239u << 10) | 319u);
+        gpu_record_display(p);
+        CHECK(!l->display.pillarbox);
+        for (k = 0; k < l->n; k++) {
+            const nr_rcmd *r = &l->cmd[k];
+            if (r->type != R_TRI && r->type != R_LINE) continue;
+            if (r->clip_y1 == 0) { CHECK(r->clip_x1 == 0 && r->clip_x2 == 319); continue; }
+            CHECK(r->clip_x1 == (i == 0 ? 118 : (int)x1) && r->clip_x2 == (i == 0 ? 201 : (int)x2));
+            if (r->type == R_LINE) CHECK(r->v[0].fx == 118.0f);
+            in++;
+        }
+        CHECK(in == 21);
+    }
     /* the next frame is a full-screen picture: shown at 4:3 */
     nr_rlist_clear(l);
     gpu_write_gp0(p, 0x600000FFu); gpu_write_gp0(p, 0); gpu_write_gp0(p, (240u << 16) | 320u);

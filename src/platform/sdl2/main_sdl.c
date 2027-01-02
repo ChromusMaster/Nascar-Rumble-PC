@@ -21,6 +21,7 @@
 #include "../../input/input.h"
 #include "../../launcher/l10n.h"
 #include "../../ui/ui.h"
+#include "../drawer.h"
 #include "../gpuload.h"
 #include "../present.h"
 #include "../video.h"
@@ -208,12 +209,12 @@ static int start_launcher(void)
     return 0;
 }
 
-static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui, u32 now, bool allow_hires_24)
+/* what the window shows now: the picture and what lies over it */
+static void frame_shown(nr_app *a, const nr_vbackend *vb, SDL_Window *win, nr_ui *ui, u32 now, bool allow_hires_24, nr_vpresent *pr)
 {
-    nr_vpresent pr;
     int w, h;
     SDL_GetWindowSize(win, &w, &h);
-    nr_present_fill(a, vb, w, h, allow_hires_24, &pr);
+    nr_present_fill(a, vb, w, h, allow_hires_24, pr);
     if (ui->show_telemetry) {
         int k;
         for (k = 0; k < 2; k++) {
@@ -223,7 +224,13 @@ static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui
         }
         if (!ui->telemetry[0][0] && !ui->telemetry[1][0]) nr_strlcpy(ui->telemetry[0], "telemetry: not in a race", sizeof(ui->telemetry[0]));
     }
-    if (nr_ui_render(ui, pr.win_w, pr.win_h, now)) pr.overlay = &ui->cv;
+    if (nr_ui_render(ui, pr->win_w, pr->win_h, now)) pr->overlay = &ui->cv;
+}
+
+static void present_frame(nr_app *a, nr_vbackend *vb, SDL_Window *win, nr_ui *ui, u32 now, bool allow_hires_24)
+{
+    nr_vpresent pr;
+    frame_shown(a, vb, win, ui, now, allow_hires_24, &pr);
     vb->present(vb, &pr);
 }
 
@@ -362,8 +369,10 @@ static bool shown_changed(shown *s, const nr_vbackend *vb, SDL_Window *win)
 
 /* The GPU device was lost (driver update or crash, GPU reset): start the
  * renderer again (or the next one that works). */
-static bool recover_backend(nr_app *a, nr_vbackend *vb, SDL_Window **win, const nr_sysinfo *si, bool *hires_synced, limiter *lim, shown *sh, nr_ui *ui)
+static bool recover_backend(nr_app *a, nr_vbackend *vb, SDL_Window **win, const nr_sysinfo *si, bool *hires_synced, limiter *lim, shown *sh, nr_ui *ui, nr_drawer **dw)
 {
+    nr_drawer_close(*dw);
+    *dw = NULL;
     NR_ERR("video", "the %s device was lost; restarting the renderer", vb->name);
     vb->shutdown(vb);
     if (!open_backend(win, &a->opt, vb, si, lim->measure)) return false;
@@ -372,6 +381,7 @@ static bool recover_backend(nr_app *a, nr_vbackend *vb, SDL_Window **win, const 
     shown_apply(sh, a, vb, *win, ui);
     limiter_start(lim, a, &sh->g, vb);
     *hires_synced = false;
+    *dw = nr_drawer_open(a, vb);
     return true;
 }
 
@@ -533,6 +543,7 @@ int main(int argc, char **argv)
     nr_dynres dr;
     limiter lim;
     shown sh;
+    nr_drawer *drawer = NULL;
     nr_ambience amb;
     int rc = 0, shot = 0, cpus, cpus_all;
     char shot_dir[1100];
@@ -683,10 +694,14 @@ int main(int argc, char **argv)
         if (audio) nr_sdl_audio_pause(audio, 1);
     }
 
+    drawer = nr_drawer_open(&a, &vb);
+    NR_INFO("video", "the picture is drawn %s", drawer ? "on a thread of its own, while the next one is emulated" : "in turn with the emulation");
+
     while (running && !a.p->halted) {
         SDL_Event ev;
         int i;
         u32 now = nr_sdl_ticks();
+        bool show, apart;
 #ifdef NR_TEST_HOOKS
         test_ui(&vb, win);
 #endif
@@ -707,6 +722,7 @@ int main(int argc, char **argv)
                 if (k == SDLK_F10) {
                     ui.show_telemetry = !ui.show_telemetry;
                 } else if (k == SDLK_F11) {
+                    nr_drawer_wait(drawer);
                     nr_sdl_toggle_fullscreen(win);
                 } else if (k == SDLK_F12) {
                     char path[1300];
@@ -763,10 +779,13 @@ int main(int argc, char **argv)
             if (r == UI_ANSWER_SAVE_CLOSE && state_save(&st, &a, &ui)) { running = false; continue; }
             if (r == UI_ANSWER_SAVE_STAY) (void)state_save(&st, &a, &ui);
             if (asked == UI_DIALOG_OPEN && r == UI_ANSWER_YES) {
+                nr_drawer_close(drawer);
+                drawer = NULL;
                 if (nr_state_load(&a, st.order[st.at])) {
                     nr_app_set_gfx(&a, &a.opt.gfx);
                     hires_synced = false;      /* the renderer takes the console's picture */
                 } else nr_ui_message(&ui, now + 3000u, "%s", T(S_STATE_NOT_OPENED));
+                drawer = nr_drawer_open(&a, &vb);
             }
             /* the game goes on: pacing and audio start from now */
             paused = false;
@@ -778,9 +797,10 @@ int main(int argc, char **argv)
 
         if (paused) {
             /* simulation stopped: keep showing the last frame under the dialog */
+            nr_drawer_wait(drawer);
             motors(&a, &pt, true);
             present_frame(&a, &vb, win, &ui, now, false);
-            if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced, &lim, &sh, &ui)) {
+            if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced, &lim, &sh, &ui, &drawer)) {
                 vb_ok = false;
                 show_error("The graphics device was lost and no renderer could be started again (see nrengine.log).");
                 break;
@@ -801,10 +821,12 @@ int main(int argc, char **argv)
         }
 
         if (shown_changed(&sh, &vb, win)) {
+            nr_drawer_close(drawer);
             shown_apply(&sh, &a, &vb, win, &ui);
             limiter_start(&lim, &a, &sh.g, &vb);
             nr_dynres_init(&dr, sh.g.internal_scale);
             hires_synced = false;
+            drawer = nr_drawer_open(&a, &vb);
         }
 
         t_emu = SDL_GetPerformanceCounter();
@@ -813,7 +835,22 @@ int main(int argc, char **argv)
         motors(&a, &pt, false);
         t_draw = SDL_GetPerformanceCounter();
         t_emu = t_draw - t_emu;
-        if (vb.gpu_hires && a.rec) {
+        show = a.opt.fps_mode == 20 ? (a.frame % 3) == 0 : a.opt.fps_mode == 30 ? (a.frame % 2) == 0 : true;
+        /* A thread draws and shows it while the next field runs. Here, in
+         * turn: the first field of a renderer, which takes the whole picture of
+         * the console, movies, and pictures somebody waits for. */
+        apart = drawer && hires_synced && !a.rec->display.rgb24 && !vb.capture_next;
+        if (apart) {
+            nr_vpresent pr;
+            if (show) frame_shown(&a, &vb, win, &ui, now, true, &pr);
+            nr_drawer_field(drawer, show ? &pr : NULL);
+            presents += show;
+        } else if (drawer) {
+            nr_drawer_wait(drawer);
+            nr_app_scene(&a, a.rec, a.p->ram, a.p->gpu.vram);
+        }
+        if (apart) { /* the thread has it */ }
+        else if (vb.gpu_hires && a.rec) {
             if (!hires_synced) { vb.sync(&vb, a.p->gpu.vram); hires_synced = true; }
             else vb.execute(&vb, a.rec);
         } else {
@@ -841,9 +878,8 @@ int main(int argc, char **argv)
 
         /* video (optionally capped at 20/30 presentations per second) */
         {
-            bool show = a.opt.fps_mode == 20 ? (a.frame % 3) == 0 : a.opt.fps_mode == 30 ? (a.frame % 2) == 0 : true;
             if (show && lim.g.limit > 0.0) show = nr_gpulimit_show(&lim.g, seconds_now(), limiter_changed(&lim, &a));
-            if (show) {
+            if (show && !apart) {
                 for (i = 0; i < a.opt.n_screenshot_at; i++) if ((u64)a.opt.screenshot_at[i] == a.frame) vb.capture_next = true;
                 vb.cap_w = 0;
                 {
@@ -851,7 +887,10 @@ int main(int argc, char **argv)
                     present_frame(&a, &vb, win, &ui, now, true);
                     t_draw += SDL_GetPerformanceCounter() - t0;
                 }
-                if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced, &lim, &sh, &ui)) {
+                presents++;
+            }
+            if (show) {
+                if (vb.device_lost && !recover_backend(&a, &vb, &win, &si, &hires_synced, &lim, &sh, &ui, &drawer)) {
                     vb_ok = false;
                     show_error("The graphics device was lost and no renderer could be started again (see nrengine.log).");
                     running = false;
@@ -863,7 +902,6 @@ int main(int argc, char **argv)
                     if (nr_write_png(path, vb.cap_px, vb.cap_w, vb.cap_h)) NR_INFO("video", "window captured: %s (%dx%d)", path, vb.cap_w, vb.cap_h);
                     vb.cap_w = 0;
                 }
-                presents++;
             }
         }
 
@@ -948,6 +986,7 @@ int main(int argc, char **argv)
     SDL_free(rbuf);
     for (shot = 0; shot < 2; shot++) nr_pad_close(pt.pad[shot]);
     if (audio) nr_sdl_audio_close(audio);
+    nr_drawer_close(drawer);
     if (vb_ok) vb.shutdown(&vb);
     nr_ui_free(&ui);
     free(st.s);

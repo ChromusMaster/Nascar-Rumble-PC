@@ -82,7 +82,10 @@ typedef struct {
 /* geometry made by the scene effects from the game's own data
  * (app/scene_geom.h): drawn with a depth buffer instead of the console's
  * triangles that show the same */
-typedef struct { float p[3], n[3], uv[2], c[3], sky; } nr_xvtx;   /* view space, world units; texels; colour, 128 = 1; baked light 0..1 */
+typedef struct {
+    float p[3], n[3], uv[2], c[3], sky;     /* view space, world units; texels; colour, 128 = 1; baked light 0..1 */
+    float rise;          /* the ground: how far it is drawn above the game's flat triangle, along the normal; world units */
+} nr_xvtx;
 typedef struct {
     u8 view, obj, mat;
     bool semi;           /* only its semi-transparent texels, blended */
@@ -125,7 +128,7 @@ typedef struct nr_rlist {
     s16 area[4];
     nr_scene_view view[2];
     float sky[2][4];     /* mean colour of the backdrop overhead and near the horizon, linear; [3] = how much of it was seen */
-    nr_scene_model model[2][NR_SCENE_MODELS];
+    nr_scene_model model[2][NR_SCENE_PARTS];
     int nmodel[2];
     nr_xtri *x;          /* made after the frame was recorded; per view the solid ones, then the blended ones */
     u32 nx, x_cap;
@@ -134,7 +137,7 @@ typedef struct nr_rlist {
     struct nr_pool *pool; /* threads for the work on them (may be NULL) */
     bool depth;          /* x is complete: draw the 3D with a depth buffer */
     const nr_scene_mesh *track;       /* what surrounds the views, NULL = not known */
-    nr_scene_place place[NR_SCENE_MODELS];
+    nr_scene_place place[NR_SCENE_PARTS];
     int nplace;
 } nr_rlist;
 

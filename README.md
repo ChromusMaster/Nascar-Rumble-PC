@@ -124,10 +124,10 @@ refused native calls and frames identical to the standard engine. See the
 | GPU renderers honouring the console mask bit (pixel-identical to the software renderer at 1×; the game itself never turns it on) | ✅ |
 | PGXP and widescreen on the GPU renderers in a window: race on every GPU renderer, selection screens on Direct3D 12 | ✅ |
 
-Last verification (2027-01-01, branch `claude-features-v8`, Windows, GCC
-16.2 + SDL3, warnings as errors): every program builds, all 12 test programs
-pass, and the game suite with the reference disc (9,321 checks with
-`NR_TEST_GEOMETRY=1`) reproduces the golden VRAM checksums (`boot400=9B2E1255`,
+Last verification (2027-01-02, branch `claude-features-v9`, Windows, GCC
+16.2 + SDL3, warnings as errors): every program builds, all 14 test programs
+pass, and the game suite with the reference disc (7,335 checks; 9,321 with
+`NR_TEST_GEOMETRY=1`, last run on 2027-01-01) reproduces the golden VRAM checksums (`boot400=9B2E1255`,
 `race5600=6FA475B2`, `race2p_early5600=EB4EC43C`, `race2p_late5600=B35925F2`)
 and those of the results, points, unlocks and records of 70 races ended, with the
 native routines and without them, and gives the same values on Debian 13 and

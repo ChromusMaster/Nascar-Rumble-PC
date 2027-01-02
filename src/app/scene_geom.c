@@ -103,7 +103,8 @@ typedef struct {
 static u32 g_serial;
 
 struct nr_scene_geom {
-    psx *p;
+    const u8 *ram;                /* of the console, or a copy of it (nr_scene_geom_memory) */
+    const u16 *vram;
     nr_pool *pool;
     worker w[MAX_JOBS];
     int jobs;
@@ -148,9 +149,10 @@ struct nr_scene_geom {
     u16 draw_flags;               /* the game's drawing mode for its triangles */
     u32 texwin;
     double time;
-    struct { u32 at, model; int lod, nf; } best[16];   /* the most detailed model seen on each car */
-    bool of_near[2][NR_SCENE_MODELS];                  /* models around the camera, and which of their triangles the console drew */
-    u8 shown[2][NR_SCENE_MODELS][MODEL_TRIS];
+    /* the most detailed model seen on each car; where it was and how far its wheels turned since */
+    struct { u32 at, model; int lod, nf; double pos[3]; float roll; } best[16];
+    bool of_near[2][NR_SCENE_PARTS];                  /* models around the camera, and which of their triangles the console drew */
+    u8 shown[2][NR_SCENE_PARTS][MODEL_TRIS];
     struct { u32 at; u64 frame; float a, bx, bz; } ride[32];   /* how each model was moved to the drawn ground */
     mark *marks;
     u32 nmarks, next_mark;
@@ -200,7 +202,7 @@ nr_scene_geom *nr_scene_geom_new(psx *p)
 {
     nr_scene_geom *g = (nr_scene_geom *)calloc(1, sizeof(*g));
     if (!g) return NULL;
-    g->p = p;
+    g->ram = p->ram; g->vram = p->gpu.vram;
     g->coarse = 1.0f;
     {
         int n = nr_cpu_count() - 1, i;
@@ -215,6 +217,8 @@ nr_scene_geom *nr_scene_geom_new(psx *p)
     }
     return g;
 }
+
+void nr_scene_geom_memory(nr_scene_geom *g, const u8 *ram, const u16 *vram) { g->ram = ram; g->vram = vram; }
 
 void nr_scene_geom_light(nr_scene_geom *g, float (*fn)(void *user, const double world[3], const float normal[3]), void *user)
 {
@@ -485,8 +489,8 @@ static u32 ground_at(const nr_scene_geom *g, float x, float y, float z, float ba
 /* Everything about the track that does not change during the race. */
 static bool build_track(nr_scene_geom *g)
 {
-    const u8 *ram = g->p->ram;
-    const u16 *vram = g->p->gpu.vram;
+    const u8 *ram = g->ram;
+    const u16 *vram = g->vram;
     nr_game_track *t = &g->t;
     u32 i, j, cap = 1, *first = NULL, *list = NULL, bent = 0;
     eslot *et = NULL;
@@ -727,7 +731,7 @@ static bool build_model(nr_scene_geom *g, gmodel *o, u32 model, int lod, u32 sig
     u32 mask = 2047;
     int i, h, k, j;
     drop_model(o);
-    if (!nr_game_model_read(g->p->ram, model, lod, &o->m)) return false;
+    if (!nr_game_model_read(g->ram, model, lod, &o->m)) return false;
     o->f = (mface *)calloc((size_t)o->m.nf * 2, sizeof(*o->f));
     o->mv = (float (*)[3])calloc((size_t)o->m.nv, sizeof(float[3]));
     o->mn = (float (*)[3])calloc((size_t)o->m.nv, sizeof(float[3]));
@@ -802,7 +806,7 @@ static bool build_model(nr_scene_geom *g, gmodel *o, u32 model, int lod, u32 sig
         if (!(o->m.f[i].flags & NR_GM_SEMI)) continue;
         o->tc[i].flags |= RF_SEMI;
         o->semi = true;
-        o->veil[i] = !has_solid(g->p->gpu.vram, &o->tc[i]);
+        o->veil[i] = !has_solid(g->vram, &o->tc[i]);
     }
     for (i = 0; i < o->m.nf && o->veil[i] && (o->tc[i].semi_mode == 1 || o->tc[i].semi_mode == 2); i++) { }
     o->ghost = i > 0 && i == o->m.nf;
@@ -838,7 +842,7 @@ static bool build_model(nr_scene_geom *g, gmodel *o, u32 model, int lod, u32 sig
     if (!o->user) o->mesh.nv = (u32)o->m.nv;
     o->mesh.nf = o->user ? o->user->nf : (u32)o->nf;
     o->mesh.serial = ++g_serial;
-    nr_user_model_dump(&o->m, g->p->gpu.vram);
+    nr_user_model_dump(&o->m, g->vram);
     free(et);
     return true;
 }
@@ -854,7 +858,7 @@ static gmodel *model_of(nr_scene_geom *g, u32 model, int lod)
             /* another race may put another model at the same address, and the
              * game gives a car other pictures while a prize works on it: seen
              * at once, not a second later */
-            if (o->checked != g->count && o->sig != nr_game_model_sig(g->p->ram, model, lod)) break;
+            if (o->checked != g->count && o->sig != nr_game_model_sig(g->ram, model, lod)) break;
             o->checked = g->count;
             o->used = g->count;
             return o;
@@ -863,7 +867,7 @@ static gmodel *model_of(nr_scene_geom *g, u32 model, int lod)
     }
     if (i < MODEL_CACHE) old = &g->cache[i];
     if (old->used == g->count && g->count) return NULL;      /* all in use in this frame */
-    sig = nr_game_model_sig(g->p->ram, model, lod);
+    sig = nr_game_model_sig(g->ram, model, lod);
     if (!sig || !build_model(g, old, model, lod, sig)) return NULL;
     old->used = old->checked = g->count;
     return old;
@@ -880,7 +884,7 @@ static bool ghost_body(const gmodel *o, const nr_scene_model *m) { return o->gho
  * was seen on it before. */
 static gmodel *best_model(nr_scene_geom *g, const nr_scene_model *m, gmodel *drawn)
 {
-    u32 now = nr_rd32(g->p->ram + (m->at & 0x1FFFFCu));
+    u32 now = nr_rd32(g->ram + (m->at & 0x1FFFFCu));
     gmodel *o = drawn, *c;
     int i, at = -1;
     if (m->obj < 0) return drawn;
@@ -898,6 +902,47 @@ static gmodel *best_model(nr_scene_geom *g, const nr_scene_model *m, gmodel *dra
     }
     if (g->best[at].at != m->at || o->nf > g->best[at].nf) { g->best[at].at = m->at; g->best[at].model = o->model; g->best[at].lod = o->lod; g->best[at].nf = o->nf; }
     return o;
+}
+
+/* A distant car of the game has its wheels painted on the body, and no others
+ * are placed. Ours keeps the body it has near by, where they are missing: they
+ * are put where they sit at rest, and roll with the way the car goes. */
+static void add_wheels(nr_scene_geom *g, nr_rlist *l, int vi, gmodel **of, gmodel *const *drawn, bool *ok)
+{
+    const int n = l->nmodel[vi];
+    int i, k, j, w;
+    for (i = 0; i < n; i++) {
+        const nr_scene_model *c = &l->model[vi][i];
+        const nr_scene_obj *o;
+        nr_game_wheels q;
+        float roll = 0.0f;
+        if (!ok[i] || of[i] == drawn[i] || c->obj < 0) continue;
+        o = &l->view[vi].obj[c->obj];
+        if (!o->car || !nr_game_wheels_get(g->ram, c->light, &q)) continue;
+        for (k = 0; k < 16; k++) {
+            double go = 0.0;
+            if (g->best[k].at != c->at) continue;
+            for (j = 0; j < 3; j++) { go += (o->pos[j] - g->best[k].pos[j]) * (double)o->rot[j * 3 + 2]; g->best[k].pos[j] = o->pos[j]; }
+            if (fabs(go) < 8.0) g->best[k].roll = fmodf(g->best[k].roll + (float)go / 0.33f, 6.2831853f);
+            roll = g->best[k].roll;
+        }
+        for (w = 0; w < NR_GD_WHEELS && l->nmodel[vi] < NR_SCENE_PARTS; w++) {
+            const float side = q.place[w][0] > 0.0f ? -1.0f : 1.0f, s = sinf(roll), e = cosf(roll);       /* those of the right are turned over */
+            const float in[9] = { side, 0, 0, 0, side * e, -s, 0, side * s, e };
+            nr_scene_model *m = &l->model[vi][l->nmodel[vi]];
+            gmodel *b;
+            for (k = 0; k < n; k++) if (l->model[vi][k].at == q.at[w]) break;
+            if (k < n || !(b = model_of(g, q.model[w], 0)) || !b->m.nn || b->mesh.radius > 1.5f) continue;
+            memset(m, 0, sizeof(*m));
+            m->at = q.at[w]; m->model = q.model[w]; m->obj = -1; m->part_of = c->obj;
+            m->ground = c->ground; m->light = c->light; m->flags = 1;
+            turn(c->rot, q.place[w], m->pos);
+            for (j = 0; j < 3; j++) m->pos[j] += c->pos[j];
+            for (j = 0; j < 3; j++) for (k = 0; k < 3; k++) m->rot[j * 3 + k] = c->rot[j * 3] * in[k] + c->rot[j * 3 + 1] * in[3 + k] + c->rot[j * 3 + 2] * in[6 + k];
+            k = l->nmodel[vi]++;
+            of[k] = b; ok[k] = true;
+        }
+    }
 }
 
 /* the wheels are models of their own: the car each one is on */
@@ -938,6 +983,8 @@ typedef struct {
     u32 tex;
     u8 obj, mat;
     bool semi, both_sides, relief;
+    bool ground;                  /* of the track: the curved surface is compared with the flat one below */
+    float flat[3][3], fn[3];
     float pull;
     /* models: colours from the light at each vertex */
     const nr_game_light *light;
@@ -980,6 +1027,17 @@ static void mix(const nr_xvtx *a, const nr_xvtx *b, float t, nr_xvtx *o)
     float *r = (float *)o;
     size_t i;
     for (i = 0; i < sizeof(nr_xvtx) / sizeof(float); i++) r[i] = p[i] + (q[i] - p[i]) * t;
+}
+
+/* What throws shadows is the game's flat ground (nr_rlist.track); the curved
+ * one that is drawn lies above or below it, by an amount that changes with the
+ * distance. b: place in the flat triangle, p: where it is drawn, n: normal. */
+static float rise_of(const painter *w, const float b[3], const float p[3], const float n[3])
+{
+    float d = 0.0f, c = dot3(w->fn, n);
+    int k;
+    for (k = 0; k < 3; k++) d += (p[k] - w->flat[0][k] * b[0] - w->flat[1][k] * b[1] - w->flat[2][k] * b[2]) * w->fn[k];
+    return d / (c > 0.35f ? c : 0.35f);
 }
 
 /* the part in front of the eye */
@@ -1034,6 +1092,7 @@ static void emit(void *user, const u32 id[3], const float b[3][3])
         }
         if (!norm3(o[i].n)) { o[i].n[0] = o[i].n[1] = 0.0f; o[i].n[2] = -1.0f; }
         o[i].sky = w->sky[0] * b[i][0] + w->sky[1] * b[i][1] + w->sky[2] * b[i][2];
+        o[i].rise = w->ground ? rise_of(w, b[i], p[i], o[i].n) : 0.0f;
         for (k = 0; k < 2; k++) o[i].uv[k] = w->uv[0][k] * b[i][0] + w->uv[1][k] * b[i][1] + w->uv[2][k] * b[i][2];
         if (w->light) {
             float m[3];
@@ -1064,11 +1123,13 @@ static void track_patch(painter *w, u32 i, bool relief, nr_tess_tri *o)
     const nr_scene_geom *g = w->g;
     const tface *f = &g->tf[i];
     int k, j;
+    turn(w->v->rot, f->fn, w->fn);
     for (k = 0; k < 3; k++) {
         o->id[k] = track_vertex(w, f->w[k]);
         turn(w->v->rot, f->n[k], o->n[k]);
         o->smooth[k] = f->smooth[k];
         if (f->smooth[k]) for (j = 0; j < 2; j++) turn(w->v->rot, f->en[k][j], o->en[k][j]);
+        memcpy(w->flat[k], nr_tess_pos(w->k->tess, o->id[k]), 12);
         o->relief[k] = relief ? g->relief[f->w[k]] : 0.0f;
         turn(w->v->rot, g->wn[f->w[k]], o->rn[k]);
         for (j = 0; j < 3; j++) o->w[k][j] = (float)(((double)g->wp[f->w[k]][j] - (double)w->cam[j]) / (double)UPM + w->wrap[j]);
@@ -1109,7 +1170,7 @@ static void grow_grass(painter *w, u32 i, const nr_tess_tri *in, const nr_tess_p
     float e1[3], e2[3], a[3], area, up[3] = { 0, 1, 0 }, uv_[3], reach = 30.0f * UPM, dens;
     int n, k, j, b;
     if (f->mat != NR_SMAT_VEGETATION || f->fn[1] < 0.55f || dist > reach || is_road(g, g->t.tri[i].region) || g->region_cut[g->t.tri[i].region]) return;
-    if (!nr_game_track_tex(g->p->ram, &g->t, 0, g->t.tri[i].region, &x)) return;
+    if (!nr_game_track_tex(g->ram, &g->t, 0, g->t.tri[i].region, &x)) return;
     texture_cmd(&x, true, &c);
     sub3(g->wp[f->w[1]], g->wp[f->w[0]], e1); sub3(g->wp[f->w[2]], g->wp[f->w[0]], e2); cross3(e1, e2, a);
     area = sqrtf(dot3(a, a)) * 0.5f / (UPM * UPM);
@@ -1119,19 +1180,20 @@ static void grow_grass(painter *w, u32 i, const nr_tess_tri *in, const nr_tess_p
     turn(w->v->rot, up, uv_);
     for (k = 0; k < n; k++) {
         u32 h = i * 7919u + (u32)k * 104729u;
-        float r = sqrtf(noise01(h)), s = noise01(h + 1), ba[3], p[3], col[3], d2, hgt, wind;
+        float r = sqrtf(noise01(h)), s = noise01(h + 1), ba[3], p[3], col[3], d2, hgt, wind, rise;
         u16 px;
         ba[0] = 1.0f - r; ba[1] = r * (1.0f - s); ba[2] = r * s;
         nr_tess_point(w->k->tess, in, tp, ba, p);
         if (p[2] < NEAR_Z * 4.0f || p[0] < w->x0 * p[2] - 200.0f || p[0] > w->x1 * p[2] + 200.0f || p[1] < w->y0 * p[2] - 200.0f || p[1] > w->y1 * p[2] + 300.0f) continue;
         d2 = 1.0f - sqrtf(dot3(p, p)) / reach;
         if (d2 <= 0.0f) continue;
-        px = texel(g->p->gpu.vram, &c, (int)(w->uv[0][0] * ba[0] + w->uv[1][0] * ba[1] + w->uv[2][0] * ba[2]), (int)(w->uv[0][1] * ba[0] + w->uv[1][1] * ba[1] + w->uv[2][1] * ba[2]));
+        px = texel(g->vram, &c, (int)(w->uv[0][0] * ba[0] + w->uv[1][0] * ba[1] + w->uv[2][0] * ba[2]), (int)(w->uv[0][1] * ba[0] + w->uv[1][1] * ba[1] + w->uv[2][1] * ba[2]));
         if (!px) continue;
         for (j = 0; j < 3; j++) col[j] = (float)((px >> (5 * j) & 31) << 3) * (w->col[0][j] * ba[0] + w->col[1][j] * ba[1] + w->col[2][j] * ba[2]) / 128.0f;
         /* green enough: not a path, a stone or a road under a green lamp */
         if ((px >> 5 & 31) * 20 < (px & 31) * 21 || (px >> 5 & 31) * 16 < (px >> 10 & 31) * 19 || (px >> 5 & 31) < 5) continue;
         hgt = UPM * (0.12f + 0.20f * noise01(h + 2)) * (d2 > 0.4f ? 1.0f : d2 * 2.5f);
+        rise = rise_of(w, ba, p, uv_);
         wind = sinf((float)g->time * 2.3f + p[0] * 0.0021f + noise01(h + 3) * 2.0f) * 0.22f + 0.10f;
         for (b = 0; b < 3; b++) {
             float an = noise01(h + 10u + (u32)b) * 6.2832f, ca = cosf(an), sa = sinf(an), wd = hgt * 0.10f, lean = 0.35f * noise01(h + 20u + (u32)b);
@@ -1148,6 +1210,7 @@ static void grow_grass(painter *w, u32 i, const nr_tess_tri *in, const nr_tess_p
                     v[q].c[j] = fminf(col[j] * sh, 255.0f);
                     v[q].n[j] = uv_[j] * 0.9f;
                     v[q].sky = w->sky[0] * ba[0] + w->sky[1] * ba[1] + w->sky[2] * ba[2];
+                    v[q].rise = rise;
                 }
                 v[q].n[2] -= 0.3f;
                 norm3(v[q].n);
@@ -1220,7 +1283,7 @@ static void draw_stretch(painter *w, u32 i, bool shown, const nr_gfx_settings *s
             if (*was && *was - 1 >= size_for(rho / 1.15f) && *was - 1 <= size_for(rho * 1.15f)) level = *was - 1;
             *was = (u8)(level + 1);
         }
-        if (!nr_game_track_tex(g->p->ram, t, level, q->region, &x)) continue;
+        if (!nr_game_track_tex(g->ram, t, level, q->region, &x)) continue;
         for (k = 0; k < 3; k++) {
             w->uv[k][0] = x.u[q->corner[k]]; w->uv[k][1] = x.v[q->corner[k]];
             for (m = 0; m < 3; m++) w->col[k][m] = g->col[q->col[k]][m];
@@ -1245,6 +1308,7 @@ static void draw_stretch(painter *w, u32 i, bool shown, const nr_gfx_settings *s
         w->relief = relief;
         w->semi = false;
         if (!smooth || !f->curved || fd > tp.reach) flat.depth = 0;
+        w->ground = flat.depth > 0;
         nr_tess_run(w->k->tess, &in, &flat, emit, w);
         if (q->flags & NR_GT_SEMI) { w->semi = true; nr_tess_run(w->k->tess, &in, &flat, emit, w); w->semi = false; }
         if (c->grass > 0.0f) {
@@ -1253,6 +1317,7 @@ static void draw_stretch(painter *w, u32 i, bool shown, const nr_gfx_settings *s
             grow_grass(w, j, &in, &full, c->grass, fmaxf(fd, 0.0f));
         }
     }
+    w->ground = false;
 }
 
 /* how much higher (view units along `up`) the drawn ground is than the game's
@@ -1647,7 +1712,7 @@ static void draw_model(painter *w, const nr_scene_model *m, gmodel *o, const nr_
     float dist = sqrtf(dot3(m->pos, m->pos));
     const u8 *near = g->of_near[w->view][m - w->l->model[w->view]] ? g->shown[w->view][m - w->l->model[w->view]] : NULL;
     const bool ghost = ghost_body(o, m);
-    if (!nr_game_light_get(g->p->ram, m->light, &light)) return;
+    if (!nr_game_light_get(g->ram, m->light, &light)) return;
     if (dist > 1000.0f && (m->pos[2] < -4000.0f)) return;
     /* a wheel moves with its car but is not painted (mat) */
     w->obj = m->obj >= 0 ? (u8)(NR_SOBJ_FIRST + m->obj) : m->part_of >= 0 ? (u8)(NR_SOBJ_FIRST + m->part_of) : (u8)NR_SOBJ_OTHER;
@@ -1709,7 +1774,7 @@ static void place_model(nr_rlist *l, const nr_scene_view *v, const nr_scene_mode
 /* picture of the reflection over a model, in the executable */
 static void shine_record(const nr_scene_geom *g, u8 flags, nr_game_tex *t)
 {
-    u32 v = nr_rd32(g->p->ram + ((0x800AF910u + 4u * (flags >> 7)) & 0x1FFFFFu));
+    u32 v = nr_rd32(g->ram + ((0x800AF910u + 4u * (flags >> 7)) & 0x1FFFFFu));
     memset(t, 0, sizeof(*t));
     t->tp_x = (u16)((v & 15u) * 64u); t->tp_y = (u16)((v >> 4 & 1u) * 256u); t->semi_mode = (u8)(v >> 5 & 3u); t->mode = (u8)((v >> 7 & 3u) > 2 ? 2 : v >> 7 & 3u);
     t->clut_x = (u16)((v >> 16 & 63u) * 16u); t->clut_y = (u16)(v >> 22 & 511u);
@@ -1753,7 +1818,7 @@ static bool on_model(const nr_scene_geom *g, const gmodel *o, const nr_scene_mod
 
 static bool have_track(nr_scene_geom *g)
 {
-    const u32 key = nr_game_track_key(g->p->ram);
+    const u32 key = nr_game_track_key(g->ram);
     if (key != g->key) {
         g->key = key;
         drop_track(g);
@@ -1832,7 +1897,7 @@ static void mark_shown(nr_scene_geom *g, const nr_rscene *s, int k, const gmodel
 
 /* The console's triangles that ours replace: those of the track, known by
  * their picture and palette, and those of the models drawn (NULL: not read). */
-static void hide(nr_scene_geom *g, nr_rlist *l, gmodel *const drawn[2][NR_SCENE_MODELS], gmodel *const of[2][NR_SCENE_MODELS])
+static void hide(nr_scene_geom *g, nr_rlist *l, gmodel *const drawn[2][NR_SCENE_PARTS], gmodel *const of[2][NR_SCENE_PARTS])
 {
     int at = 0, k, vi;
     for (vi = 0; vi < l->nview; vi++)
@@ -1876,14 +1941,14 @@ static void refresh_textures(nr_scene_geom *g, bool all)
     u32 i, n = g->t.nregions;
     int m;
     for (m = 0; m < NR_GD_LEVELS; m++) {
-        const u8 *now = g->p->ram + (g->t.regions[m] & 0x1FFFFFu);
+        const u8 *now = g->ram + (g->t.regions[m] & 0x1FFFFFu);
         u8 *old = g->tables + (size_t)m * n * 12;
         if (!all && memcmp(now, old, n * 12) == 0) continue;
         for (i = 0; i < n; i++) {
             nr_rcmd *c = &g->xt[1 + (i * NR_GD_LEVELS + (u32)m) * 2];
             nr_game_tex x;
             if (!all && memcmp(now + i * 12, old + i * 12, 12) == 0) continue;
-            if (!nr_game_track_tex(g->p->ram, &g->t, m, i, &x)) continue;
+            if (!nr_game_track_tex(g->ram, &g->t, m, i, &x)) continue;
             texture_cmd(&x, true, &c[0]);
             g->ours[page_bit(&c[0]) >> 3] |= (u8)(1u << (page_bit(&c[0]) & 7));
             c[0].flags = (u16)(c[0].flags | g->draw_flags);
@@ -1919,7 +1984,7 @@ static bool model_textures(nr_scene_geom *g, gmodel *o)
         nr_rcmd *c = &g->xt[g->nxt + (u32)i];
         c->flags = (u16)(c->flags | g->draw_flags);
         c->texwin = c->rep ? 0 : g->texwin;
-        if (nr_texrep_active() && !c->rep) nr_texrep_resolve(g->p->gpu.vram, c);
+        if (nr_texrep_active() && !c->rep) nr_texrep_resolve(g->vram, c);
     }
     g->nxt = need;
     return true;
@@ -1951,7 +2016,7 @@ typedef struct {
     const nr_rlist *l;
     const nr_gfx_settings *s;
     painter p;
-    u32 item[NR_GD_VIS_STEP + NR_SCENE_MODELS];     /* stretch | shown << 16, or model | 1 << 31 */
+    u32 item[NR_GD_VIS_STEP + NR_SCENE_PARTS];     /* stretch | shown << 16, or model | 1 << 31 */
     gmodel **of;
     int n;
 } frame_work;
@@ -2021,8 +2086,8 @@ static void setup_view(nr_scene_geom *g, const nr_rlist *l, int vi, const nr_gfx
 void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s)
 {
     const nr_scene_settings *c = &s->scene;
-    gmodel *of[2][NR_SCENE_MODELS], *drawn[2][NR_SCENE_MODELS];     /* what we draw; what the game drew */
-    bool ok[2][NR_SCENE_MODELS];
+    gmodel *of[2][NR_SCENE_PARTS], *drawn[2][NR_SCENE_PARTS];     /* what we draw; what the game drew */
+    bool ok[2][NR_SCENE_PARTS];
     bool draw = nr_scene_wants_geometry(c) || nr_user_models_active();
     u32 i;
     int vi, k, m;
@@ -2031,7 +2096,7 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
     g->count++;
     l->pool = g->pool;
     if (!have_track(g)) return;
-    for (i = 0; i < 256; i++) nr_game_track_colour(g->p->ram, &g->t, (u8)i, g->col[i]);
+    for (i = 0; i < 256; i++) nr_game_track_colour(g->ram, &g->t, (u8)i, g->col[i]);
     l->track = &g->mesh;
     memset(ok, 0, sizeof(ok));
     memset(drawn, 0, sizeof(drawn));
@@ -2043,11 +2108,12 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
             ok[vi][k] = of[vi][k] != NULL;
             if (ok[vi][k] && (c->models != NR_SC_MODELS_ORIGINAL || nr_user_models_active())) of[vi][k] = best_model(g, &l->model[vi][k], of[vi][k]);
         }
+    if (draw) for (vi = 0; vi < l->nview; vi++) add_wheels(g, l, vi, of[vi], drawn[vi], ok[vi]);
     if (c->decals >= NR_SC_DECALS_FULL && !g->wears_made) make_wear(g);
     if (draw) {
         u16 df = g->draw_flags;
         u32 tw = g->texwin;
-        hide(g, l, (gmodel *const (*)[NR_SCENE_MODELS])drawn, (gmodel *const (*)[NR_SCENE_MODELS])of);
+        hide(g, l, (gmodel *const (*)[NR_SCENE_PARTS])drawn, (gmodel *const (*)[NR_SCENE_PARTS])of);
         refresh_textures(g, df != g->draw_flags || tw != g->texwin);
         g->nxt = 1 + g->t.nregions * NR_GD_LEVELS * 2;
         g->decal_tex = g->nxt;
@@ -2081,7 +2147,7 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
         learn_road(g, v);
         if (c->decals && vi == 0) leave_marks(g, v);
         g->seen_at[pl] ^= 1;
-        for (i = 0; i < NR_GD_VIS_STEP; i++) g->seen[pl][g->seen_at[pl]][i] = i < g->t.nseg ? g->p->ram[(NR_GD_VISIBLE + (u32)pl * NR_GD_VIS_STEP + i) & 0x1FFFFFu] : 0;
+        for (i = 0; i < NR_GD_VIS_STEP; i++) g->seen[pl][g->seen_at[pl]][i] = i < g->t.nseg ? g->ram[(NR_GD_VISIBLE + (u32)pl * NR_GD_VIS_STEP + i) & 0x1FFFFFu] : 0;
         find_wheels(l, vi);
         for (k = 0; draw && k < l->nmodel[vi]; k++) {
             nr_scene_model *o = &l->model[vi][k], was = *o;
@@ -2123,9 +2189,9 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
                 if (draw && model_textures(g, of[vi][k])) { body_texture(g, of[vi][k]); q.item[q.n++] = (u32)k | 1u << 31; }
                 continue;
             }
-            if (l->nplace < NR_SCENE_MODELS) {
+            if (l->nplace < NR_SCENE_PARTS) {
                 for (m = 0; vi > 0 && m < l->nmodel[0]; m++) if (l->model[0][m].at == o->at) break;
-                if (vi == 0 || m == l->nmodel[0]) place_model(l, v, o, &of[vi][k]->mesh, g->p->ram);
+                if (vi == 0 || m == l->nmodel[0]) place_model(l, v, o, &of[vi][k]->mesh, g->ram);
             }
             if (draw && model_textures(g, of[vi][k])) { shine_texture(g, o, of[vi][k]); q.item[q.n++] = (u32)k | 1u << 31; }
         }
@@ -2147,7 +2213,7 @@ void nr_scene_geom_frame(nr_scene_geom *g, nr_rlist *l, const nr_gfx_settings *s
     }
     if (draw) {
         if (nr_texrep_active())
-            for (i = 1; i < 1 + g->t.nregions * NR_GD_LEVELS * 2; i++) if (g->xt_used[i]) nr_texrep_resolve(g->p->gpu.vram, &g->xt[i]);
+            for (i = 1; i < 1 + g->t.nregions * NR_GD_LEVELS * 2; i++) if (g->xt_used[i]) nr_texrep_resolve(g->vram, &g->xt[i]);
         memset(g->xt_used, 0, g->xt_cap);
         l->xt = g->xt;
     }

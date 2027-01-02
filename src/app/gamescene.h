@@ -90,6 +90,13 @@ typedef struct {
     u32 light, shine;      /* record of the light; colour of the reflection, 0 = none */
 } nr_game_instance;
 
+/* The wheels of a car: the records of their models and where they sit at rest,
+ * in the axes of its body, world units. Read from the record of how the car
+ * drives, which begins with the light of its body. */
+#define NR_GD_WHEELS 4
+typedef struct { u32 at[NR_GD_WHEELS], model[NR_GD_WHEELS]; float place[NR_GD_WHEELS][3]; } nr_game_wheels;
+bool nr_game_wheels_get(const u8 *ram, u32 light, nr_game_wheels *o);
+
 int nr_game_instances(const u8 *ram);
 bool nr_game_instance_get(const u8 *ram, int i, nr_game_instance *o);
 /* light the game gives a model (GTE registers): rows of the light and colour

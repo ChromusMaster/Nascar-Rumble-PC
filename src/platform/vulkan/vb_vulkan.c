@@ -2170,6 +2170,7 @@ bool nr_vb_vulkan_create(nr_vbackend *b)
     memset(b, 0, sizeof(*b));
     b->name = "vulkan";
     b->gpu_hires = true;
+    b->any_thread = true;
     b->needs_vk_window = true;
     b->max_vram_scale = 16;
     b->init = vk_init;

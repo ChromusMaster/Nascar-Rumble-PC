@@ -941,6 +941,7 @@ bool nr_vb_d3d10_create(nr_vbackend *b)
     memset(b, 0, sizeof(*b));
     b->name = "d3d10";
     b->gpu_hires = true;
+    b->any_thread = true;
     b->max_vram_scale = 16;
     b->init = d10_init;
     b->configure = d10_configure;

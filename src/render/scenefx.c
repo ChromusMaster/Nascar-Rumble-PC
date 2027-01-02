@@ -410,6 +410,7 @@ static void forget(nr_fx *fx)
     memset(fx->seq, 0, sizeof(fx->seq));
     memset(fx->shown, 0, sizeof(fx->shown));
     memset(fx->hud_s, 0, sizeof(fx->hud_s));
+    fx->out_w = fx->out_h = 0;
     memset(fx->lit, 0, sizeof(fx->lit));
     fx->zenith[0] = 0.10f; fx->zenith[1] = 0.22f; fx->zenith[2] = 0.50f;
     fx->horizon[0] = 0.42f; fx->horizon[1] = 0.50f; fx->horizon[2] = 0.62f;
@@ -632,7 +633,7 @@ void nr_fx_configure(nr_fx *fx, const nr_gfx_settings *s)
     fx->up = fx->s.scene.upscale = s->upscaler != GFX_UPSCALER_OFF && s->upscale_out > 0.0f && fx->o.upscale != NULL;
     if (fx->up) fx->s.scene.taa = NR_SC_TAA_OFF;      /* the upscaler does its work */
     s = &fx->s;
-    if (!nr_scene_active(&s->scene) && !fx->layer && !fx->up) { fx->ready = false; return; }
+    if (!nr_scene_active(&s->scene) && !fx->layer && !fx->up) { fx->ready = fx->built_once = false; return; }      /* built again when they come back */
     if (fx->built_once && same_build(&fx->built, &s->scene) && (!has_rays(&s->scene) || fx->built.rt_dxr == s->scene.rt_dxr)) return;
     fx->built = s->scene;
     fx->built_once = true;
@@ -886,10 +887,12 @@ static void xpiece(void *ctx, int job)
         } else if (x->obj == NR_SOBJ_OTHER) { id = 2.0f; light = 1.0f; }
         for (k = 0; k < 3; k++) {
             const nr_xvtx *p = &x->v[k];
+            /* the scene buffer keeps the rise beside the class (scenefx.fx) */
+            const float up = clampf(p->rise / UPM, -0.5f, 0.5f) * 0.9f;
             float d[3];
             t[k].x -= (float)(q->sl->x * q->sx); t[k].y -= (float)(q->sl->y * q->sy);
             for (j = 0; j < 3; j++) d[j] = p->p[j] / UPM;
-            scene_vertex(&t[k], d, p->n, id, mv, light < 0.0f ? p->sky : light, &g[k], &h[k]);
+            scene_vertex(&t[k], d, p->n, id + up, mv, light < 0.0f ? p->sky : light, &g[k], &h[k]);
         }
     }
 }
@@ -1963,7 +1966,7 @@ static bool run_view(nr_fx *fx, const nr_rlist *l, int si, int vi, int sx, int s
         if (rays) {
             int ri[8] = { NR_FXT_NOISE, 0, NR_FXT_RTNODE, NR_FXT_RTTRI, NR_FXT_NOISE, NR_FXT_NOISE, NR_FXT_VRAM, NR_FXT_NOISE }, in[2];
             ri[1] = in[1] = gbuf;
-            set4(k[33], s->rt_quality == NR_SC_RT_LOW ? 1.0f : s->rt_quality == NR_SC_RT_MEDIUM ? 2.0f : 4.0f, lift, 0, 0);
+            set4(k[33], s->rt_quality == NR_SC_RT_LOW ? 1.0f : s->rt_quality == NR_SC_RT_MEDIUM ? 2.0f : 4.0f, 0.06f, 0, 0);      /* it starts on the flat ground: no need of `lift` */
             run(fx, NR_FXP_RTSUN, NR_FXT_RTSUN, W, H, uv, 8, ri);
             if (fx->prog[NR_FXP_BLUR]) {
                 float step = s->rt_quality == NR_SC_RT_HIGH ? 0.5f : 0.8f;

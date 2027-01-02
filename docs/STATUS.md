@@ -222,6 +222,19 @@ player. Neither script establishes full-race or multiplayer AOT coverage.
 | Textures | each page of `MC1` and the six vehicles compared with the video memory of a race: all texels and all palettes of the track found where [TEXTURES.md](TEXTURES.md) says; names compared with `--dump-assets`. The descriptions are by eye |
 | Texts of another translation in a snapshot | `nr_mod_security`, and menu snapshots: one made with an older version of the translation shows the new texts on the next screens; one made without a translation stays readable, in English, until the game loads its menus again |
 
+### Validated on the branch `claude-features-v9` (2027-01-02)
+
+Faults the user saw with their own settings, each measured before and after:
+
+| Item | How it was validated |
+|---|---|
+| Wheels of distant cars | the places read from the game compared with 22,000 wheels it placed itself, on cup cars, trucks, legends and the ten bonus vehicles: 1 cm apart, 4 to 9 cm in height; every car beyond 41 m has four wheels (`nr_geometry_tests`, and four races with the disc) |
+| Rear-view mirror in widescreen | the picture beside the one at 4:3: same size, same content, inside its frame (446 pixels wide at 960 lines, 597 before); `nrtests` ("pgxp frame") |
+| Shadows on the curved ground | consecutive pictures compared after following the camera, 24 pictures of Bad Lands 3: 20 patches that came or went, the largest 1,061 pixels, before; 6 after, none above 86, which are there with the game's own ground too. Shadow maps: none. Vulkan and Direct3D 12 |
+| Drawing on a thread | speed and pictures in [GRAPHICS.md](GRAPHICS.md#drawing-while-the-game-runs); `nr_drawer_tests`; the real window program, hidden and slowed down, through eight sessions: films and menus from the start, pause, save and open a state, close (Vulkan with DLSS, Direct3D 12 and 11; Direct3D 9 takes turns). Not tried: a whole race at full speed, which takes more of the card than a test may |
+| Renderers | `nr_render_check`: 27 scenes with the six renderers and 10 with DLSS, FSR 2 and FSR 3, all in one process, without a failure at the end. Two scenes failed in the first run, because a renderer kept something from the scene before: `mirror` stayed without effects, and `hud_cas9` (known since 2026-12-28) had the HUD at another size. Both corrected |
+| The game | `nrtests` with the disc: 7,335 checks, the golden VRAM checksums unchanged |
+
 ### Validated on the branch `claude-features-v8` (2027-01-01)
 
 | Item | How it was validated |

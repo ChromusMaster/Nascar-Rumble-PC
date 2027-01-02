@@ -37,6 +37,16 @@ history, not a release. `0.0.4-alpha01` is the commit that sets that version (f9
   law of Brazil and of the United States ([LEGAL.md](docs/LEGAL.md#translations-of-the-game)).
   `check_package.py` refuses them.
 - Snapshots no longer hold the contents and the file names of the memory cards.
+- **Faster with the scene effects on**: the picture is drawn on a thread of its own while
+  the next one is emulated (`video.draw_thread`, [GRAPHICS.md](docs/GRAPHICS.md#drawing-while-the-game-runs)).
+  Vulkan and Direct3D 10/11/12.
+- Fixed: cars farther away than about 41 m had no wheels with the improved models.
+- Fixed: in widescreen the rear-view mirror took a third more of the width than it
+  should and stood out of its frame.
+- Fixed: patches of shadow came and went on the improved terrain between 40 and 90 m
+  from the camera, with shadow maps and with rays.
+- Fixed: a renderer whose scene effects were turned off and on again with the same settings
+  stayed without them (seen by `nr_render_check`; the window does not do that).
 
 ## 0.0.6-alpha, before that (branch `claude-features-v8`, merged into `main` on 2027-01-01)
 

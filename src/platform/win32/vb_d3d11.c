@@ -931,6 +931,7 @@ bool nr_vb_d3d11_create(nr_vbackend *b)
     memset(b, 0, sizeof(*b));
     b->name = "d3d11";
     b->gpu_hires = true;
+    b->any_thread = true;
     b->max_vram_scale = 16;
     b->init = d11_init;
     b->configure = d11_configure;

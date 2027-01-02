@@ -510,6 +510,38 @@ static void ws_narrow(nr_rvtx *v, unsigned n, float centre)
     }
 }
 
+/* The rear-view mirror: a small drawing area with a camera of its own. Its 3D
+ * is narrowed around its middle like everything the GTE projects, which keeps
+ * the shapes right but leaves room at the sides, and it would take 4/3 of its
+ * place on the screen. The area gets narrower too: it shows what it shows at
+ * 4:3, in the size it has there, and its frame fits around it again. */
+static void ws_mirror(nr_rlist *l, u32 from)
+{
+    struct { s16 x1, y1, x2, y2; u32 n; } a[4];
+    const int screen = l->display.width > 0 ? l->display.width : 320;
+    u32 i;
+    int k, na = 0;
+    for (i = from; i < l->n; i++) {
+        const nr_rcmd *r = &l->cmd[i];
+        if (r->type != R_TRI || !(r->flags & RF_PROJECTED_ALL) || r->clip_x2 <= r->clip_x1 || 2 * (r->clip_x2 - r->clip_x1 + 1) >= screen) continue;
+        for (k = 0; k < na && (a[k].x1 != r->clip_x1 || a[k].y1 != r->clip_y1 || a[k].x2 != r->clip_x2 || a[k].y2 != r->clip_y2); k++) { }
+        if (k == na) {
+            if (na == (int)NR_ARRAY_COUNT(a)) continue;
+            a[na].x1 = r->clip_x1; a[na].y1 = r->clip_y1; a[na].x2 = r->clip_x2; a[na].y2 = r->clip_y2; a[na++].n = 0;
+        }
+        a[k].n++;
+    }
+    for (k = 0; k < na; k++) {
+        const float half = (float)(a[k].x2 - a[k].x1 + 1) * 0.5f, mid = (float)a[k].x1 + half;
+        const s16 x1 = (s16)(mid - half * NR_WS_NUM / NR_WS_DEN + 0.5f), x2 = (s16)(mid + half * NR_WS_NUM / NR_WS_DEN - 0.5f);
+        if (a[k].n < NR_WS_MIN_3D) continue;
+        for (i = from; i < l->n; i++) {
+            nr_rcmd *r = &l->cmd[i];
+            if (r->clip_x1 == a[k].x1 && r->clip_y1 == a[k].y1 && r->clip_x2 == a[k].x2 && r->clip_y2 == a[k].y2) { r->clip_x1 = x1; r->clip_x2 = x2; }
+        }
+    }
+}
+
 /* the drawing area most triangles of a camera have */
 static bool scene_area(const nr_rlist *l, u32 from, u32 end3d, u8 view, s16 area[4])
 {
@@ -555,7 +587,7 @@ static void scene_sort_frame(nr_pgxp *c, nr_rlist *l, u32 from, u32 end3d, u32 n
         if (m == n) {
             main_view[n] = best;
             l->nmodel[n] = c->nmodel[best];
-            memcpy(l->model[n], c->model[best], sizeof(l->model[n]));
+            memcpy(l->model[n], c->model[best], sizeof(c->model[best]));
             l->view[n++] = c->view[best];
         }
     }
@@ -686,6 +718,7 @@ static void pgxp_sort_frame(psx_gpu *g, nr_rlist *l)
     }
     l->sorted = l->n;
     if (n3d) join_blended(l, first3d, end3d);
+    if (n3d && c->widescreen && !c->ws_pillarbox) ws_mirror(l, from);
     if (c->scene) scene_sort_frame(c, l, from, end3d, n3d);
     if (!c->widescreen && !c->split) return;
     memset(grid, 0, sizeof(grid));

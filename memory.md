@@ -255,6 +255,47 @@ seems to need one, stop and ask the user.
   (docs/LEGAL.md, "Translations of the game"), so the user's own one into Brazilian
   Portuguese stays outside; never commit or package it or what builds it.
 
+## Pending development: graphics (2027-01-02)
+
+Nine improvements taken from a comparison with Unreal Engine 5, recorded at the
+user's request. **None is started; begin one only when the user asks for it.**
+They are numbered by expected gain. Gain and effort are estimates from reading the code and
+`docs/GRAPHICS.md`, not measurements. Suggested order of work: 2, 3, 1. When
+one is done, take it off this list and bring the table "Techniques and their
+state" of `docs/GRAPHICS.md` up to date.
+
+1. **Motion interpolation** (effort: high). The game makes 20 to 30 pictures a
+   second. Draw pictures in between from the positions of the camera, cars and
+   objects, for 60/120 Hz without touching the physics. Costs: about one
+   picture of the game (33 to 50 ms) of delay in the controls, and more work
+   for the graphics card. The HUD and the game's 2D effects keep their pace.
+   This is not the vendors' frame generation (docs/GRAPHICS.md, "Not done").
+2. **Temporal denoiser for the rays** (medium). `rtsun` and `rtlight` use 1 to
+   5 rays per pixel and only a spatial blur of their own; what adds up over
+   time is the TAA or the upscaler at the end. Keep a history per effect, for
+   less noise with fewer rays.
+3. **Local lights** (medium): headlights, brake lights, street lamps. The light
+   pass knows only the sun, the sky and one bounce. The models give the
+   vertices of their lamps (`nr_game_model.lamp`).
+4. **Normal and roughness maps in texture packs** (medium). Today relief comes
+   from the brightness of the texture and roughness from the kind of surface.
+   Needs new art, never derived from the game's for distribution (rule 2).
+5. **Track geometry on the graphics card** (high). `scene_geom.c` builds it
+   again on the processor for every picture (3.7 ms with `ultra`).
+6. **HDR output** (low to medium): HDR10 or scRGB. The swap chains are 8 bits
+   per channel, while the scene is already in linear light.
+7. **Soft, lit particles** (medium): smoke and fire are the game's own sprites;
+   fade them where they meet the ground and let the smoke take light.
+8. **Pipeline cache** (low): Vulkan passes no `VkPipelineCache` and Direct3D 12
+   no cached pipelines. Shortens the start only, not the time per picture.
+9. **Async compute** (high): the passes are pixel shaders. Vulkan and
+   Direct3D 12 only.
+
+Assessed and left out: virtual geometry, mesh shaders and virtual textures
+(some 16,000 triangles per picture), virtual shadow maps (the cascades and the
+rays cover them). A port to Unreal Engine was discussed on the same day and not
+asked for.
+
 ## Native progress reports
 
 For the 5,600-frame race, use the local, ignored reference in
@@ -368,3 +409,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2027-01-01 — Claude (claude-features-v8) — merged into main at the user's request; Claude's next branch is claude-features-v9.
 - 2027-01-01 — Claude (claude-features-v9) — save states with slots, automatic one and the question at the start; docs/TEXTURES.md (every texture, Ghidra 12.2); full translations of the game ruled out of the repository (docs/LEGAL.md), refused by check_package.py.
 - 2027-01-02 — Claude (claude-features-v9) — faults seen with the user's settings: wheels of distant cars, mirror in widescreen, shadows that came and went on the curved ground (`nr_xvtx.rise`, carried beside the class in the scene buffer), and the picture drawn on a thread of its own (docs/GRAPHICS.md).
+- 2027-01-02 — Claude (claude-features-v9) — nine graphics improvements recorded as pending at the user's request ("Pending development: graphics"); none started.

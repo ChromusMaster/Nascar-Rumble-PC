@@ -296,6 +296,67 @@ Assessed and left out: virtual geometry, mesh shaders and virtual textures
 rays cover them). A port to Unreal Engine was discussed on the same day and not
 asked for.
 
+## Pending tests and corrections: performance (2027-01-02)
+
+Ten techniques the user wants tested, and corrected where that is possible.
+**None is started; begin one only when the user asks for it.**
+
+Rules for all of them:
+
+- **The player chooses (the user's rule):** every change comes in as quality of
+  life, an option that is off until the player ticks it, in the launcher with its text
+  in English and Portuguese and a line in docs/CONFIG.md. What the engine does today
+  without an option stays as it is; the option covers what is added.
+- Only the engine's own work can change. What the game's code does in the
+  emulated machine (its objects, its collisions) stays, or the golden
+  checksums and the physics change.
+- Measure before and after, within the load limit, and keep the change only if
+  it gains something. The renderers must still agree (`nr_render_check`).
+
+"Today" was read from the code on 2027-01-02, not measured. Start with 10: it
+says which of the others are worth it. Then 2, 7 and 8, which all concern texture packs.
+
+1. **Object pooling.** Today: most buffers grow and are kept, built models are
+   cached, tyre marks use a fixed list. Test: count the allocations per picture
+   in a race. Correct: `scenefx.c` still allocates while it draws, in two
+   places (`draw_scene_buffer`, `keep_order`). Small gain expected.
+2. **Sprite atlas.** Today: the console's VRAM is one texture already, and packs
+   go into one atlas of 4096×4096 (`texrep.c`) that only fills up; when full,
+   the rest of the pack is skipped with a warning. Test: a large pack over several
+   races. Correct: tighter packing, more pages, or giving up pictures no longer used.
+3. **Frustum culling.** Today: done for stretches of track (`stretch_seen`) and for
+   the console's commands (`outside` in `gpu_replay.c`). Test: triangles sent
+   against triangles seen, also for grass, marks, models and what throws
+   shadows. Correct: what is missing there; things hidden behind others are not left out.
+4. **LOD.** Today: four texture sizes, curves split by their error on the
+   screen, less detail above 26,000 triangles; cars always use their most
+   detailed model, on purpose. Test: cost of distant cars and jumps between
+   levels. Correct: simpler distant cars as an option; they must keep their
+   wheels (fault of 2027-01-02).
+5. **Batching.** Today: done (674 to 390 draw calls per picture in a race,
+   without effects). Test: count again with the scene effects on, and what
+   breaks a batch (clip area, blending). Correct: what the count shows.
+6. **GPU instancing.** Today: none, every draw is a single copy. Test: how much
+   grass, wheels and repeated objects cost the processor. Correct: instances for
+   those; Direct3D 9 may stay without. Goes together with item 5 of the graphics list.
+7. **Texture compression.** Today: none; the atlas of a pack takes 64 MB on the card
+   and its pictures stay in RAM too. Test: memory and quality with BC7, or BC3
+   on older APIs. Correct: packs only, never the console's VRAM (palettes, exact
+   texels). The alpha of a pack says transparent (0), opaque (255) or blended
+   (the rest): compression must not move a texel from one to another.
+8. **Lazy loading.** Today: a pack's picture is read when the game first uses
+   it, but on the emulation's thread; sounds are read, and music encoded again,
+   when the mod loads. Test: stutter at the first use, and the time to start with a large pack.
+   Correct: read on another thread and show the original until it is ready.
+9. **Spatial partitioning.** Today: a grid for the height of the ground
+   (`scene_geom.c`), trees of boxes for the rays of picture and sound. Test:
+   time spent on searches in the engine's own code. Correct: only those; the
+   collisions between cars and with walls are the game's.
+10. **Profiling.** Today: `NR_GPU_TIME=1` (card, by kind of work), `--profile-pc`,
+    `--profile-race`, the load of the card, the FPS counter. Missing: one view
+    of processor, card and memory together. Correct: an optional overlay with the time of
+    emulation, geometry, drawing and card, and the memory in use.
+
 ## Native progress reports
 
 For the 5,600-frame race, use the local, ignored reference in
@@ -410,3 +471,4 @@ Add one line per change to this file: date (YYYY-MM-DD), who, what.
 - 2027-01-01 — Claude (claude-features-v9) — save states with slots, automatic one and the question at the start; docs/TEXTURES.md (every texture, Ghidra 12.2); full translations of the game ruled out of the repository (docs/LEGAL.md), refused by check_package.py.
 - 2027-01-02 — Claude (claude-features-v9) — faults seen with the user's settings: wheels of distant cars, mirror in widescreen, shadows that came and went on the curved ground (`nr_xvtx.rise`, carried beside the class in the scene buffer), and the picture drawn on a thread of its own (docs/GRAPHICS.md).
 - 2027-01-02 — Claude (claude-features-v9) — nine graphics improvements recorded as pending at the user's request ("Pending development: graphics"); none started.
+- 2027-01-02 — Claude (claude-features-v9) — ten performance techniques recorded for tests and corrections at the user's request, all as options the player ticks ("Pending tests and corrections: performance"); none started.
